@@ -38,23 +38,56 @@ LAST_ERROR = UPDATE_DIR / "last_error.txt"
 LAST_RESULT = UPDATE_DIR / "last_result.txt"
 
 
+#: 下载 GitHub Release 时的加速镜像前缀（按顺序试）。
+#: 2026-12-13 实测：直连 10 KB/s，ghfast.top 0.7~2.9 MB/s。
+MIRRORS = [
+    "",
+    "https://ghfast.top/",
+    "https://gh-proxy.com/",
+]
+
+
 def download(url: str, dest: Path, on_progress=None, timeout: float = 30.0) -> Path:
-    """下载 zip，边下边报进度。返回下载好的文件路径。"""
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    req = urllib.request.Request(url, headers={"User-Agent": "anxiaozhushou-updater"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp, \
-            open(dest, "wb") as f:
-        total = int(resp.headers.get("Content-Length") or 0)
-        done = 0
-        while True:
-            chunk = resp.read(1024 * 256)
-            if not chunk:
-                break
-            f.write(chunk)
-            done += len(chunk)
-            if on_progress is not None and total:
-                on_progress(done, total)
-    return dest
+    """下载 zip，边下边报进度。返回下载好的文件路径。
+
+    直连失败或太慢时自动换镜像（`url` 是 github.com 的地址，
+    镜像是简单的前缀拼接）。`on_progress(done, total, speed_bps)`。
+    """
+    import time
+    last_err: Exception | None = None
+    for prefix in MIRRORS:
+        full = prefix + url if prefix else url
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_suffix(".part")
+        try:
+            req = urllib.request.Request(
+                full, headers={"User-Agent": "anxiaozhushou-updater"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp, \
+                    open(tmp, "wb") as f:
+                total = int(resp.headers.get("Content-Length") or 0)
+                done = 0
+                t0 = time.time()
+                while True:
+                    chunk = resp.read(1024 * 256)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    done += len(chunk)
+                    if on_progress is not None:
+                        speed = done / max(0.1, time.time() - t0)
+                        on_progress(done, total, speed)
+            if total and tmp.stat().st_size != total:
+                raise IOError(f"下载不完整：{tmp.stat().st_size}/{total}")
+            tmp.replace(dest)
+            return dest
+        except Exception as exc:  # noqa: BLE001
+            last_err = exc
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            continue
+    raise IOError(f"所有下载通道都失败：{last_err}")
 
 
 #: 更新脚本模板。`{{...}}` 用 .format 替换（花括号在 PS 里很多，所以用自定义分隔符）。

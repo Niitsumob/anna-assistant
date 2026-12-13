@@ -273,6 +273,22 @@ def build() -> int:
                         base_dir=APP_NAME)
     size_mb = (DIST / f"{APP_NAME}.zip").stat().st_size / 1024 / 1024
     _log(f"完成：{DIST / (APP_NAME + '.zip')}  ({size_mb:.0f} MB)")
+
+    _log("打代码包（软件内增量更新用）…")
+    code_zip = DIST / "anna-assistant-code.zip"
+    if code_zip.exists():
+        code_zip.unlink()
+    with zipfile.ZipFile(code_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+        z.write(exe, f"{APP_NAME}.exe")
+        for f in (exe_dir / "_internal" / "tools").rglob("*"):
+            if f.is_file() and "__pycache__" not in f.parts:
+                z.write(f, f.relative_to(exe_dir).as_posix())
+        for f in (exe_dir / "poc").rglob("*"):
+            if f.is_file() and f.suffix in (".py", ".json") \
+                    and "assets" not in f.parts:
+                z.write(f, f.relative_to(exe_dir).as_posix())
+    code_mb = code_zip.stat().st_size / 1024 / 1024
+    _log(f"代码包：{code_zip}  ({code_mb:.1f} MB)")
     return 0
 
 

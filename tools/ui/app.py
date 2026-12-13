@@ -59,7 +59,7 @@ SKILL_CFG = USER_ROOT / "poc" / "skill_groups.json"
 OUT_DIR = USER_ROOT / "poc" / "out"
 
 APP_NAME = "安娜小助手"
-APP_VERSION = "v1.1.3"
+APP_VERSION = "v1.1.4"
 LOGO_ICO = WORKSPACE / "poc" / "assets" / "ui" / "logo.ico"
 #: 更新源仓库（"owner/repo"）。发布时填上，用户启动就会收到新版本提示。
 APP_REPO = UPDATE_REPO
@@ -307,7 +307,7 @@ class UpdateChecker(QThread):
 
 class UpdateDownloader(QThread):
     """后台下载更新 zip，边下边报进度。"""
-    progress = Signal(int, int)      # (已下载字节, 总字节)
+    progress = Signal(int, int, int)  # (已下载字节, 总字节, 速度 B/s)
     done = Signal(str)               # zip 路径（"" = 失败）
     failed = Signal(str)             # 错误信息
 
@@ -319,8 +319,9 @@ class UpdateDownloader(QThread):
         dest = self_update.UPDATE_DIR / "update.zip"
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
-            self_update.download(self._url, dest,
-                                 on_progress=lambda d, t: self.progress.emit(d, t))
+            self_update.download(
+                self._url, dest,
+                on_progress=lambda d, t, s: self.progress.emit(d, t, s))
         except Exception as exc:  # noqa: BLE001
             self.failed.emit(str(exc))
             return
@@ -487,9 +488,13 @@ class MainWindow(QWidget):
 
         box = QMessageBox(self)
         box.setWindowTitle("发现新版本")
+        if info.get("code_only"):
+            size_hint = "约 6 MB（只替换程序与脚本，不用重下运行时）"
+        else:
+            size_hint = "约 276 MB（含完整运行时）"
         box.setText(f"安娜小助手有新版本：{version}\n当前版本：{APP_VERSION}\n\n"
-                    f"可以直接在软件内更新：下载完成后软件会自动关闭，"
-                    f"替换文件后重新启动。")
+                    f"可以在软件内更新：{size_hint}。\n"
+                    f"下载完成后软件会自动关闭，替换文件后重新启动。")
         if info.get("notes"):
             box.setDetailedText(str(info["notes"]))
         now_btn = box.addButton("立即更新", QMessageBox.AcceptRole)
@@ -518,13 +523,20 @@ class MainWindow(QWidget):
         self._downloader.failed.connect(self._on_dl_failed)
         self._downloader.start()
 
-    def _on_dl_progress(self, done: int, total: int) -> None:
+    def _on_dl_progress(self, done: int, total: int, speed: int = 0) -> None:
         pct = int(done * 100 / total) if total else 0
         dlg = getattr(self, "_dl_progress", None)
         if dlg is not None:
             dlg.setValue(min(pct, 100))
+            speed_mb = speed / 1048576
+            eta = ""
+            if speed > 0 and total:
+                left = (total - done) / speed
+                eta = f" · 剩余约 {left:.0f} 秒" if left < 120 else \
+                      f" · 剩余约 {left / 60:.0f} 分钟"
             dlg.setLabelText(
-                f"正在下载更新… {done / 1048576:.1f} / {total / 1048576:.0f} MB")
+                f"正在下载更新… {done / 1048576:.1f} / {total / 1048576:.0f} MB"
+                f"（{speed_mb:.1f} MB/s）{eta}")
 
     def _on_dl_failed(self, err: str) -> None:
         self._updating = False

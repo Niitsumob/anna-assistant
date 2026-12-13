@@ -107,17 +107,24 @@ def check_detailed(repo: str, current: str,
             continue
         if not is_newer(tag, current):
             return CheckResult("latest", current=current)
-        zip_url = ""
+        # 优先「代码包」（-code.zip，约 6 MB）：只含 exe/脚本/配置，
+        # 用户本地已有的 Python 运行时和素材不动。没有代码包再退回完整包。
+        code_url = full_url = ""
         for asset in data.get("assets") or []:
             name = str(asset.get("name") or "")
-            if name.lower().endswith(".zip"):
-                zip_url = str(asset.get("browser_download_url") or "")
-                break
+            if not name.lower().endswith(".zip"):
+                continue
+            url_ = str(asset.get("browser_download_url") or "")
+            if name.lower().endswith("-code.zip") and not code_url:
+                code_url = url_
+            elif not full_url:
+                full_url = url_
         return CheckResult("new", info={
             "version": tag,
             "url": str(data.get("html_url") or ""),
             "notes": str(data.get("body") or "")[:800],
-            "zip": zip_url,
+            "zip": code_url or full_url,
+            "code_only": bool(code_url),
         }, current=current)
     return CheckResult("error", current=current, error=last_err or "网络不可用")
 
