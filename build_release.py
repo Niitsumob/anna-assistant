@@ -1,0 +1,186 @@
+# -*- coding: utf-8 -*-
+"""一键打便携版：PyInstaller + 精选资源 + 桌面文件夹。
+
+用法（在项目根目录）：
+    python build_release.py
+
+产物：
+    dist/安娜小助手/   ← 整个文件夹就是发布包（双击 安娜小助手.exe 启动）
+    dist/安娜小助手.zip  ← 发给用户的压缩包
+
+## 为什么不是「把整个 poc/ 打进去」
+
+`poc/` 有 3.4 GB（其中 `assets/extracted` 2.3 GB 是解包的全量素材，
+`poc/out` 1 GB 是历史输出）。运行只需要：
+  - `poc/*.py` 脚本
+  - 识别模板：`assets/*.png`、`characters/`、`characters_hd/`、`catalog_icons/`、
+    `reward_icons/`、`ui/`、`extracted/rewards/`（77 MB 的奖励图标池）
+  - 配置文件：`skill_groups.json`、`wavegate_filter.json`、
+    `wavegate_rewards_by_color.json`、`reward_catalog.json`、`skills/`
+不打包 `all_icons`（2.2 GB，只有技能栏识别实验用；真要做时再单独放）。
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+DIST = ROOT / "dist"
+APP_DIR = DIST / "安娜小助手"
+APP_NAME = "安娜小助手"
+
+#: 必须随包的 poc 子项（相对 poc/）
+POC_DIRS = [
+    "assets/characters", "assets/characters_hd", "assets/catalog_icons",
+    "assets/catalog_icons_new", "assets/reward_icons", "assets/ui",
+    "assets/extracted/rewards",
+    "skills",
+]
+#: 根目录级资源（poc/assets/*.png 模板等）
+POC_ASSETS_GLOBS = ["*.png", "*.PNG"]
+#: 配置 / 数据文件
+POC_FILES = [
+    "skill_groups.json", "wavegate_filter.json",
+    "wavegate_rewards_by_color.json", "reward_catalog.json",
+    "panel_map.json",
+]
+#: 界面自己的配置：打包后程序读取 `<exe目录>/poc/ui_config.json`，
+#: 首次发布时把开发机的当初始值带过去（用户之后改的是发布目录里那份）。
+UI_CONFIG_SRC = ROOT / "tools" / "ui" / "ui_config.json"
+
+HIDDEN_IMPORTS = [
+    "tools.ui.app", "maa", "maa.toolkit", "maa.controller", "maa.resource",
+    "maa.tasker", "maa.define", "maa.library", "maa.agent_client",
+]
+
+
+def _maa_package() -> Path | None:
+    """找 site-packages 里的 maa（连它自带的 bin 一起打包）。"""
+    try:
+        import maa
+        return Path(maa.__file__).resolve().parent
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _log(msg: str) -> None:
+    print(f"[build] {msg}", flush=True)
+
+
+def _copy_poc(dst_poc: Path) -> None:
+    """把运行必需的 poc 内容拷到发布目录（白名单）。"""
+    dst_poc.mkdir(parents=True, exist_ok=True)
+    n = 0
+    for py in sorted((ROOT / "poc").glob("*.py")):
+        shutil.copy2(py, dst_poc / py.name)
+        n += 1
+    for fname in POC_FILES:
+        src = ROOT / "poc" / fname
+        if src.exists():
+            shutil.copy2(src, dst_poc / fname)
+            n += 1
+    for rel in POC_DIRS:
+        src = ROOT / "poc" / rel
+        if not src.exists():
+            print(f"[build]   (缺) {rel}")
+            continue
+        target = dst_poc / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(src, target, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        n += 1
+    for pat in POC_ASSETS_GLOBS:
+        for p in (ROOT / "poc" / "assets").glob(pat):
+            shutil.copy2(p, dst_poc / "assets" / p.name)
+            n += 1
+    _log(f"poc 资源：{n} 项")
+
+
+def _copy_extra(dst: Path) -> None:
+    """poc/out 里有程序会读的文件（相机快照等），只带少量；其余不要。"""
+    (dst / "poc" / "out").mkdir(parents=True, exist_ok=True)
+    # 空目录即可 —— 运行时会自己往里写
+    for name in ("gate_now.png",):
+        src = ROOT / "poc" / "out" / name
+        if src.exists():
+            shutil.copy2(src, dst / "poc" / "out" / name)
+
+
+def build() -> int:
+    if APP_DIR.exists():
+        _log(f"清理旧产物 {APP_DIR}")
+        shutil.rmtree(APP_DIR)
+    APP_DIR.mkdir(parents=True, exist_ok=True)
+
+    _log("PyInstaller 打包 exe…")
+    cmd = [
+        sys.executable, "-m", "PyInstaller",
+        "--noconfirm", "--clean",
+        "--name", APP_NAME,
+        "--noconsole",
+        "--icon", str(ROOT / "poc" / "assets" / "ui" / "logo.ico"),
+        "--distpath", str(APP_DIR.parent),
+        "--workpath", str(ROOT / "build"),
+        "--specpath", str(ROOT / "build"),
+        # 界面代码一起打进去（脚本仍在 poc/ 里，由系统 Python 跑）
+        "--add-data", f"{ROOT / 'tools'};tools",
+        "--paths", str(ROOT),
+        *sum([["--hidden-import", h] for h in HIDDEN_IMPORTS], []),
+        str(ROOT / "entry_main.py"),
+    ]
+    # maa 包里有原生库（bin/agent），必须整个作为数据打进去，
+    # 否则打包后 `import maa.toolkit` 失败 → 找不到游戏窗口
+    maa_dir = _maa_package()
+    if maa_dir is not None:
+        cmd[cmd.index(str(ROOT / "entry_main.py")):cmd.index(str(ROOT / "entry_main.py"))] = [
+            "--add-data", f"{maa_dir};maa",
+        ]
+        _log(f"maa 包：{maa_dir}")
+    rc = subprocess.call(cmd, cwd=str(ROOT))
+    if rc != 0:
+        _log(f"PyInstaller 失败（退出码 {rc}）")
+        return rc
+
+    # PyInstaller 产物：dist/安娜小助手/安娜小助手.exe
+    exe_dir = APP_DIR
+    exe = exe_dir / f"{APP_NAME}.exe"
+    if not exe.exists():
+        # 可能是 --name 的目录结构差异，找一下
+        cands = list(DIST.glob(f"{APP_NAME}*/{APP_NAME}.exe"))
+        if cands:
+            exe_dir = cands[0].parent
+            exe = cands[0]
+    _log(f"exe: {exe}")
+
+    _log("拷贝 poc 资源…")
+    _copy_poc(exe_dir / "poc")
+    _copy_extra(exe_dir)
+    if UI_CONFIG_SRC.exists():
+        cfg = json.loads(UI_CONFIG_SRC.read_text(encoding="utf-8"))
+        # 不把开发机的绝对路径带进发布包（技能组编辑对象要回到默认「通用」）
+        cfg.pop("skill_target", None)
+        (exe_dir / "poc" / "ui_config.json").write_text(
+            json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    # 启动 bat（用户双击也行）
+    (exe_dir / "启动.bat").write_text(
+        f'@echo off\r\ncd /d "%~dp0"\r\nstart "" "{APP_NAME}.exe"\r\n',
+        encoding="gbk", errors="replace")
+
+    _log("打 zip…")
+    zip_base = DIST / APP_NAME
+    if (DIST / f"{APP_NAME}.zip").exists():
+        (DIST / f"{APP_NAME}.zip").unlink()
+    shutil.make_archive(str(zip_base), "zip", root_dir=str(DIST),
+                        base_dir=APP_NAME)
+    size_mb = (DIST / f"{APP_NAME}.zip").stat().st_size / 1024 / 1024
+    _log(f"完成：{DIST / (APP_NAME + '.zip')}  ({size_mb:.0f} MB)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(build())

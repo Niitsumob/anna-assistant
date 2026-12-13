@@ -1,0 +1,78 @@
+{
+    "Popup_Closable": {
+        "recognition": "Or",
+        "any_of": [
+            "Popup_Closable_X",
+            "Popup_Closable_Confirm"
+        ],
+        "action": "Click",
+        "pre_delay": 0,
+        "post_delay": 300,
+        "max_hit": 20,
+        "focus": "弹窗：关闭（可安全关闭的公告/推送）"
+    },
+    "Popup_Closable_X": {
+        "recognition": "TemplateMatch",
+        "template": ["Common/popup_close_x.png"],
+        "roi": [1000, 100, 280, 620],
+        "threshold": 0.85,
+        "method": 5,
+        "pre_delay": 0,
+        "post_delay": 0,
+        "enabled": false
+    },
+    "Popup_Closable_Confirm": {
+        "recognition": "OCR",
+        "expected": "^(确定|确认|好的|知道了)$",
+        "roi": [400, 400, 480, 260],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "enabled": false
+    },
+    "Popup_Fatal": {
+        "recognition": "Or",
+        "any_of": [
+            "Popup_Fatal_Disconnect",
+            "Popup_Fatal_Maintenance",
+            "Popup_Fatal_OtherLogin"
+        ],
+        "action": "DoNothing",
+        "pre_delay": 0,
+        "post_delay": 0,
+        "focus": "致命：掉线/维护/异地登录"
+    },
+    "Popup_Fatal_Disconnect": {
+        "recognition": "OCR",
+        "expected": ".*(掉线|断开|连接.*失败|网络.*中断).*",
+        "roi": [340, 240, 600, 240],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "enabled": false
+    },
+    "Popup_Fatal_Maintenance": {
+        "recognition": "OCR",
+        "expected": ".*(维护|停机).*",
+        "roi": [340, 240, 600, 240],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "enabled": false
+    },
+    "Popup_Fatal_OtherLogin": {
+        "recognition": "OCR",
+        "expected": ".*(异地|其他.*登录|已在别处).*",
+        "roi": [340, 240, 600, 240],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "enabled": false
+    },
+    "Popup_Danger": {
+        "recognition": "OCR",
+        "expected": ".*(点券|购买|充值|商城|拍卖|交易|删除|分解|强化).*",
+        "roi": [300, 200, 680, 400],
+        "action": "DoNothing",
+        "pre_delay": 0,
+        "post_delay": 0,
+        "enabled": false,
+        "focus": "危险：涉及消费或不可逆操作，停止"
+    }
+}

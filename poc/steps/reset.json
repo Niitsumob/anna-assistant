@@ -1,0 +1,5 @@
+[
+  {"op": "shot", "name": "before_reset"},
+  {"op": "tap", "key": "0x1B", "settle_ms": 900},
+  {"op": "shot", "name": "after_esc"}
+]

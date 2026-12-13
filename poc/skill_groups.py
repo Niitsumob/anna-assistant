@@ -1,0 +1,556 @@
+"""技能组执行器：读 `skill_groups.json`，按配置好的键序列出招。
+
+设计（用户 2026-12-08 的提议）：
+  技能编排交给游戏里的预设，机器人只负责「照着一串键按下去」。
+
+关键规则（用户确认）：
+  1. **所有技能都必须按住 ←/→ 方向键释放**，否则朝向不对。
+  2. 有些技能按住 ↓ 释放会有**形态差异**（例如 ↓G）。
+  3. 有些技能有前摇，按键之间要留够间隔（R、6 后面的技能）。
+
+所以每个步骤支持三种写法：
+    "A"                                普通按一下
+    {"key": "G", "dir": "DOWN"}        按住 DOWN 再按 G
+    {"key": "R", "after": 0.35}        按完后多等 0.35 秒（前摇）
+
+组级别的 `hold_dir: true` 表示整组都按住「前进」方向键
+（方向由调用方传进来，通常是「前进」标识判出来的 left/right）。
+
+用法：
+    from skill_groups import GroupRunner
+    g = GroupRunner(ctrl)
+    g.run("form")
+    g.run("move", direction="RIGHT")
+    g.run("damage", direction="RIGHT")
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+import keys as KB
+
+CONFIG = Path(__file__).resolve().parent / "skill_groups.json"
+
+# 键名统一走 keys.py 的表（那边带扫描码）
+VK = KB.VK
+normalize_key = KB.normalize_key
+
+DIR_KEYS = ("UP", "DOWN", "LEFT", "RIGHT")
+
+# 「开局 BUFF 组」的组名。老配置里叫 form，新配置叫 open_buff，两个都认。
+# 进副本后**只释放一次**（封印者这个角色就是按一下 A：上 BUFF + 刷新冷却）。
+#
+# 2026-12-12 用户要求「进图后放哪个组」可自定义（万一有人不想放这个 buff、
+# 想放别的技能），配置从「只有一个开关」变成：
+#     "open_buff": {"enabled": true, "group": "damage"}
+# 老配置（只有 enabled、或者 open_buff 本身就是那个组）继续按 open_buff/form 处理。
+OPEN_BUFF_ALIASES = ("open_buff", "form")
+
+#: 游戏按键识别的**物理下限**（秒）。封印者用 DirectInput + 扫描码，
+#: 按下时长低于 ~30ms 会被直接吃掉（`poc/poc.md` 3.3 实测：0ms/10ms 无效，30ms 起有效）。
+#: 所有「间隔/等待」在运行时都会夹到不小于这个值 —— 用户 2026-12-12：
+#: 这个数不能让用户改，配置里写小了会莫名其妙漏键。
+MIN_KEY_GAP = 0.03
+
+
+def load_config(path: Path | None = None) -> dict:
+    """读配置。
+
+    `path` 传 None 时用**模块级 CONFIG**（每次调用才查，不是默认参数绑定死）——
+    这样 `farm_rotate` 可以在运行时把 CONFIG 指到「当前角色的技能组文件」。
+    """
+    p = Path(path) if path else CONFIG
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def _is_group(name: str, v) -> bool:
+    """判断某个顶层键是不是技能组。
+
+    以 `_` 开头的是说明字段（`_说明` / `_字段` / `_规则`），必须跳过——
+    否则 `_字段` 里那个 `"steps": "步骤列表..."` 会被当成按键序列，
+    然后拿去遍历字符串的每个字符。
+    """
+    if name.startswith("_"):
+        return False
+    if not isinstance(v, dict):
+        return False
+    steps = v.get("steps")
+    if isinstance(steps, list):
+        return True
+    keys = v.get("keys")
+    return isinstance(keys, list)
+
+
+def _steps(g: dict) -> list[dict]:
+    """把组配置统一成 step 列表。"""
+    raw = g.get("steps")
+    if not isinstance(raw, list):
+        raw = [{"key": k} for k in (g.get("keys") or [])
+               if isinstance(k, str)]
+    out = []
+    for s in raw:
+        if isinstance(s, str):
+            out.append({"key": s})
+        elif isinstance(s, dict) and isinstance(s.get("key"), str):
+            out.append(dict(s))
+    return out
+
+
+class GroupRunner:
+    """按配置执行技能组，并追踪每个组的冷却。"""
+
+    def __init__(self, ctrl, config: dict | None = None, verbose: bool = False):
+        self.ctrl = ctrl
+        self.cfg = config or load_config()
+        self.verbose = verbose
+        self.groups = {k: v for k, v in self.cfg.items() if _is_group(k, v)}
+        self.loop_cfg = self.cfg.get("loop", {})
+        # 每个组下一次可用的时间戳（time.monotonic）
+        self._ready_at: dict[str, float] = {}
+        self._trigger_at: dict[int, float] = {}
+        self._priority_at: float = 0.0
+        self._dir_held: str | None = None
+
+    # ------------------------------------------------------------ 基础
+
+    def group(self, name: str) -> dict:
+        g = self.groups.get(name)
+        if not isinstance(g, dict):
+            raise KeyError(f"没有这个技能组：{name}")
+        return g
+
+    def has(self, name: str) -> bool:
+        return isinstance(self.groups.get(name), dict)
+
+    def cooldown(self, name: str) -> float:
+        try:
+            return max(0.0, float(self.group(name).get("cooldown", 0.0)))
+        except (TypeError, ValueError):
+            return 0.0
+
+    def is_ready(self, name: str) -> bool:
+        return time.monotonic() >= self._ready_at.get(name, 0.0)
+
+    def remaining(self, name: str) -> float:
+        return max(0.0, self._ready_at.get(name, 0.0) - time.monotonic())
+
+    def ready_groups(self, names) -> list[str]:
+        return [n for n in names if self.has(n) and self.is_ready(n)]
+
+    # ------------------------------------------------------------ 开局 BUFF
+
+    def open_buff_section(self) -> dict:
+        """`cfg["open_buff"]` 这一段配置：`{"enabled": bool, "group": "组名"}`。
+
+        老配置里这一段**同时就是那个技能组本身**（带 steps/gap/note），
+        所以这里只是只读地拿出来，别替换它 —— 否则按键序列就没了。
+        """
+        raw = self.cfg.get("open_buff")
+        return raw if isinstance(raw, dict) else {}
+
+    def open_buff_name(self) -> str | None:
+        """进图后自动释放的组名；没有配置、被关掉、或者一个组都没有就返回 None。
+
+        顺序（2026-12-12 起可自定义）：
+          1. `cfg["open_buff"]["enabled"]` 是 false  → 不自动释放
+          2. `cfg["open_buff"]["group"]` 且这个组真实存在 → 就用它
+          3. 没写 group（老配置）/ 那个组被删了或改名了 → 退回 open_buff，再退到别名 form
+        """
+        sec = self.open_buff_section()
+        if sec and not sec.get("enabled", True):
+            return None
+        chosen = sec.get("group")
+        if isinstance(chosen, str) and chosen and self.has(chosen):
+            return chosen
+        # 兜底：open_buff / form 这两个老名字。组自己身上的 enabled 也还认
+        # （2026-12-11 的老配置把开关记在组里，不能让它们突然开始乱放）。
+        for name in OPEN_BUFF_ALIASES:
+            g = self.groups.get(name)
+            if isinstance(g, dict) and g.get("enabled", True):
+                return name
+        return None
+
+    def has_open_buff(self) -> bool:
+        return self.open_buff_name() is not None
+
+    def run_open_buff(self, direction: str | None = None) -> int:
+        """进副本后释放一次开局 BUFF 组（无视冷却）。"""
+        name = self.open_buff_name()
+        if not name:
+            return 0
+        return self.run(name, direction=direction, force=True)
+
+    @property
+    def group_gap(self) -> float:
+        """技能组与技能组之间的间隔秒数（loop.group_gap）。
+
+        下限写死 MIN_KEY_GAP：低于 30ms 游戏识别不到（DirectInput + 扫描码）。
+        """
+        try:
+            return max(MIN_KEY_GAP, float(self.loop_cfg.get("group_gap", 0.0) or 0.0))
+        except (TypeError, ValueError):
+            return MIN_KEY_GAP
+
+    def stuck_config(self) -> dict:
+        """卡墙检测参数（loop.stuck），缺的字段用默认值补齐。"""
+        import stuck_detect
+        return stuck_detect.config(self.loop_cfg.get("stuck"))
+
+    # ------------------------------------------------------------ 最高优先级
+
+    def priority(self) -> dict | None:
+        """最高优先级配置（通常是位移技能，按固定间隔放）。
+
+        `loop.priority = {"group": "move1", "interval": 2.0, "enabled": true}`
+        用户不需要看图判 CD —— 位移技能 CD 是固定的，按秒数放就行。
+        """
+        cfg = self.loop_cfg.get("priority")
+        if not isinstance(cfg, dict) or not cfg.get("enabled", False):
+            return None
+        group = cfg.get("group")
+        if not group or not self.has(group):
+            return None
+        return cfg
+
+    def priority_interval(self) -> float:
+        cfg = self.priority()
+        if not cfg:
+            return 0.0
+        try:
+            return max(0.1, float(cfg.get("interval", 2.0) or 2.0))
+        except (TypeError, ValueError):
+            return 2.0
+
+    def priority_due(self) -> bool:
+        if not self.priority():
+            return False
+        return time.monotonic() >= self._priority_at
+
+    def run_priority(self, direction: str | None = None) -> int:
+        cfg = self.priority()
+        if not cfg:
+            return 0
+        pressed = self.run(cfg["group"], direction=direction, force=True)
+        if pressed:
+            self._priority_at = time.monotonic() + self.priority_interval()
+        return pressed
+
+    def has_move_priority(self) -> bool:
+        """最高优先级那组是不是位移组。
+
+        是的话，刷图循环就不再自己挑位移组了，交给最高优先级驱动，
+        避免两边都按、位移技能空转。
+        """
+        cfg = self.priority()
+        if not cfg:
+            return False
+        group = cfg.get("group", "")
+        moves = set(self.loop_cfg.get("move_cycle") or [])
+        return group in moves or group.startswith("move")
+
+    # ------------------------------------------------------------ 条件触发
+
+    def triggers(self) -> list[dict]:
+        """所有启用中的条件触发规则。"""
+        out = []
+        for rule in self.cfg.get("triggers") or []:
+            if isinstance(rule, dict) and rule.get("enabled", True) \
+                    and self.has(rule.get("group", "")):
+                out.append(rule)
+        return out
+
+    def has_move_trigger(self) -> bool:
+        """有没有「位移技能就绪就按」这类规则。
+
+        注意：`skill_ready` 判据 2026-12-09 砍掉了（取图标不直观、识别率不稳），
+        位移改由「最高优先级 + 固定间隔」驱动，见 `has_move_priority()`。
+        """
+        moves = set(self.loop_cfg.get("move_cycle") or [])
+        for rule in self.triggers():
+            group = rule.get("group", "")
+            if group in moves or group.startswith("move"):
+                return True
+        return False
+
+    def _trigger_ready(self, rule: dict) -> bool:
+        key = id(rule)
+        cd = float(rule.get("cooldown", 0) or 0)
+        return time.monotonic() >= self._trigger_at.get(key, 0.0) if cd else True
+
+    def _mark_trigger(self, rule: dict) -> None:
+        cd = float(rule.get("cooldown", 0) or 0)
+        if cd > 0:
+            self._trigger_at[id(rule)] = time.monotonic() + cd
+
+    def ready_triggers(self, frame) -> list[dict]:
+        """当前帧下「条件成立且自己的冷却也好了」的规则，按配置顺序。
+
+        真正的条件判断在 hud_probe 里（蓝条比例 / 技能图标相似度）。
+        """
+        if not self.cfg.get("triggers"):
+            return []
+        import hud_probe as hud
+
+        out = []
+        for rule in self.triggers():
+            if not self._trigger_ready(rule):
+                continue
+            try:
+                if hud.evaluate(rule, frame):
+                    out.append(rule)
+            except Exception:  # noqa: BLE001
+                continue
+        return out
+
+    def run_triggered(self, rule: dict, direction: str | None = None) -> int:
+        """释放一条触发规则指向的技能组。"""
+        group = rule.get("group", "")
+        if not self.has(group):
+            return 0
+        pressed = self.run(group, direction=direction, force=True)
+        self._mark_trigger(rule)
+        return pressed
+
+    def _press(self, key: str, gap: float) -> bool:
+        vk = VK.get(key)
+        if vk is None:
+            if self.verbose:
+                print(f"    [skip] 未知键 {key}", flush=True)
+            return False
+        KB.tap(key)
+        time.sleep(gap)
+        return True
+
+    # ------------------------------------------------------------ 执行
+
+    def run(self, name: str, direction: str | None = None,
+            force: bool = False) -> int:
+        """执行一个技能组，返回按下的键数。
+
+        默认会检查冷却：没到时间就直接跳过（返回 0）。
+        force=True 可以无视冷却（用于 form 这类一次性流程）。
+        """
+        if not force and not self.is_ready(name):
+            if self.verbose:
+                print(f"    [cd] {name} 还要 {self.remaining(name):.1f}s",
+                      flush=True)
+            return 0
+
+        g = self.group(name)
+        steps = _steps(g)
+        if not steps:
+            return 0
+        gap = max(MIN_KEY_GAP, float(g.get("gap", 0.16)))
+        repeat = max(1, int(g.get("repeat", 1)))
+        base_dir = None
+        if g.get("hold_dir") and direction in DIR_KEYS:
+            base_dir = direction
+
+        pressed = 0
+        for _ in range(repeat):
+            dir_held = base_dir
+            # **关键**：如果这个方向键已经被 start_run() 按住了，
+            # 这里就绝对不能再 press/release —— 否则会把跑步状态打断，
+            # 角色停下来，技能全部原地放（2026-12-08 实测踩过）。
+            own_key = (dir_held is not None and self._dir_held != dir_held)
+            if own_key:
+                KB.down(dir_held)
+                time.sleep(0.03)
+            try:
+                for st in steps:
+                    key = st["key"]
+                    step_dir = st.get("dir")
+                    if step_dir in DIR_KEYS and step_dir != dir_held:
+                        if own_key:
+                            KB.up(dir_held)
+                        KB.down(step_dir)
+                        time.sleep(0.03)
+                        try:
+                            if self._press(key, gap):
+                                pressed += 1
+                        finally:
+                            KB.up(step_dir)
+                            if own_key:
+                                KB.down(dir_held)
+                                time.sleep(0.03)
+                    else:
+                        if self._press(key, gap):
+                            pressed += 1
+                    # 「按完后等」也夹到物理下限，免得配了 0 秒导致下一个键被吃掉
+                    extra = max(0.0, float(st.get("after", 0.0)))
+                    if extra:
+                        time.sleep(max(MIN_KEY_GAP, extra))
+            finally:
+                if own_key:
+                    KB.up(dir_held)
+
+        cd = self.cooldown(name)
+        if cd > 0:
+            self._ready_at[name] = time.monotonic() + cd
+        return pressed
+
+    def run_sequence(self, names, direction: str | None = None,
+                     force: bool = False) -> int:
+        """按顺序释放多个技能组，组与组之间停 `loop.group_gap` 秒。
+
+        组间间隔是 2026-12-09 新加的：之前 attack_cycle 是一组接一组硬连着，
+        有些技能后摇没走完就按下去了，游戏会吃掉输入。
+        只有**真的按下过键**的组才计间隔 —— 因为冷却没好被跳过是瞬时的，
+        再等一下就纯属浪费时间。
+        """
+        seq = [n for n in names if self.has(n)]
+        gap = self.group_gap
+        total = 0
+        for i, name in enumerate(seq):
+            pressed = self.run(name, direction=direction, force=force)
+            total += pressed
+            if gap > 0 and pressed and i < len(seq) - 1:
+                time.sleep(gap)
+        return total
+
+    # ------------------------------------------------------------ 跑步
+
+    def start_run(self, direction: str, tap_gap: float = 0.07) -> bool:
+        """双击方向键进入跑步，并保持按住。
+
+        用户实测：双击方向键角色会跑起来。跑步比走路快很多，
+        是刷图的主要移动手段，不用等位移技能冷却。
+        """
+        if direction not in DIR_KEYS:
+            return False
+        vk = VK[direction]
+        if self._dir_held == direction:
+            # 已经在按这个方向了，不要松开重按（会把跑步状态打断）
+            return True
+        self.stop_run()
+        KB.tap(direction)
+        time.sleep(tap_gap)
+        KB.tap(direction)
+        time.sleep(0.05)
+        KB.down(direction)
+        self._dir_held = direction
+        return True
+
+    def start_walk(self, direction: str) -> bool:
+        """按住方向键但**不**双击，角色是走路而不是跑步。
+
+        走路比跑慢，但配合技能可以在靠近怪的同时把它们打掉，
+        比「一路狂奔过去」更容易清场。
+        """
+        if direction not in DIR_KEYS:
+            return False
+        vk = VK[direction]
+        if self._dir_held == direction:
+            return True
+        self.stop_run()
+        KB.down(direction)
+        time.sleep(0.05)
+        self._dir_held = direction
+        return True
+
+    def stop_run(self):
+        if self._dir_held:
+            KB.up(self._dir_held)
+            self._dir_held = None
+
+    def running(self) -> str | None:
+        return self._dir_held
+
+    # ------------------------------------------------------------ 循环
+
+    def attack_cycle(self, direction: str | None = None,
+                     include_escape: bool = False) -> int:
+        seq = list(self.loop_cfg.get("attack_cycle") or ["damage"])
+        if include_escape and self.has("escape"):
+            seq.append("escape")
+        return self.run_sequence(seq, direction=direction)
+
+    def best_move_group(self) -> str | None:
+        """挑一个当前可用的位移组。都不可用就返回 None。"""
+        names = self.loop_cfg.get("move_cycle") or [
+            n for n in self.groups if n.startswith("move")
+        ]
+        ready = self.ready_groups(names)
+        return ready[0] if ready else None
+
+    def describe(self) -> str:
+        lines = []
+        for name, g in self.groups.items():
+            if not isinstance(g, dict):
+                continue
+            keys = [s["key"] if isinstance(s, dict) else s for s in _steps(g)]
+            lines.append(f"  {name:8} {'-'.join(keys):28} "
+                         f"gap={g.get('gap')} cd={g.get('cooldown', 0)} "
+                         f"hold_dir={g.get('hold_dir', False)} "
+                         f"// {g.get('note', '')}")
+        return "\n".join(lines)
+
+
+def validate(path: Path = CONFIG) -> list[str]:
+    problems = []
+    cfg = load_config(path)
+    groups = {k: v for k, v in cfg.items() if _is_group(k, v)}
+    for name, g in groups.items():
+        for st in _steps(g):
+            if KB.normalize_key(st["key"]) is None:
+                problems.append(f"{name}: 未知键 {st['key']}")
+            if st.get("dir") and st["dir"] not in DIR_KEYS:
+                problems.append(f"{name}: 未知方向 {st['dir']}")
+        try:
+            float(g.get("gap", 0))
+        except (TypeError, ValueError):
+            problems.append(f"{name}: gap 不是数字")
+    loop = cfg.get("loop", {})
+    for key in ("attack_cycle", "move_cycle"):
+        for n in loop.get(key, []) or []:
+            if n not in groups:
+                problems.append(f"loop.{key} 引用了不存在的组 {n}")
+    for i, rule in enumerate(cfg.get("triggers") or [], 1):
+        if not isinstance(rule, dict):
+            problems.append(f"triggers 第 {i} 条不是对象")
+            continue
+        g = rule.get("group")
+        if g not in groups:
+            problems.append(f"triggers 第 {i} 条引用了不存在的组 {g}")
+        if rule.get("when") not in ("mana_below", "hp_below", "mana_or_hp_below"):
+            problems.append(f"triggers 第 {i} 条的条件类型不认识：{rule.get('when')}")
+    prio = loop.get("priority")
+    if isinstance(prio, dict) and prio.get("enabled"):
+        if prio.get("group") not in groups:
+            problems.append(f"loop.priority 引用了不存在的组 {prio.get('group')}")
+        try:
+            float(prio.get("interval", 2.0))
+        except (TypeError, ValueError):
+            problems.append("loop.priority.interval 不是数字")
+    try:
+        float(loop.get("group_gap", 0) or 0)
+    except (TypeError, ValueError):
+        problems.append("loop.group_gap 不是数字")
+    return problems
+
+
+if __name__ == "__main__":
+    import sys
+
+    probs = validate()
+    if probs:
+        print("配置有问题：")
+        for p in probs:
+            print("  -", p)
+        sys.exit(1)
+    cfg = load_config()
+    print("技能组：")
+    for name, g in cfg.items():
+        if not _is_group(name, g):
+            continue
+        steps = _steps(g)
+        desc = "  ".join(
+            (f"[{s.get('dir')}]+{s['key']}" if s.get("dir") else s["key"])
+            for s in steps
+        )
+        print(f"  {name:8} {desc:40} // {g.get('note', '')}")
+    print(f"\n输出循环：{cfg.get('loop', {}).get('attack_cycle')}")
+    print("配置校验通过")

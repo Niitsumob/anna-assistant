@@ -1,0 +1,37 @@
+{
+    "Default": {
+        "rate_limit": 500
+    },
+    "TemplateMatch": {
+        "recognition": "TemplateMatch",
+        "threshold": 0.8,
+        "method": 5
+    },
+    "ColorMatch": {
+        "recognition": "ColorMatch",
+        "method": 40
+    },
+    "OCR": {
+        "recognition": "OCR"
+    },
+    "Click": {
+        "action": "Click",
+        "pre_delay": 0,
+        "post_delay": 0
+    },
+    "ClickKey": {
+        "action": "ClickKey",
+        "pre_delay": 0,
+        "post_delay": 0
+    },
+    "KeyDown": {
+        "action": "KeyDown",
+        "pre_delay": 0,
+        "post_delay": 0
+    },
+    "KeyUp": {
+        "action": "KeyUp",
+        "pre_delay": 0,
+        "post_delay": 0
+    }
+}

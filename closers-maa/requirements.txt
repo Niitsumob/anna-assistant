@@ -1,0 +1,5 @@
+maafw==5.16.1
+numpy>=1.26
+Pillow>=10.0
+opencv-python>=4.9
+pytest>=8.0

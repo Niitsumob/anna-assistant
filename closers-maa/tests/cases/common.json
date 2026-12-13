@@ -1,0 +1,122 @@
+[
+    {
+        "entry": "Scene_Town",
+        "image": "closers-maa/tests/screens/Common/town_01__normal.png",
+        "expect": true,
+        "note": "城镇 01"
+    },
+    {
+        "entry": "Scene_Town",
+        "image": "closers-maa/tests/screens/Common/town_02__quickmenu_open.png",
+        "expect": true,
+        "note": "城镇 02"
+    },
+    {
+        "entry": "Scene_Town",
+        "image": "closers-maa/tests/screens/Common/town_03__normal.png",
+        "expect": true,
+        "note": "城镇 03"
+    },
+    {
+        "entry": "Scene_Town",
+        "image": "closers-maa/tests/screens/Common/town_04__quickmenu_open.png",
+        "expect": true,
+        "note": "城镇 04"
+    },
+    {
+        "entry": "Scene_Town",
+        "image": "closers-maa/tests/screens/Common/town_05__normal.png",
+        "expect": true,
+        "note": "城镇 05"
+    },
+    {
+        "entry": "Scene_Town",
+        "image": "closers-maa/tests/screens/Common/town_06__quickmenu_open.png",
+        "expect": true,
+        "note": "城镇 06"
+    },
+    {
+        "entry": "Scene_Town",
+        "image": "closers-maa/tests/screens/Common/town_07__normal.png",
+        "expect": true,
+        "note": "城镇 07"
+    },
+    {
+        "entry": "Scene_Town",
+        "image": "closers-maa/tests/screens/Common/town_08__quickmenu_open.png",
+        "expect": true,
+        "note": "城镇 08"
+    },
+    {
+        "entry": "Scene_Town",
+        "image": "closers-maa/tests/screens/Common/town_09__normal.png",
+        "expect": true,
+        "note": "城镇 09"
+    },
+    {
+        "entry": "Scene_Town",
+        "image": "closers-maa/tests/screens/Common/town_10__quickmenu_open.png",
+        "expect": true,
+        "note": "城镇 10"
+    },
+    {
+        "entry": "Scene_QuickMenu",
+        "image": "closers-maa/tests/screens/Common/town_01__normal.png",
+        "expect": false,
+        "note": "负样本：菜单关闭"
+    },
+    {
+        "entry": "Scene_QuickMenu",
+        "image": "closers-maa/tests/screens/Common/town_02__quickmenu_open.png",
+        "expect": true,
+        "note": "菜单打开"
+    },
+    {
+        "entry": "Scene_QuickMenu",
+        "image": "closers-maa/tests/screens/Common/town_03__normal.png",
+        "expect": false,
+        "note": "负样本：菜单关闭"
+    },
+    {
+        "entry": "Scene_QuickMenu",
+        "image": "closers-maa/tests/screens/Common/town_04__quickmenu_open.png",
+        "expect": true,
+        "note": "菜单打开"
+    },
+    {
+        "entry": "Scene_QuickMenu",
+        "image": "closers-maa/tests/screens/Common/town_05__normal.png",
+        "expect": false,
+        "note": "负样本：菜单关闭"
+    },
+    {
+        "entry": "Scene_QuickMenu",
+        "image": "closers-maa/tests/screens/Common/town_06__quickmenu_open.png",
+        "expect": true,
+        "note": "菜单打开"
+    },
+    {
+        "entry": "Scene_QuickMenu",
+        "image": "closers-maa/tests/screens/Common/town_07__normal.png",
+        "expect": false,
+        "note": "负样本：菜单关闭"
+    },
+    {
+        "entry": "Scene_QuickMenu",
+        "image": "closers-maa/tests/screens/Common/town_08__quickmenu_open.png",
+        "expect": true,
+        "note": "菜单打开"
+    },
+    {
+        "entry": "Scene_QuickMenu",
+        "image": "closers-maa/tests/screens/Common/town_09__normal.png",
+        "expect": false,
+        "note": "负样本：菜单关闭"
+    },
+    {
+        "entry": "Scene_QuickMenu",
+        "image": "closers-maa/tests/screens/Common/town_10__quickmenu_open.png",
+        "expect": true,
+        "note": "菜单打开"
+    }
+]

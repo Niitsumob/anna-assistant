@@ -1,0 +1,6 @@
+[
+  {"op": "shot", "name": "before"},
+  {"op": "tap", "key": "0x1B", "settle_ms": 700},
+  {"op": "click", "xy": [1063, 224], "settle_ms": 1200},
+  {"op": "shot", "name": "after_click_close"}
+]

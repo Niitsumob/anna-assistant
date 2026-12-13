@@ -1,0 +1,45 @@
+{
+    "_说明": "自动生成：通用技能组清空后，每个角色单独配。用 tools/ui/app.py 的「技能组」页编辑。",
+    "_规则": [
+        "所有技能释放时必须按住 ←/→ 方向键，才能控制朝向",
+        "有些技能有前摇，按键之间要留够间隔，太快游戏吃不到输入",
+        "cooldown 是这一组的冷却秒数，冷却没好会自动跳过",
+        "loop.group_gap 是组与组之间的间隔"
+    ],
+    "_字段": {
+        "steps": "步骤列表。每步可以是 'KEY'，或 {key, dir, after}",
+        "gap": "这一组里每个键之间停多少秒",
+        "cooldown": "整组用完后要等多少秒才能再用",
+        "hold_dir": "true 表示整组按住「前进」方向键",
+        "repeat": "一轮里重复几次",
+        "enabled": "只对 open_buff 有意义：false 表示进图后不自动放",
+        "note": "备注"
+    },
+    "open_buff": {
+        "enabled": true,
+        "steps": [
+            {
+                "key": "C",
+                "after": 0.5
+            }
+        ],
+        "gap": 0.35,
+        "cooldown": 0.0
+    },
+    "triggers": [],
+    "loop": {
+        "attack_cycle": [],
+        "move_cycle": [],
+        "group_gap": 0.2,
+        "stuck": {
+            "enabled": true,
+            "metric": "median",
+            "floor": 5.0,
+            "ratio": 0.5,
+            "window_s": 1.5,
+            "hold_s": 1.0,
+            "cooldown_s": 3.0,
+            "count": 2
+        }
+    }
+}

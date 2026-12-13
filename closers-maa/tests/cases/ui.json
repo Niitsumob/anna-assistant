@@ -1,0 +1,122 @@
+[
+    {
+        "entry": "Scene_Town",
+        "image": "closers-maa/tests/screens/UI/town.png",
+        "expect": true,
+        "note": "town.png -> Scene_Town"
+    },
+    {
+        "entry": "Scene_QuickMenu",
+        "image": "closers-maa/tests/screens/UI/town.png",
+        "expect": false,
+        "note": "town.png -> Scene_QuickMenu"
+    },
+    {
+        "entry": "Scene_EntrySystem",
+        "image": "closers-maa/tests/screens/UI/town.png",
+        "expect": false,
+        "note": "town.png -> Scene_EntrySystem"
+    },
+    {
+        "entry": "Scene_Bag",
+        "image": "closers-maa/tests/screens/UI/town.png",
+        "expect": false,
+        "note": "town.png -> Scene_Bag"
+    },
+    {
+        "entry": "Scene_Town",
+        "image": "closers-maa/tests/screens/UI/town_after.png",
+        "expect": true,
+        "note": "town_after.png -> Scene_Town"
+    },
+    {
+        "entry": "Scene_QuickMenu",
+        "image": "closers-maa/tests/screens/UI/town_after.png",
+        "expect": false,
+        "note": "town_after.png -> Scene_QuickMenu"
+    },
+    {
+        "entry": "Scene_EntrySystem",
+        "image": "closers-maa/tests/screens/UI/town_after.png",
+        "expect": false,
+        "note": "town_after.png -> Scene_EntrySystem"
+    },
+    {
+        "entry": "Scene_Bag",
+        "image": "closers-maa/tests/screens/UI/town_after.png",
+        "expect": false,
+        "note": "town_after.png -> Scene_Bag"
+    },
+    {
+        "entry": "Scene_Town",
+        "image": "closers-maa/tests/screens/UI/quickmenu.png",
+        "expect": true,
+        "note": "quickmenu.png -> Scene_Town"
+    },
+    {
+        "entry": "Scene_QuickMenu",
+        "image": "closers-maa/tests/screens/UI/quickmenu.png",
+        "expect": true,
+        "note": "quickmenu.png -> Scene_QuickMenu"
+    },
+    {
+        "entry": "Scene_EntrySystem",
+        "image": "closers-maa/tests/screens/UI/quickmenu.png",
+        "expect": false,
+        "note": "quickmenu.png -> Scene_EntrySystem"
+    },
+    {
+        "entry": "Scene_Bag",
+        "image": "closers-maa/tests/screens/UI/quickmenu.png",
+        "expect": false,
+        "note": "quickmenu.png -> Scene_Bag"
+    },
+    {
+        "entry": "Scene_Town",
+        "image": "closers-maa/tests/screens/UI/bag.png",
+        "expect": false,
+        "note": "背包面板盖住右下角 HUD，不算城镇（2026-12-08 模板换新后修正）"
+    },
+    {
+        "entry": "Scene_QuickMenu",
+        "image": "closers-maa/tests/screens/UI/bag.png",
+        "expect": false,
+        "note": "bag.png -> Scene_QuickMenu"
+    },
+    {
+        "entry": "Scene_EntrySystem",
+        "image": "closers-maa/tests/screens/UI/bag.png",
+        "expect": false,
+        "note": "bag.png -> Scene_EntrySystem"
+    },
+    {
+        "entry": "Scene_Bag",
+        "image": "closers-maa/tests/screens/UI/bag.png",
+        "expect": true,
+        "note": "bag.png -> Scene_Bag"
+    },
+    {
+        "entry": "Scene_Town",
+        "image": "closers-maa/tests/screens/UI/entry_system.png",
+        "expect": false,
+        "note": "entry_system.png -> Scene_Town（面板遮挡右上角，不命中是对的）"
+    },
+    {
+        "entry": "Scene_QuickMenu",
+        "image": "closers-maa/tests/screens/UI/entry_system.png",
+        "expect": false,
+        "note": "entry_system.png -> Scene_QuickMenu"
+    },
+    {
+        "entry": "Scene_EntrySystem",
+        "image": "closers-maa/tests/screens/UI/entry_system.png",
+        "expect": true,
+        "note": "entry_system.png -> Scene_EntrySystem"
+    },
+    {
+        "entry": "Scene_Bag",
+        "image": "closers-maa/tests/screens/UI/entry_system.png",
+        "expect": false,
+        "note": "entry_system.png -> Scene_Bag"
+    }
+]

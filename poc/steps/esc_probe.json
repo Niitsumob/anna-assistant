@@ -1,0 +1,9 @@
+﻿[
+  {"op": "shot", "name": "start"},
+  {"op": "tap", "key": "0x1B", "settle_ms": 900},
+  {"op": "shot", "name": "esc1"},
+  {"op": "tap", "key": "0x1B", "settle_ms": 900},
+  {"op": "shot", "name": "esc2"},
+  {"op": "tap", "key": "0x1B", "settle_ms": 900},
+  {"op": "shot", "name": "esc3"}
+]

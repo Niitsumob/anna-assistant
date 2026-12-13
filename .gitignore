@@ -1,0 +1,53 @@
+# ===========================================================================
+# 本仓库只收「安娜小助手」相关代码与运行必需的资源。
+# 工作区里「般蔬集配」促销海报/清单等无关业务文件、2.2 GB 解包素材、
+# 1 GB 历史输出、构建产物，都不提交。
+# ===========================================================================
+
+# ---- Python ----
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+
+# ---- 运行产物 ----
+debug/
+logs/
+config/
+cache/
+poc/out/
+tmp/
+poc/dl/
+*.onnx
+
+# ---- 与本项目无关的工作区杂项（般蔬集配促销物料等） ----
+/般蔬*
+/般果*
+/make_*.py
+/fill_promo_list.py
+/data_1129.py
+/patch_time_1209.py
+/maafw_exports.txt
+
+# ---- 解包全量素材（技能栏实验用，2.2 GB） ----
+poc/assets/extracted/all_icons/
+poc/assets/extracted/rewards2/
+poc/assets/extracted/_tools/
+poc/assets/characters_bak_*/
+
+# ---- 临时截图 ----
+poc/gdi_full.png
+poc/gdi_small.png
+
+# ---- 回归截图集（45 MB，只用于本地回归） ----
+closers-maa/tests/screens/
+
+# ---- 构建产物 ----
+/dist/
+/build/
+*.spec
+
+# ---- 开发机界面配置（含本机绝对路径） ----
+tools/ui/ui_config.json

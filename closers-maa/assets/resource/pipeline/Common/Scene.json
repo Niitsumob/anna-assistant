@@ -1,0 +1,63 @@
+{
+    "Scene_Town": {
+        "recognition": "TemplateMatch",
+        "template": ["Common/town_hud_photo.png"],
+        "roi": [1205, 590, 70, 70],
+        "threshold": 0.86,
+        "method": 5,
+        "pre_delay": 0,
+        "post_delay": 0,
+        "focus": "识别：城镇（右下角 HUD 的「拍照」图标）。不透明、位置固定，跨会话稳定 0.92~1.00"
+    },
+    "Scene_QuickMenu": {
+        "recognition": "TemplateMatch",
+        "template": ["Common/quickmenu_settings.png"],
+        "roi": [100, 380, 1080, 340],
+        "threshold": 0.90,
+        "method": 5,
+        "pre_delay": 0,
+        "post_delay": 0,
+        "focus": "识别：快捷菜单已打开（底排「设置」图标）。菜单可拖动，所以 ROI 给得很宽"
+    },
+    "Scene_Mail": {
+        "recognition": "TemplateMatch",
+        "template": ["Common/mail_title.png"],
+        "roi": [0, 0, 200, 90],
+        "threshold": 0.90,
+        "method": 5,
+        "pre_delay": 0,
+        "post_delay": 0,
+        "focus": "识别：邮件窗口已打开（左上角「邮箱」标题）"
+    },
+    "Scene_EntrySystem": {
+        "recognition": "TemplateMatch",
+        "template": ["Common/entry_system_title.png"],
+        "roi": [40, 40, 260, 90],
+        "threshold": 0.90,
+        "method": 5,
+        "pre_delay": 0,
+        "post_delay": 0,
+        "focus": "识别：整合入场系统已打开"
+    },
+    "Scene_Bag": {
+        "recognition": "TemplateMatch",
+        "template": ["Common/bag_tabbar.png"],
+        "roi": [860, 110, 320, 80],
+        "threshold": 0.90,
+        "method": 5,
+        "pre_delay": 0,
+        "post_delay": 0,
+        "focus": "识别：背包已打开"
+    },
+    "Scene_Loading": {
+        "recognition": "ColorMatch",
+        "lower": [[0, 0, 0]],
+        "upper": [[18, 18, 18]],
+        "method": 40,
+        "roi": [0, 0, 1280, 720],
+        "count": 700000,
+        "pre_delay": 0,
+        "post_delay": 0,
+        "focus": "识别：加载中（近乎全黑）"
+    }
+}

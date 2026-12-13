@@ -1,0 +1,378 @@
+"""面板读取的公共逻辑：给「轮换刷图」和调试脚本共用。
+
+为什么单独抽出来（用户 2026-12-11 明确）：
+    **别让用户去点「读面板」**。目标是勾任务直接开始、全程放手不管，
+    所以面板是程序自己开、自己读、自己关；用户只需要设「哪些角色不进副本」。
+
+这里提供：
+    ensure_town(c)              确保在城镇（面板只能在城镇开）
+    open_panel(c)               点图标开面板，用标题模板确认真的开了
+    scan_page(frame, geom)      读当前页（谁、有没有次数、能不能刷、是不是当前）
+    read_panel(c, pages=1)      上面三步串起来，返回 (rows, geom, error)
+    switch_to(c, geom, row)     点某一行切角色（坐标按几何算，面板漂了也能点对）
+    geometry_hint()             对不上时给人看的处理办法
+
+几何一律走 `panel_geom`（用标题锚点现算），不写死 x/行距 —— 实测面板会漂 10~30px，
+写死坐标时同一份代码今天 12/12、明天 0/12。
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+import char_detect as CD
+import keys as KB
+import panel_geom as PG
+import panel_status as PS
+import ui_coords
+import ui_state
+
+# 面板底部分页 / 退出按钮（1280×720 规范坐标，实际位置靠 geom 映射）
+PREV_BTN = (569, 665)
+NEXT_BTN = (706, 665)
+#: 「退出」实际是右下角的红色图标，中心实测 (1259,697)（2026-12-13 修正）
+EXIT_BTN = (1259, 697)
+ROWS = PG.ROWS_PER_PAGE
+
+#: 裁头像时留的搜索余量（规范像素）：面板内部行距本身也会变（38.5~39）
+PORTRAIT_PAD = 6
+#: 高亮行阈值放宽到 0.68：黄色高亮 + 粒子特效盖在头像上，分会低 0.2
+HIGHLIGHT_THRESHOLD = 0.68
+
+
+def geometry_hint() -> str:
+    """面板对不上时给人看的处理办法（也是用户要求的提示词）。"""
+    return ("面板对不上。常见原因有两个：\n"
+            "       ① 游戏切过分辨率后 **界面 UI 没有重新排版**"
+            "（UI 会显得特别大、位置偏移）；\n"
+            "       ② 面板里还开着「是否要以所选角色进入？」之类的模态框，背景被压暗缩小。\n"
+            "       处理办法：**结束游戏进程（CW.exe）**，确认游戏以 "
+            "**1280×720（16:9）窗口**启动后再试。\n"
+            "       只切分辨率有时不会重排，结束进程重开最可靠。")
+
+
+# ---------------------------------------------------------------- 基础工具
+
+
+def same(a, b) -> float:
+    """两张同尺寸图的相关性（0~1）。"""
+    if a is None or b is None or a.size == 0 or b.size == 0:
+        return 0.0
+    if a.shape[:2] != b.shape[:2]:
+        return 0.0
+    ga = np.ascontiguousarray(a if a.ndim == 2 else cv2.cvtColor(a, cv2.COLOR_BGR2GRAY))
+    gb = np.ascontiguousarray(b if b.ndim == 2 else cv2.cvtColor(b, cv2.COLOR_BGR2GRAY))
+    return float(cv2.matchTemplate(ga, gb, cv2.TM_CCOEFF_NORMED).max())
+
+
+def wait_stable(c, timeout: float = 4.0, eps: float = 0.995):
+    """等画面稳定再截：面板有淡入 + 滑动动画，动画中间抓图整块都是偏的。"""
+    t0 = time.time()
+    prev = None
+    frame = c.post_screencap().wait().get()
+    while time.time() - t0 < timeout:
+        if prev is not None and same(prev, frame) > eps:
+            return frame
+        prev = frame
+        time.sleep(0.15)
+        frame = c.post_screencap().wait().get()
+    return frame
+
+
+def is_blank(frame, geom: "PG.Geom", row: int) -> bool:
+    """空行 = 深蓝纯色，头像区几乎没有亮像素（第 4 页只有 4 行，剩下都是空位）。"""
+    p = geom.portrait(frame, row, pad=0)
+    if p is None or p.size == 0:
+        return True
+    g = cv2.cvtColor(np.ascontiguousarray(p), cv2.COLOR_BGR2GRAY)
+    return float((g > 90).mean()) < 0.10
+
+
+# ---------------------------------------------------------------- 开面板
+
+
+def ensure_town(c, verbose: bool = True, tries: int = 2) -> tuple[bool, str]:
+    """确保人在城镇：面板只在城镇能正常打开。
+
+    判据只用 `scene.where()`（2026-12-13）：
+    - **波动门选图界面是盖在城镇上的浮层**，右下角城镇 HUD 还在，town 分数
+      一样是 0.98 —— 按分数判会以为在城镇，结果点不开面板；
+      所以只有 `town`（没有任何浮层）才算到了。
+    - 只有确认是浮层（panel / quickmenu / entry …）才按 ESC 关，
+      副本 / 野外（`other`）里 ESC 会打开快捷菜单，别按。
+    """
+    import scene
+
+    state = ""
+    esc_left = tries
+    other_waits = 0
+    for _ in range(tries * 2 + 6):
+        frame = c.post_screencap().wait().get()
+        state = scene.where(frame)
+        if state == "town":
+            return True, "town"
+        if state == "other":
+            other_waits += 1
+            if other_waits > 3:
+                break
+            time.sleep(0.8)
+            continue
+        if esc_left <= 0:
+            break
+        esc_left -= 1
+        if verbose:
+            print(f"  [panel] 当前是 {state}，按 ESC 回城镇"
+                  f"（剩余 {esc_left} 次）", flush=True)
+        KB.tap("ESC")
+        time.sleep(1.4)
+    return False, state
+
+
+def open_panel(c, verbose: bool = True, timeout: float = 12.0):
+    """点面板图标，用标题模板确认真的打开了。返回 (frame, geom) 或 (None, None)。"""
+    t0 = time.time()
+    attempt = 0
+    while time.time() - t0 < timeout:
+        attempt += 1
+        ui_coords.click(c, PS.PANEL_ICON, settle=1.2)
+        frame = wait_stable(c, timeout=1.6)
+        geom = PG.locate(frame)
+        if geom is not None:
+            if verbose:
+                print(f"  [panel] 副本状态面板已打开（第 {attempt} 次点击）{geom}",
+                      flush=True)
+            return frame, geom
+        if verbose:
+            print(f"  [panel] 第 {attempt} 次点击后没找到面板标题，重试…", flush=True)
+        time.sleep(0.6)
+    return None, None
+
+
+def close_panel(c, geom: "PG.Geom | None" = None, verbose: bool = False) -> None:
+    """关面板：先点「退出」，确认关不掉再按 ESC。
+
+    要做校验：退出按钮点歪一次就会把面板留在屏幕上，后面所有截图都带面板。
+    """
+    if geom is not None:
+        ui_coords.click(c, geom.point(EXIT_BTN), settle=1.0)
+    for _ in range(2):
+        frame = c.post_screencap().wait().get()
+        if PG.locate(frame) is None and not CD.is_panel(frame):
+            if verbose:
+                print("  [panel] 面板已关闭", flush=True)
+            return
+        KB.tap("ESC")           # 面板开着时 ESC 是关它（城镇里才会开菜单）
+        time.sleep(1.2)
+    if verbose:
+        print("  [panel] 面板可能没关掉", flush=True)
+
+
+# ---------------------------------------------------------------- 读
+
+
+def scan_page(frame, geom: "PG.Geom", page: int = 1, names=None) -> list[dict]:
+    """读当前这一帧的 12 行。
+
+    每行：page / row / name / score / attempts / blocked / status / current
+    `blocked` = 勘探中、露西申请中、解雇审核中之类**进不了副本**的状态。
+    """
+    cur_row = geom.current_row(frame)
+    # 「还剩几次」那列不写死位置：先在表头里找「逆战波动」（用户 2026-12-12）
+    canon = geom.to_canonical(frame)
+    span = geom.attempts_span(canon)
+    out: list[dict] = []
+    for r in range(ROWS):
+        if is_blank(frame, geom, r):
+            continue
+        patch = geom.portrait(frame, r, pad=PORTRAIT_PAD)
+        if patch is None:
+            continue
+        thr = HIGHLIGHT_THRESHOLD if r == cur_row else None
+        name, score = CD.identify_patch(patch, names, threshold=thr)
+        status = geom.row_status(frame, r)
+        out.append({"page": page, "row": r, "name": name,
+                    "score": round(float(score), 3),
+                    "attempts": bool(geom.has_attempts(frame, r, span=span,
+                                                       canon=canon)),
+                    "blocked": bool(status), "status": status,
+                    "current": r == cur_row})
+    return out
+
+
+def read_panel(c, pages: int = 1, verbose: bool = True,
+               save_prefix: str = "", keep_open: bool = False):
+    """开面板 → 读 pages 页 → 关面板。返回 (rows, geom, error)。
+
+    `keep_open=True` 时**读完后不关**（调用方马上要在面板里点行切角色；
+    以前读完就关，`switch_to` 用的是旧几何、对着已经关掉的面板点，
+    点击全落在城镇画面上 —— 2026-12-13 用户观察到「切角色其实没切」）。
+
+    安全原则：**几何没确认之前，绝不点翻页** —— 位置对不上时翻页坐标会落到
+    角色行上，弹出「是否要以所选角色进入？」的模态框，之后全乱。
+    """
+    ok_town, state = ensure_town(c, verbose=verbose)
+    if not ok_town:
+        return [], None, (f"不在城镇（{state}），面板只能在城镇读取。"
+                          f"回到城镇再试")
+
+    frame, geom = open_panel(c, verbose=verbose)
+    if frame is None or geom is None:
+        return [], None, "打不开副本状态面板。" + geometry_hint()
+
+    if not PG.is_canonical(geom) and verbose:
+        print(f"  [panel] 注意：面板几何不是规范的（{geom}），已按实测几何换算",
+              flush=True)
+
+    rows: list[dict] = []
+    cur = None
+    try:
+        frame = wait_stable(c)
+        geom = PG.locate(frame) or geom
+        probe = scan_page(frame, geom, 0)
+        got0 = [x for x in probe if x["name"]]
+        if not probe:
+            return [], geom, "面板里一行都没读到。" + geometry_hint()
+        if len(got0) <= len(probe) * 0.3:
+            return [], geom, (f"只认出 {len(got0)}/{len(probe)} 行，位置对不上，"
+                              f"为避免误点击已经停止。" + geometry_hint())
+
+        if pages > 1:
+            for _ in range(pages - 1):
+                ui_coords.click(c, geom.point(PREV_BTN), settle=0.7)
+            frame = wait_stable(c)
+
+        prev_sig = None
+        for page in range(1, pages + 1):
+            page_rows = scan_page(frame, geom, page)
+            if page_rows and not any(x["name"] for x in page_rows):
+                if verbose:
+                    print(f"  [panel] 第 {page} 页一个都没认出，等稳定后重扫",
+                          flush=True)
+                time.sleep(0.8)
+                frame = wait_stable(c)
+                page_rows = scan_page(frame, geom, page)
+            got = [x for x in page_rows if x["name"]]
+
+            sig = geom.portrait(frame, 0, pad=0)
+            if prev_sig is not None and same(prev_sig, sig) > 0.9:
+                if verbose:
+                    print(f"  [panel] 第 {page} 页翻不动了，停", flush=True)
+                break
+            prev_sig = sig
+            if save_prefix:
+                try:
+                    CD._imwrite(Path(f"{save_prefix}{page}.png"), frame)
+                except Exception:  # noqa: BLE001
+                    pass
+            if verbose:
+                print(f"  [panel] 第 {page} 页：{len(got)} 个角色", flush=True)
+            rows.extend(page_rows)
+            for item in page_rows:
+                if item["current"] and cur is None:
+                    cur = item
+
+            if len(page_rows) < ROWS or page >= pages:
+                break
+            ui_coords.click(c, geom.point(NEXT_BTN), settle=0.9)
+            nxt = wait_stable(c)
+            if same(sig, geom.portrait(nxt, 0, pad=0)) > 0.9:
+                if verbose:
+                    print("  [panel] 点了翻页但页面没变，停（不再多点，避免误触）",
+                          flush=True)
+                break
+            frame = nxt
+    finally:
+        if not keep_open:
+            close_panel(c, geom)
+
+    return rows, geom, ""
+
+
+# ---------------------------------------------------------------- 切角色
+
+
+def switch_to(c, geom: "PG.Geom", row: int, verbose: bool = True,
+              timeout: float = 90.0) -> bool:
+    """点第 row 行（0 基）→ 等确认框 → 点确认 → 等离开面板。
+
+    坐标按几何算，所以面板漂了也能点对（写死的话会点到隔壁行）。
+
+    2026-12-13 修的三处（用户观察到「面板没成功切到下一个角色」）：
+      1. **调用前必须保证面板还开着**（`read_panel(keep_open=True)`）——
+         以前读完就关，这里对着已经关掉的面板点，点击全落在城镇画面上；
+      2. 确认框用**画面特征**判（`PS.confirm_dialog_open`），不能只判
+         `is_panel`（面板一直开着，恒真，等于没判）；
+      3. 切完不能看「城镇分数」（面板/读条都会让它成立），
+         只看 `panel_geom.locate` 连续消失。
+    """
+    frame = c.post_screencap().wait().get()
+    if PG.locate(frame) is None:
+        if verbose:
+            print("  [panel] 面板没开着，先打开再切", flush=True)
+        frame, geom2 = open_panel(c, verbose=verbose)
+        if frame is None or geom2 is None:
+            return False
+        geom = geom2
+
+    xy = geom.point(CD.row_center(row))
+    if verbose:
+        print(f"  [panel] 切换到第 {row + 1} 行（{xy}）", flush=True)
+    ui_coords.click(c, xy, settle=1.2)
+
+    popped = False
+    for _ in range(10):
+        f = c.post_screencap().wait().get()
+        if PS.confirm_dialog_open(f):
+            popped = True
+            break
+        time.sleep(0.4)
+    if not popped:
+        if verbose:
+            print("  [panel] 没弹出确认框（这一行可能不能切，或点歪了）", flush=True)
+        return False
+    ui_coords.click(c, geom.point(PS.CONFIRM_YES), settle=1.2)
+
+    gone = 0
+    town_hits = 0
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        try:
+            f = c.post_screencap().wait().get()
+        except Exception:  # noqa: BLE001
+            time.sleep(0.5)
+            continue
+        if PG.locate(f) is None:
+            gone += 1
+            # 面板已消失，且城镇 HUD 连续出现 → 真的切完了（不是读条中途）
+            st, sc = ui_state.detect(f)
+            if (st == "town" and float(sc.get("town", 0) or 0) >= 0.5) \
+                    or scene_town_hud(f):
+                town_hits += 1
+                if gone >= 2 and town_hits >= 2:
+                    if verbose:
+                        print(f"  [panel] 已切到目标角色（{time.time()-t0:.1f}s "
+                              f"离开面板、城镇 HUD 已出现）", flush=True)
+                    time.sleep(1.5)
+                    return True
+            else:
+                town_hits = 0
+        else:
+            gone = 0
+            town_hits = 0
+        time.sleep(0.4)
+    if verbose:
+        print("  [panel] 等切换读条超时（面板一直没关）", flush=True)
+    return False
+
+
+def scene_town_hud(frame) -> bool:
+    """城镇 HUD 是否可见（不依赖整场景判定，防读条帧误判）。"""
+    try:
+        import hud_probe
+        return hud_probe.hud_present(frame) > 0.15
+    except Exception:  # noqa: BLE001
+        return False

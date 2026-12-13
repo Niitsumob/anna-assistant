@@ -1,0 +1,81 @@
+{
+    "interface_version": 2,
+    "name": "封印者日常助手",
+    "version": "0.2.0",
+    "description": "基于 MaaFramework 的封印者国服日常助手（自用）。仅处理纯界面日常、单人副本、单人周常与多角色轮换。",
+    "contact": "self-use only",
+    "license": "自用，不公开分发",
+    "controller": [
+        {
+            "name": "Win32-Front",
+            "label": "前台（唯一控制器）",
+            "description": "会抢占鼠标键盘。2026-12-08 决定：不做后台模式，全部走前台。",
+            "type": "Win32",
+            "permission_required": true,
+            "win32": {
+                "class_regex": "Direct3DWindowClass",
+                "window_regex": "CLOSERS",
+                "screencap": "DXGI_DesktopDup_Window",
+                "mouse": "SendMessage",
+                "keyboard": "Seize"
+            }
+        }
+    ],
+    "resource": [
+        {
+            "name": "Common",
+            "label": "主资源",
+            "path": ["./resource"]
+        }
+    ],
+    "agent": {
+        "child_exec": "python",
+        "child_args": ["../agent/main.py"]
+    },
+    "task": [
+        {
+            "name": "Daily_Mail",
+            "label": "邮件领取",
+            "entry": "Daily_Mail",
+            "controller": ["Win32-Front"],
+            "group": ["界面日常"]
+        },
+        {
+            "name": "Daily_SignIn",
+            "label": "每日签到（EV 活动面板）",
+            "entry": "Daily_SignIn",
+            "controller": ["Win32-Front"],
+            "group": ["界面日常"]
+        },
+        {
+            "name": "Daily_Reward",
+            "label": "每日任务奖励（全部领取）",
+            "entry": "Daily_Reward",
+            "controller": ["Win32-Front"],
+            "group": ["界面日常"]
+        },
+        {
+            "name": "Env_Check",
+            "label": "环境自检",
+            "entry": "Env_Check",
+            "controller": ["Win32-Front"],
+            "group": ["诊断"]
+        }
+    ],
+    "option": {},
+    "group": [
+        { "name": "界面日常" },
+        { "name": "日常副本" },
+        { "name": "周常" },
+        { "name": "轮换" },
+        { "name": "诊断" }
+    ],
+    "preset": [
+        {
+            "name": "全套界面日常",
+            "label": "全套界面日常",
+            "controller": "Win32-Front",
+            "task": ["Daily_Mail", "Daily_SignIn", "Daily_Reward"]
+        }
+    ]
+}

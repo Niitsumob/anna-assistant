@@ -1,0 +1,20 @@
+
+SYSTEM_OPTION = 
+{
+	ResolWidth = 2560,
+	ResolHeight = 1440,
+	AntiAliasing = 0,
+	MSType = 1,
+	MSQuality = 0,
+	ActionCameraOn = FALSE,
+	FlickerScreen = FALSE,
+	EFFECT_OPTIMIZATION = 1,
+	TownUserShowLevel = 4,
+	AllyEffectAlpha = 0.0653728,
+	AllyVoiceVolume = 20.8376,
+	NPCVoiceVolume = 0,
+	CharacterResourceUI = 
+	{
+	},
+	FirstSetting = TRUE,
+}

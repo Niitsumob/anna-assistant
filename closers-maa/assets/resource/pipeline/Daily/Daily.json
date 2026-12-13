@@ -1,0 +1,79 @@
+{
+    "Daily_Mail": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "EnvCheck",
+        "custom_action_param": {"base_width": 1280, "base_height": 720},
+        "next": ["Daily_Mail_Run"],
+        "on_error": ["Fatal_Stop"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "max_hit": 1,
+        "focus": "邮件：环境自检"
+    },
+    "Daily_Mail_Run": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "MailTask",
+        "custom_action_param": {"do_receive": true},
+        "next": ["Scene_Town"],
+        "on_error": ["[JumpBack]Goto_Town"],
+        "pre_delay": 0,
+        "post_delay": 500,
+        "max_hit": 1,
+        "timeout": 90000,
+        "focus": "邮件：ESC→第2页→邮件→全选→选择接收→关闭"
+    },
+
+    "Daily_SignIn": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "EnvCheck",
+        "custom_action_param": {"base_width": 1280, "base_height": 720},
+        "next": ["Daily_SignIn_Run"],
+        "on_error": ["Fatal_Stop"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "max_hit": 1,
+        "focus": "签到：环境自检"
+    },
+    "Daily_SignIn_Run": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "SignInTask",
+        "custom_action_param": {"do_claim": false},
+        "next": ["Scene_Town"],
+        "on_error": ["[JumpBack]Goto_Town"],
+        "pre_delay": 0,
+        "post_delay": 500,
+        "max_hit": 1,
+        "timeout": 90000,
+        "focus": "签到：EV 按钮→活动面板→每日签到奖励→关闭"
+    },
+
+    "Daily_Reward": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "EnvCheck",
+        "custom_action_param": {"base_width": 1280, "base_height": 720},
+        "next": ["Daily_Reward_Run"],
+        "on_error": ["Fatal_Stop"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "max_hit": 1,
+        "focus": "日常奖励：环境自检"
+    },
+    "Daily_Reward_Run": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "RewardTask",
+        "custom_action_param": {"do_claim": true},
+        "next": ["Scene_Town"],
+        "on_error": ["[JumpBack]Goto_Town"],
+        "pre_delay": 0,
+        "post_delay": 500,
+        "max_hit": 1,
+        "timeout": 90000,
+        "focus": "日常奖励：角色栏第3按钮→每日任务→全部领取→关闭"
+    }
+}

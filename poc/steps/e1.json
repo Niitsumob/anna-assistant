@@ -1,0 +1,5 @@
+[
+  {"op": "shot", "name": "a0"},
+  {"op": "tap", "key": "0x1B", "settle_ms": 1100},
+  {"op": "shot", "name": "a1"}
+]

@@ -1,0 +1,7 @@
+[
+  {"op": "shot", "name": "state0"},
+  {"op": "tap", "key": "0x1B", "settle_ms": 900},
+  {"op": "shot", "name": "state1_after_esc"},
+  {"op": "tap", "key": "0x1B", "settle_ms": 900},
+  {"op": "shot", "name": "state2_after_esc_esc"}
+]

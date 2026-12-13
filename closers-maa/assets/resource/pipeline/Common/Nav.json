@@ -1,0 +1,80 @@
+{
+    "Goto_Town": {
+        "recognition": "DirectHit",
+        "next": [
+            "Goto_Town_Check",
+            "[JumpBack]Goto_Town_LeaveDungeon",
+            "[JumpBack]Goto_Town_CloseMenu",
+            "[JumpBack]Goto_Town_ClosePopup",
+            "[JumpBack]Goto_Town_WaitLoading"
+        ],
+        "timeout": 60000,
+        "on_error": ["Fatal_Stop"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "max_hit": 1,
+        "focus": "回城：开始"
+    },
+    "Goto_Town_Check": {
+        "recognition": "And",
+        "all_of": ["Scene_Town"],
+        "inverse": true,
+        "next": [],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "focus": "回城：已不在城镇，继续处理"
+    },
+    "Goto_Town_CloseMenu": {
+        "recognition": "And",
+        "all_of": ["Scene_QuickMenu"],
+        "action": "ClickKey",
+        "key": 27,
+        "max_hit": 3,
+        "pre_delay": 0,
+        "post_delay": 500,
+        "focus": "回城：关闭快捷菜单"
+    },
+    "Goto_Town_LeaveDungeon": {
+        "recognition": "OCR",
+        "expected": ".*(结算|退出|放弃).*",
+        "roi": [400, 500, 480, 200],
+        "action": "Click",
+        "max_hit": 3,
+        "enabled": false,
+        "pre_delay": 0,
+        "post_delay": 500,
+        "focus": "回城：离开副本"
+    },
+    "Goto_Town_ClosePopup": {
+        "recognition": "And",
+        "all_of": ["Popup_Closable"],
+        "action": "Click",
+        "max_hit": 5,
+        "pre_delay": 0,
+        "post_delay": 400,
+        "focus": "回城：关闭弹窗"
+    },
+    "Goto_Town_WaitLoading": {
+        "recognition": "And",
+        "all_of": ["Scene_Loading"],
+        "action": "DoNothing",
+        "post_wait_freezes": {
+            "time": 600,
+            "target": [200, 200, 880, 320],
+            "threshold": 0.9
+        },
+        "max_hit": 10,
+        "pre_delay": 0,
+        "post_delay": 300,
+        "focus": "回城：等待加载"
+    },
+    "Fatal_Stop": {
+        "recognition": "DirectHit",
+        "action": "Custom",
+        "custom_action": "FatalStop",
+        "pre_delay": 0,
+        "post_delay": 0,
+        "focus": "致命错误：停止后续任务"
+    }
+}
