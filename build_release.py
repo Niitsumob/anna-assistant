@@ -69,6 +69,33 @@ HIDDEN_IMPORTS = [
     "maa.tasker", "maa.define", "maa.library", "maa.agent_client",
 ]
 
+#: exe 的清单：声明 Per-Monitor V2 DPI 感知。
+#: 不声明的话，Windows 显示缩放 125% 的机器上 GetClientRect 会假报
+#: 1280×720 为 1024×576（用户 2026-12-13 反馈），分辨率预检全错。
+MANIFEST_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="AnnaAssistant" version="1.0.0.0"
+                    processorArchitecture="*"/>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security><requestedPrivileges>
+      <requestedExecutionLevel level="requireAdministrator" uiAccess="false"/>
+    </requestedPrivileges></security>
+  </trustInfo>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+    </application>
+  </compatibility>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+    </windowsSettings>
+  </application>
+</assembly>
+"""
+
 
 def _maa_package() -> Path | None:
     """找 site-packages 里的 maa（连它自带的 bin 一起打包）。"""
@@ -174,12 +201,16 @@ def build() -> int:
     APP_DIR.mkdir(parents=True, exist_ok=True)
 
     _log("PyInstaller 打包 exe…")
+    manifest_path = ROOT / "build" / "app.manifest"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(MANIFEST_XML, encoding="utf-8")
     cmd = [
         sys.executable, "-m", "PyInstaller",
         "--noconfirm", "--clean",
         "--name", APP_NAME,
         "--noconsole",
         "--icon", str(ROOT / "poc" / "assets" / "ui" / "logo.ico"),
+        "--manifest", str(manifest_path),
         "--distpath", str(APP_DIR.parent),
         "--workpath", str(ROOT / "build"),
         "--specpath", str(ROOT / "build"),

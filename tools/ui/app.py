@@ -58,7 +58,7 @@ SKILL_CFG = USER_ROOT / "poc" / "skill_groups.json"
 OUT_DIR = USER_ROOT / "poc" / "out"
 
 APP_NAME = "安娜小助手"
-APP_VERSION = "v1.1.1"
+APP_VERSION = "v1.1.2"
 LOGO_ICO = WORKSPACE / "poc" / "assets" / "ui" / "logo.ico"
 #: 更新源仓库（"owner/repo"）。发布时填上，用户启动就会收到新版本提示。
 APP_REPO = UPDATE_REPO
@@ -177,6 +177,35 @@ def relaunch_elevated() -> bool:
 class _RECT(ctypes.Structure):
     _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
                 ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+
+def enable_dpi_awareness() -> None:
+    """声明本进程 DPI 感知（必须在任何窗口查询之前调用）。
+
+    用户 2026-12-13 反馈：游戏明明是 1280×720，软件却报「客户区 1024×576」。
+    1024×576 = 1280×720 ÷ 1.25 —— 用户把 Windows 显示缩放设成了 125%。
+    游戏是 DPI 感知进程，客户区是真实像素；我们的 exe 没有声明感知时，
+    Windows 会对 GetClientRect 做**假报**（返回按缩放折算后的逻辑尺寸），
+    于是 1280×720 被读成 1024×576，分辨率预检/user32 裁剪全跟着出错。
+
+    Qt 6 自己会声明 Per-Monitor V2，但那是 QApplication 构造**之后**才生效；
+    `find_games()` / `client_size()` 在界面初始化早期就被调用，所以这里先声明。
+    """
+    try:
+        # Per-Monitor V2（Win10 1703+）。这个函数在 user32，不在 shcore。
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(-4)
+        return
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        return
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def client_size(hwnd: int) -> tuple[int, int]:
@@ -1201,6 +1230,17 @@ class MainWindow(QWidget):
             cw, ch = client_size(self.hwnd)
             problem = resolution_problem(cw, ch)
             if problem:
+                # DPI 虚拟化兜底：未声明感知的进程会把 1280×720 读成 1024×576。
+                # 截图是真像素，用它的尺寸复核一次再决定要不要拦。
+                probe = capture_once(self.hwnd)
+                real = None if probe is None else (probe.shape[1], probe.shape[0])
+                if real and not resolution_problem(*real):
+                    self.log.append_line(
+                        f"[提示] 窗口尺寸接口报 {cw}×{ch}，但截图实际是 "
+                        f"{real[0]}×{real[1]}，按截图尺寸继续")
+                    cw, ch = real
+                    problem = ""
+            if problem:
                 self.log.append_line(f"[提示] {problem}")
                 ans = QMessageBox.warning(
                     self, "分辨率不对",
@@ -2042,6 +2082,8 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
 def main() -> int:
     argv = sys.argv[1:]
     shot_path = None
+    # DPI 感知要最先声明：晚于任何窗口枚举就会读到虚拟化尺寸
+    enable_dpi_awareness()
     # 控制台是 GBK 时，自检里打印任务名（带 emoji）会抛 UnicodeEncodeError，
     # 异常被 Qt 吞掉后表现成「自检跑到一半就不动了」。统一改成替换字符。
     try:
