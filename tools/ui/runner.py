@@ -16,7 +16,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 
-from .paths import python_for_scripts, scripts_root, user_root
+from .paths import (describe_python_problem, python_for_scripts,
+                    scripts_root, user_root)
 
 
 class Job:
@@ -35,9 +36,7 @@ class Job:
         py = python_for_scripts()
         if not py:
             # 打包版没有可用的 Python：由调用方把这条错误显示给用户
-            raise RuntimeError(
-                "找不到 Python 解释器，无法运行刷图脚本。"
-                "请安装 Python 3.12，或把 python.exe 放到软件目录。")
+            raise RuntimeError(describe_python_problem())
         return [*py, str(self.script_path()), *self.args]
 
     def display(self) -> str:
@@ -78,6 +77,16 @@ class QueueRunner(QThread):
     def run(self) -> None:  # noqa: D401
         t_all = time.time()
         all_ok = True
+        # 解释器问题在开跑前一次性查清并说清楚，别让每个任务各刷一遍失败
+        try:
+            Job("", "", "farm_rotate.py", []).command()
+        except RuntimeError as exc:
+            for line in str(exc).splitlines():
+                self.log.emit(line)
+            self.queue_finished.emit(False, time.time() - t_all)
+            return
+        except Exception:  # noqa: BLE001
+            pass  # 非解释器问题交给 _run_one 的常规路径报告
         for job in self._jobs:
             if self._stop:
                 all_ok = False
@@ -150,4 +159,10 @@ class QueueRunner(QThread):
         code = proc.returncode
         if code != 0 and not self._stop:
             self.log.emit(f"[退出码 {code}]")
+            if code == 9009:
+                self.log.emit(
+                    "[诊断] 9009 = Windows 找不到可执行的命令："
+                    "解释器路径无效（常见于微软商店的 python 占位符，"
+                    "或 Python 被卸载/移动）。运行日志上方的「检查更新」旁可查看"
+                    "建议；安装 python.org 的 Python 3.12 后重启软件即可。")
         return code == 0
