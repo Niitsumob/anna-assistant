@@ -39,7 +39,8 @@ from .hotkey import GlobalHotkey
 from .paths import app_root, user_root
 from .preview import PreviewWorker, capture_once
 from .runner import Job, QueueRunner
-from .updater import UPDATE_REPO, check as check_update
+from .updater import (UPDATE_REPO, check as check_update,
+                      check_detailed as check_update_detailed)
 from .skills import (TRIGGER_KINDS, SkillGroupEditor, SkillModel,
                      SkillOrderEditor, group_names, per_char_path)
 from .theme import C, FONT, FS_BASE, FS_SMALL, QSS
@@ -58,7 +59,7 @@ SKILL_CFG = USER_ROOT / "poc" / "skill_groups.json"
 OUT_DIR = USER_ROOT / "poc" / "out"
 
 APP_NAME = "安娜小助手"
-APP_VERSION = "v1.1.2"
+APP_VERSION = "v1.1.3"
 LOGO_ICO = WORKSPACE / "poc" / "assets" / "ui" / "logo.ico"
 #: 更新源仓库（"owner/repo"）。发布时填上，用户启动就会收到新版本提示。
 APP_REPO = UPDATE_REPO
@@ -290,6 +291,7 @@ _FIND_GAMES_ERROR = ""
 class UpdateChecker(QThread):
     """后台查新版本（网络请求不能卡住界面启动）。"""
     found = Signal(dict)
+    done = Signal(object)            # CheckResult
 
     def __init__(self, repo: str, current: str, parent=None):
         super().__init__(parent)
@@ -297,9 +299,10 @@ class UpdateChecker(QThread):
         self._current = current
 
     def run(self) -> None:  # noqa: D401
-        info = check_update(self._repo, self._current)
-        if info:
-            self.found.emit(info)
+        result = check_update_detailed(self._repo, self._current)
+        self.done.emit(result)
+        if result.status == "new":
+            self.found.emit(result.info)
 
 
 class UpdateDownloader(QThread):
@@ -388,21 +391,59 @@ class MainWindow(QWidget):
         self._downloader: UpdateDownloader | None = None
         self._dl_progress: QProgressDialog | None = None
         self._updating = False
+        self._manual_check = False
         QTimer.singleShot(2500, self._check_update_bg)
         # 上次「软件内更新」的结果（更新脚本写的）
         QTimer.singleShot(1200, self._report_last_update)
 
-    def _check_update_bg(self) -> None:
+    def _check_update_bg(self, manual: bool = False) -> None:
+        """查更新。`manual=True` 来自按钮：**无论结果如何都要给用户反馈**。"""
         if self._updating:
+            if manual:
+                self.log.append_line("[更新] 正在更新中，请稍候")
             return
         repo = str(self.cfg.get("update_repo") or APP_REPO)
         if not repo:
+            if manual:
+                self.log.append_line("[更新] 没有配置更新仓库")
             return
         if self._update_thread is not None and self._update_thread.isRunning():
+            if manual:
+                self.log.append_line("[更新] 正在检查，请稍候…")
             return
+        if manual:
+            self._manual_check = True
+            self.btn_check_update.setEnabled(False)
+            self.btn_check_update.setText("检查中…")
+            self.log.append_line(f"[更新] 检查新版本（当前 {APP_VERSION}）…")
         self._update_thread = UpdateChecker(repo, APP_VERSION, self)
         self._update_thread.found.connect(self._on_update_found)
+        self._update_thread.done.connect(self._on_check_done)
         self._update_thread.start()
+
+    def _on_check_done(self, result) -> None:
+        """检查完成：手动检查时把结果完整说出来，自动检查保持安静。"""
+        manual = getattr(self, "_manual_check", False)
+        self._manual_check = False
+        if hasattr(self, "btn_check_update"):
+            self.btn_check_update.setEnabled(True)
+            self.btn_check_update.setText("检查更新")
+        status = getattr(result, "status", "error")
+        if manual:
+            if status == "latest":
+                self.log.append_line(f"[更新] 已是最新版本 {APP_VERSION}")
+                QMessageBox.information(self, "检查更新",
+                                        f"已经是最新版本：{APP_VERSION}")
+            elif status == "error":
+                err = getattr(result, "error", "") or "未知错误"
+                self.log.append_line(f"[更新] 检查失败：{err}")
+                QMessageBox.warning(
+                    self, "检查更新失败",
+                    f"联网检查失败：\n{err}\n\n"
+                    f"可以先确认网络能打开 GitHub。\n"
+                    f"发布页：https://github.com/{UPDATE_REPO}/releases")
+        if status == "error" and not manual:
+            self.log.append_line(f"[更新] 检查失败（自动检查不打扰）：{getattr(result, 'error', '')}")
 
     def _report_last_update(self) -> None:
         """更新重启后读一下上次结果；成功就清掉标记，失败把错误显示出来。"""
@@ -424,6 +465,10 @@ class MainWindow(QWidget):
         zip_url = info.get("zip") or ""
         if getattr(self, "_updating", False):
             return
+        # 手动检查时按钮已恢复，这里不要再弹一次「检查中」
+        if hasattr(self, "btn_check_update"):
+            self.btn_check_update.setEnabled(True)
+            self.btn_check_update.setText("检查更新")
         self.log.append_line(f"[更新] 有新版本 {version}（当前 {APP_VERSION}）")
         if not zip_url:
             # 发布没传 zip：只能打开下载页
@@ -932,7 +977,8 @@ class MainWindow(QWidget):
         btn_update = QPushButton("检查更新")
         btn_update.setProperty("class", "ghost")
         btn_update.setToolTip(f"当前版本 {APP_VERSION}")
-        btn_update.clicked.connect(self._check_update_bg)
+        btn_update.clicked.connect(lambda: self._check_update_bg(manual=True))
+        self.btn_check_update = btn_update
         row.addWidget(btn_update)
         row.addStretch(1)
         body.addLayout(row)
