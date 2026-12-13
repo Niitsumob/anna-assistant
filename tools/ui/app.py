@@ -24,10 +24,12 @@ from PySide6.QtCore import (QLibraryInfo, QPoint, QProcess, QThread, QTranslator
                             Qt, QTimer, Signal)
 from PySide6.QtGui import QFont, QGuiApplication, QIcon
 from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout,
-                               QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
-                               QSizeGrip, QVBoxLayout, QWidget)
+                               QLabel, QLineEdit, QMenu, QMessageBox,
+                               QProgressDialog, QPushButton, QSizeGrip,
+                               QVBoxLayout, QWidget)
 
 from . import characters as CHAR
+from . import self_update
 from . import tasks as T
 from . import widgets as W
 from .characters import CharacterPicker
@@ -56,7 +58,7 @@ SKILL_CFG = USER_ROOT / "poc" / "skill_groups.json"
 OUT_DIR = USER_ROOT / "poc" / "out"
 
 APP_NAME = "安娜小助手"
-APP_VERSION = "v1.0.1"
+APP_VERSION = "v1.1.0"
 LOGO_ICO = WORKSPACE / "poc" / "assets" / "ui" / "logo.ico"
 #: 更新源仓库（"owner/repo"）。发布时填上，用户启动就会收到新版本提示。
 APP_REPO = UPDATE_REPO
@@ -271,6 +273,28 @@ class UpdateChecker(QThread):
             self.found.emit(info)
 
 
+class UpdateDownloader(QThread):
+    """后台下载更新 zip，边下边报进度。"""
+    progress = Signal(int, int)      # (已下载字节, 总字节)
+    done = Signal(str)               # zip 路径（"" = 失败）
+    failed = Signal(str)             # 错误信息
+
+    def __init__(self, url: str, parent=None):
+        super().__init__(parent)
+        self._url = url
+
+    def run(self) -> None:  # noqa: D401
+        dest = self_update.UPDATE_DIR / "update.zip"
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            self_update.download(self._url, dest,
+                                 on_progress=lambda d, t: self.progress.emit(d, t))
+        except Exception as exc:  # noqa: BLE001
+            self.failed.emit(str(exc))
+            return
+        self.done.emit(str(dest))
+
+
 class MainWindow(QWidget):
     def __init__(self):
         super().__init__()
@@ -332,9 +356,16 @@ class MainWindow(QWidget):
 
         # 新版本提示：后台查一次（不阻塞启动，失败静默）
         self._update_thread: UpdateChecker | None = None
+        self._downloader: UpdateDownloader | None = None
+        self._dl_progress: QProgressDialog | None = None
+        self._updating = False
         QTimer.singleShot(2500, self._check_update_bg)
+        # 上次「软件内更新」的结果（更新脚本写的）
+        QTimer.singleShot(1200, self._report_last_update)
 
     def _check_update_bg(self) -> None:
+        if self._updating:
+            return
         repo = str(self.cfg.get("update_repo") or APP_REPO)
         if not repo:
             return
@@ -344,23 +375,111 @@ class MainWindow(QWidget):
         self._update_thread.found.connect(self._on_update_found)
         self._update_thread.start()
 
+    def _report_last_update(self) -> None:
+        """更新重启后读一下上次结果；成功就清掉标记，失败把错误显示出来。"""
+        status, err = self_update.read_result()
+        if not status:
+            return
+        if status == "failed":
+            self.log.append_line("[更新] 上次软件内更新失败：")
+            for line in (err or "（没有错误详情）").splitlines()[-12:]:
+                self.log.append_line(f"        {line}")
+            self.log.append_line("       可以从发布页手动下载覆盖。")
+        elif status == "ok":
+            self.log.append_line(f"[更新] 已更新到 {APP_VERSION}")
+        self_update.clear_result()
+
     def _on_update_found(self, info: dict) -> None:
         version = info.get("version") or ""
         url = info.get("url") or ""
-        self.log.append_line(f"[更新] 有新版本 {version}（当前 {APP_VERSION}）{url}")
+        zip_url = info.get("zip") or ""
+        if getattr(self, "_updating", False):
+            return
+        self.log.append_line(f"[更新] 有新版本 {version}（当前 {APP_VERSION}）")
+        if not zip_url:
+            # 发布没传 zip：只能打开下载页
+            box = QMessageBox(self)
+            box.setWindowTitle("发现新版本")
+            box.setText(f"安娜小助手有新版本：{version}\n当前版本：{APP_VERSION}")
+            if info.get("notes"):
+                box.setDetailedText(str(info["notes"]))
+            open_btn = box.addButton("打开下载页", QMessageBox.AcceptRole)
+            box.addButton("以后再说", QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is open_btn and url:
+                import webbrowser
+                webbrowser.open(url)
+            return
+
         box = QMessageBox(self)
         box.setWindowTitle("发现新版本")
-        box.setText(f"安娜小助手有新版本：{version}\n当前版本：{APP_VERSION}")
+        box.setText(f"安娜小助手有新版本：{version}\n当前版本：{APP_VERSION}\n\n"
+                    f"可以直接在软件内更新：下载完成后软件会自动关闭，"
+                    f"替换文件后重新启动。")
         if info.get("notes"):
             box.setDetailedText(str(info["notes"]))
-        if url:
-            box.setInformativeText(f"下载地址：\n{url}")
-        open_btn = box.addButton("打开下载页", QMessageBox.AcceptRole)
+        now_btn = box.addButton("立即更新", QMessageBox.AcceptRole)
         box.addButton("以后再说", QMessageBox.RejectRole)
         box.exec()
-        if box.clickedButton() is open_btn and url:
-            import webbrowser
-            webbrowser.open(url)
+        if box.clickedButton() is now_btn and zip_url:
+            self._start_self_update(zip_url, version)
+
+    def _start_self_update(self, zip_url: str, version: str) -> None:
+        """下载 → 生成更新脚本 → 退出 → 脚本替换并重启。"""
+        self._updating = True
+        self.log.append_line(f"[更新] 正在下载 {version} …")
+        self._dl_progress = QProgressDialog(
+            "正在下载更新…", "", 0, 100, self)
+        self._dl_progress.setWindowTitle("软件更新")
+        self._dl_progress.setCancelButton(None)
+        self._dl_progress.setWindowModality(Qt.WindowModal)
+        self._dl_progress.setMinimumDuration(0)
+        self._dl_progress.setAutoClose(False)
+        self._dl_progress.setValue(0)
+        self._dl_progress.show()
+
+        self._downloader = UpdateDownloader(zip_url, self)
+        self._downloader.progress.connect(self._on_dl_progress)
+        self._downloader.done.connect(self._on_dl_done)
+        self._downloader.failed.connect(self._on_dl_failed)
+        self._downloader.start()
+
+    def _on_dl_progress(self, done: int, total: int) -> None:
+        pct = int(done * 100 / total) if total else 0
+        dlg = getattr(self, "_dl_progress", None)
+        if dlg is not None:
+            dlg.setValue(min(pct, 100))
+            dlg.setLabelText(
+                f"正在下载更新… {done / 1048576:.1f} / {total / 1048576:.0f} MB")
+
+    def _on_dl_failed(self, err: str) -> None:
+        self._updating = False
+        dlg = getattr(self, "_dl_progress", None)
+        if dlg is not None:
+            dlg.close()
+        self.log.append_line(f"[更新] 下载失败：{err}")
+        QMessageBox.warning(self, "下载失败",
+                            f"更新包下载失败：\n{err}\n\n"
+                            f"可以去发布页手动下载。")
+
+    def _on_dl_done(self, zip_path: str) -> None:
+        dlg = getattr(self, "_dl_progress", None)
+        if dlg is not None:
+            dlg.setValue(100)
+            dlg.close()
+        try:
+            ps1 = self_update.write_updater(
+                Path(zip_path), user_root(),
+                Path(sys.executable) if getattr(sys, "frozen", False)
+                else user_root() / "安娜小助手.exe")
+            self_update.launch(ps1)
+        except Exception as exc:  # noqa: BLE001
+            self._updating = False
+            self.log.append_line(f"[更新] 启动更新脚本失败：{exc}")
+            QMessageBox.warning(self, "更新失败", f"更新脚本启动失败：\n{exc}")
+            return
+        self.log.append_line("[更新] 下载完成，软件即将关闭并自动重启…")
+        QTimer.singleShot(800, QApplication.instance().quit)
 
     def _install_hotkey(self) -> None:
         spec = str(self.cfg.get("hotkey") or "F9")
@@ -1892,6 +2011,12 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
         # ---------------- 技能组配置可读
         check("技能组配置能解析", bool(win.skill_model.cfg.get("loop")),
               f"组数={len(win.skill_model.group_names())}")
+
+        # ---------------- 软件内更新
+        check("更新模块已装载",
+              hasattr(win, "_downloader") and hasattr(win, "_updating"))
+        check("更新脚本模板完整",
+              "Expand-Archive" in self_update._PS1 and "{{" in self_update._PS1)
     finally:
         globals()["save_config"] = real_save
         win.cfg = backup

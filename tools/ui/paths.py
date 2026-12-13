@@ -46,12 +46,11 @@ def describe_python_problem() -> str:
     tried = _PY_LAST_ERROR.get("tried") or []
     lines = [
         "找不到可用的 Python 解释器，无法运行刷图脚本。",
-        "软件需要系统安装 Python 3.12（含 cv2 / numpy / maa 依赖）。",
+        "发布版自带嵌入式 Python（软件目录下的 python\\ 文件夹），"
+        "如果它不见了，重新解压完整的发布包即可。",
         "",
-        "推荐做法（任选其一）：",
-        "  1) 安装 Python：从 python.org 下载 3.12 安装包，安装时勾选 Add to PATH，"
-        "然后执行  pip install maafw opencv-python numpy",
-        "  2) 把装好依赖的 python.exe 复制到本软件目录（与 安娜小助手.exe 同一文件夹）",
+        "也可以自己装 Python 3.12（从 python.org 下载，安装时勾选 Add to PATH），"
+        "然后执行  pip install maafw opencv-python numpy psutil pillow",
         "",
         "注意：微软商店的 python 占位符不能用（运行会直接退出，退出码 9009）。",
     ]
@@ -95,6 +94,12 @@ def python_for_scripts() -> list[str]:
       4. 常见安装位置
     都找不到时返回 `[]`，调用方应把错误明确报给用户。
 
+    ## 配置
+
+    打包版**自带嵌入式 Python**：exe 旁边有个 `python/` 目录（Python 官方
+    embeddable 包 + 依赖），优先用它，用户机器完全不用装 Python。
+    找不到 `python/` 才退回「找系统 Python」的老逻辑。
+
     ## 为什么要探测、跳过商店占位符
 
     用户 2026-12-13 在别的电脑上遇到：日志里只有 `[退出码 9009]`，没有任何
@@ -114,6 +119,11 @@ def python_for_scripts() -> list[str]:
     exe_dir = Path(sys.executable).resolve().parent
     py = shutil.which("py")
     candidates: list[list[str]] = []
+    # 1) 随包嵌入式 Python（最优先；发布包自带，用户不用装任何东西）
+    bundled = exe_dir / "python" / "python.exe"
+    if bundled.exists():
+        candidates.append([str(bundled), "-u"])
+    # 2) 用户自己放在软件目录里的 python.exe
     for name in ("python.exe",):
         p = exe_dir / name
         if p.exists():

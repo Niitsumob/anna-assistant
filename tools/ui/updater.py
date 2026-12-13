@@ -52,10 +52,13 @@ def is_newer(latest: str, current: str) -> bool:
 
 
 def check(repo: str, current: str, timeout: float = TIMEOUT) -> dict | None:
-    """查最新版本。有更新返回 `{"version", "url", "notes"}`，否则 None。
+    """查最新版本。有更新返回 `{"version", "url", "notes", "zip"}`，否则 None。
 
     网络错误、JSON 错误、限流（GitHub 未登录 60 次/小时）一律返回 None ——
     更新提示是锦上添花，不能因为查更新失败影响正常使用。
+
+    `zip` 是发布里第一个 `.zip` 附件的下载地址（直接给软件内更新用）；
+    发布没传 zip 时为空字符串，界面就退回「打开下载页」。
     """
     repo = str(repo or "").strip()
     if not repo or "/" not in repo:
@@ -72,9 +75,16 @@ def check(repo: str, current: str, timeout: float = TIMEOUT) -> dict | None:
     tag = str(data.get("tag_name") or "")
     if not is_newer(tag, current):
         return None
+    zip_url = ""
+    for asset in data.get("assets") or []:
+        name = str(asset.get("name") or "")
+        if name.lower().endswith(".zip"):
+            zip_url = str(asset.get("browser_download_url") or "")
+            break
     return {"version": tag,
             "url": str(data.get("html_url") or ""),
-            "notes": str(data.get("body") or "")[:800]}
+            "notes": str(data.get("body") or "")[:800],
+            "zip": zip_url}
 
 
 def _selftest() -> int:

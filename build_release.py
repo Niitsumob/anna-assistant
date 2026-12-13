@@ -26,6 +26,8 @@ import json
 import shutil
 import subprocess
 import sys
+import urllib.request
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -52,6 +54,16 @@ POC_FILES = [
 #: 首次发布时把开发机的当初始值带过去（用户之后改的是发布目录里那份）。
 UI_CONFIG_SRC = ROOT / "tools" / "ui" / "ui_config.json"
 
+#: 随包嵌入式 Python（用户机器不用装任何东西）
+PY_VER = "3.12.10"
+PY_EMBED_URL = (f"https://www.python.org/ftp/python/{PY_VER}/"
+                f"python-{PY_VER}-embed-amd64.zip")
+PY_DIR = ROOT / "build" / "python_embed"
+PY_DEPS = ["maafw==5.16.1", "numpy==2.5.4", "opencv-python==5.0.0.93",
+           "psutil==7.2.2", "pillow"]
+PYPI_MIRROR = "https://pypi.tuna.tsinghua.edu.cn/simple"
+PY_CHECK = "import cv2, numpy, maa, psutil, PIL"
+
 HIDDEN_IMPORTS = [
     "tools.ui.app", "maa", "maa.toolkit", "maa.controller", "maa.resource",
     "maa.tasker", "maa.define", "maa.library", "maa.agent_client",
@@ -65,6 +77,51 @@ def _maa_package() -> Path | None:
         return Path(maa.__file__).resolve().parent
     except Exception:  # noqa: BLE001
         return None
+
+
+def _prepare_embedded_python() -> Path:
+    """下载官方 embeddable Python 并把依赖装进去，缓存在 build/python_embed/。
+
+    只在缓存不完整时联网（首次构建、或删了 build/ 之后）。
+    `python312._pth` 必须加 `Lib\\site-packages` 和 `import site`，
+    否则 embeddable 包默认不扫描 site-packages。
+    """
+    exe = PY_DIR / "python.exe"
+    ok = False
+    if exe.exists():
+        r = subprocess.run([str(exe), "-c", PY_CHECK], capture_output=True)
+        ok = r.returncode == 0
+    if ok:
+        _log(f"嵌入式 Python 已缓存：{PY_DIR}")
+        return PY_DIR
+
+    if PY_DIR.exists():
+        _log("嵌入式 Python 缓存不完整，重建")
+        shutil.rmtree(PY_DIR)
+    PY_DIR.mkdir(parents=True, exist_ok=True)
+
+    zip_path = ROOT / "build" / "python_embed.zip"
+    _log(f"下载 Python {PY_VER} embeddable…")
+    urllib.request.urlretrieve(PY_EMBED_URL, zip_path)
+    with zipfile.ZipFile(zip_path) as z:
+        z.extractall(PY_DIR)
+    zip_path.unlink()
+
+    (PY_DIR / "python312._pth").write_text(
+        f"python312.zip\n.\nLib\\site-packages\nimport site\n", encoding="utf-8")
+    _log("安装依赖（镜像源）…")
+    rc = subprocess.call([
+        sys.executable, "-m", "pip", "install", "--quiet",
+        "--target", str(PY_DIR / "Lib" / "site-packages"),
+        "--no-warn-script-location", "-i", PYPI_MIRROR, *PY_DEPS])
+    if rc != 0:
+        raise RuntimeError(f"pip 安装依赖失败（退出码 {rc}）")
+    r = subprocess.run([str(exe), "-c", PY_CHECK], capture_output=True)
+    if r.returncode != 0:
+        raise RuntimeError(
+            "嵌入式 Python 自检失败：\n" + r.stderr.decode("utf-8", "replace"))
+    _log(f"嵌入式 Python 就绪：{PY_DIR}")
+    return PY_DIR
 
 
 def _log(msg: str) -> None:
@@ -159,6 +216,12 @@ def build() -> int:
     _log("拷贝 poc 资源…")
     _copy_poc(exe_dir / "poc")
     _copy_extra(exe_dir)
+
+    _log("放入嵌入式 Python…")
+    embed_src = _prepare_embedded_python()
+    shutil.copytree(embed_src, exe_dir / "python", dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+
     if UI_CONFIG_SRC.exists():
         cfg = json.loads(UI_CONFIG_SRC.read_text(encoding="utf-8"))
         # 不把开发机的绝对路径带进发布包（技能组编辑对象要回到默认「通用」）
