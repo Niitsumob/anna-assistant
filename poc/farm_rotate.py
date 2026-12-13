@@ -148,10 +148,15 @@ def back_to_town(ctrl, tries: int = 6, verbose: bool = True) -> bool:
     - `town`     → 到了
     - `result`   → 副本结算浮层：没有「脱离作战」，点「移动到区域城市」
     - 其它       → 按 ESC（快捷菜单/面板/入场系统/选图界面都是按一下关掉）
+
+    每步都打日志（用户 2026-12-13：别的电脑上一直 ESC 却不说明原因，
+    排查时只能靠猜）。失败时附上 town 分数，能直接看出是没认出来还是真不在城镇。
     """
-    for _ in range(tries):
+    for i in range(tries):
         frame = ctrl.post_screencap().wait().get()
         where = scene.where(frame)
+        if verbose:
+            print(f"  [back] 第 {i + 1} 次判定：{where}", flush=True)
         if where == "town":
             if verbose:
                 print("  已在城镇", flush=True)
@@ -166,7 +171,17 @@ def back_to_town(ctrl, tries: int = 6, verbose: bool = True) -> bool:
     where = scene.where(frame)
     ok = where == "town"
     if verbose:
-        print(f"  回城镇{'成功' if ok else f'失败（{where}）'}", flush=True)
+        msg = f"  回城镇{'成功' if ok else f'失败（{where}）'}"
+        if not ok:
+            try:
+                import ui_state
+                _st, sc = ui_state.detect(frame)
+                msg += (f"，town 分数 {sc.get('town', 0):.2f}"
+                        f"（低于 0.62 就认不出来；"
+                        f"确保游戏是 1280×720 且右下角 HUD 没被遮挡）")
+            except Exception:  # noqa: BLE001
+                pass
+        print(msg, flush=True)
     return ok
 
 
