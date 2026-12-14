@@ -37,19 +37,19 @@ def show(frame, title: str = "") -> None:
     base = SR.measure_baseline(frame)
     if title:
         print(f"\n== {title} ==")
-    for row, keys in (("top", SR.TOP_KEYS), ("bottom", SR.BOT_KEYS)):
+    for row in ("top", "bottom"):
         print(f"\n[{row}]")
-        for col, key in enumerate(keys):
-            item = res[row][key]
+        for item in res[row]:
+            col = item["col"]
             bright = SR.slot_brightness(frame, col, row == "top")
-            cd = SR.slot_cooldown_text(frame, col, row == "top")
             ref = base[row][col]
-            mark = "CD?" if cd else ("变暗" if bright < ref * 0.65 else "   ")
-            if item is None:
-                print(f"  {key:8} {'—':<32} {mark} 亮度 {bright:.0f}/{ref:.0f}")
+            cd = bright / max(ref, 1) < 0.7
+            mark = "CD" if cd else "  "
+            if item["name"] is None:
+                print(f"  [{col:2}] {item['key']:8} {'—':<32} {mark} 亮度 {bright:.0f}/{ref:.0f}")
             else:
                 c = _color(item["score"])
-                print(f"  {key:8} {c}{item['name']:<28} {item['score']:.2f}{RESET} "
+                print(f"  [{col:2}] {item['key']:8} {c}{item['name']:<28} {item['score']:.2f}{RESET} "
                       f"{mark} 亮度 {bright:.0f}/{ref:.0f}")
 
 

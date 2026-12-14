@@ -141,25 +141,44 @@ def crop_slot(frame: np.ndarray, col: int, top: bool) -> np.ndarray:
 
 
 def recognize_bar(frame: np.ndarray, class_code: str = CLASS_CODE) -> dict:
-    """识别整条技能栏。返回 {"top": {键: 结果}, "bottom": {键: 结果}}。
+    """识别整条技能栏。返回**按格子列号**的结果：
 
-    每个结果是 {"name": 模板名, "score": 分数} 或 None（认不出来）。
-    截图尺寸不是 1280×720 时先缩放到标准尺寸（坐标表按它写的）。
+        {
+          "top":    [{col, key, name, score}, ...],   # 11 格，按从左到右
+          "bottom": [{col, key, name, score}, ...],   # 12 格
+        }
+
+    - `col` 是格子列号（0 起）—— 用户可以把任意技能拖到任意格，**不要用键位当身份**；
+    - `key` 只是该位置的默认键位标签，仅供参考（用户可能重绑）；
+    - `name` 是识别出的技能模板名，`score` 是匹配分；认不出为 None。
+
+    技能栏内容与位置随角色/用户自定义变化，战斗逻辑应当按 `name` 找目标技能，
+    而不是假设「某键 = 某技能」。
     """
     if frame.shape[:2] != (720, 1280):
         frame = cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA)
     templates = _load_templates(class_code)
-    out: dict = {"top": {}, "bottom": {}}
+    out: dict = {"top": [], "bottom": []}
     for top, keys in ((True, TOP_KEYS), (False, BOT_KEYS)):
         row = "top" if top else "bottom"
         for col, key in enumerate(keys):
             tile = crop_slot(frame, col, top)
-            if tile.size == 0 or tile.shape[:2] != (SLOT, SLOT):
-                out[row][key] = None
-                continue
-            r = _match(tile, templates)
-            out[row][key] = {"name": r[0], "score": r[1]} if r else None
+            item = {"col": col, "key": key, "name": None, "score": 0.0}
+            if tile.size != 0 and tile.shape[:2] == (SLOT, SLOT):
+                r = _match(tile, templates)
+                if r:
+                    item["name"], item["score"] = r[0], r[1]
+            out[row].append(item)
     return out
+
+
+def find_skill(bar: dict, name: str) -> dict | None:
+    """在识别结果里按技能名找格子（先上排后下排）。找不到返回 None。"""
+    for row in ("top", "bottom"):
+        for item in bar.get(row, []):
+            if item.get("name") == name:
+                return item
+    return None
 
 
 def slot_brightness(frame: np.ndarray, col: int, top: bool) -> float:
@@ -240,18 +259,24 @@ def _selftest() -> int:
         print("  (没有回归截图 poc/out/full_town_skillbar.png，只测几何)")
     else:
         res = recognize_bar(frame)
-        known = {  # 2026-12-14 肉眼确认过的
-            ("top", "W"): "CLASS_2_ONE_INCH",
-            ("top", "E"): "CLASS_2_SWING",
-            ("top", "G"): "CLASS_4_HYPER_SLASH",
-            ("bottom", "D"): "CLASS_1_HYPER_SLASH",
-            ("bottom", "SPACE"): "CLASS_4_QUAKE_EX",
+        known = {  # 2026-12-14 肉眼确认过的：按列号查
+            ("top", 1): "CLASS_2_ONE_INCH",
+            ("top", 2): "CLASS_2_SWING",
+            ("top", 5): "CLASS_4_HYPER_SLASH",
+            ("bottom", 3): "CLASS_1_HYPER_SLASH",
+            ("bottom", 0): "CLASS_4_QUAKE_EX",
         }
-        for (row, key), want in known.items():
-            got = res[row].get(key)
-            expect(f"{row}/{key} = {want}",
+        by_col = {(row, item["col"]): item
+                  for row in ("top", "bottom") for item in res[row]}
+        for (row, col), want in known.items():
+            got = by_col.get((row, col))
+            expect(f"{row}[{col}] = {want}",
                    got is not None and got["name"] == want,
                    str(got))
+        # 按技能名反查（用户自定义栏位时战斗逻辑的用法）
+        found = find_skill(res, "CLASS_4_HYPER_SLASH")
+        expect("find_skill 按名找到格子",
+               found is not None and found["col"] == 5, str(found))
     # 几何自检（不依赖截图）
     fl = np.zeros((720, 1280, 3), np.uint8)
     expect("格子坐标在画面内", crop_slot(fl, 10, True).shape == (40, 40, 3))
