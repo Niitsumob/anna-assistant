@@ -30,6 +30,8 @@ import numpy as np
 
 WORKSPACE = Path(__file__).resolve().parent.parent
 ICON_DIR = WORKSPACE / "poc" / "assets" / "extracted" / "all_icons"
+#: 从实机截图裁出的补充模板（客户端资源里缺失的技能图标）
+EXTRA_DIR = WORKSPACE / "poc" / "assets" / "skillbar_extra"
 
 #: 塞特（BEAST）第一版只做这个职业；其他职业等验证后再加
 CLASS_CODE = "BEAST"
@@ -84,18 +86,29 @@ def _feat(img: np.ndarray, size: int = 64, mask_ui: bool = False):
 
 
 def _load_templates(class_code: str):
-    """加载某个职业的全部技能图标（带缓存）。"""
+    """加载某个职业的全部技能图标（带缓存）。
+
+    除了解包全量图标，还加载 `poc/assets/skillbar_extra/` 里从实机截图
+    裁出来的补充模板（阿波菲斯/伊西斯/梅杰德/巴斯特 4 个技能在客户端
+    资源里不存在，2026-12-14 全量重扫 12.2 万个 CMF 确认——只能用截图当模板）。
+    """
     if _CACHE["templates"] is not None and _CACHE["class_code"] == class_code:
         return _CACHE["templates"]
     out = []
     pattern = str(ICON_DIR / f"HQ_ICON_SKILL_SI_{class_code}_*.PNG")
-    for f in sorted(glob.glob(pattern)):
-        im = _to_bgr(_imread(f))
-        if im is None:
-            continue
-        name = os.path.basename(f)[:-4].replace(f"HQ_ICON_SKILL_SI_{class_code}_", "")
-        q, m = _feat(im, mask_ui=True)
-        out.append((name, q, m))
+    prefixes = (str(ICON_DIR), str(EXTRA_DIR))
+    for base in prefixes:
+        pat = os.path.join(base, f"HQ_ICON_SKILL_SI_{class_code}_*.PNG")
+        for f in sorted(glob.glob(pat)):
+            im = _to_bgr(_imread(f))
+            if im is None:
+                continue
+            name = os.path.basename(f)[:-4].replace(
+                f"HQ_ICON_SKILL_SI_{class_code}_", "")
+            if any(n == name for n, _q, _m in out):
+                continue          # 补充模板不覆盖解包模板
+            q, m = _feat(im, mask_ui=True)
+            out.append((name, q, m))
     _CACHE["templates"] = out
     _CACHE["class_code"] = class_code
     return out
@@ -182,19 +195,26 @@ def available(frame: np.ndarray, col: int, top: bool,
               baseline: float | None = None) -> bool:
     """技能格是否可用（不在 CD 中）。
 
-    `baseline`：该格「可用时」的参考亮度。传了就按「亮度相比基线下降 >35%」
-    判 CD（更稳）；不传就只用白色数字检测（可能漏判）。
-    建议在进图前（全冷却好）先调 `measure_baseline()` 存一份。
+    **2026-12-14 用同场景同角色的全可用/全 CD 对照帧实测**：
+    CD 遮罩让格子亮度降到可用时的 0.23~0.67 倍（绝大多数 <0.4），
+    所以「当前亮度 / 该格可用基准亮度 < 0.7」就是 CD。
+    （3 格、NUMLOCK、NUM/ 是特殊技能/固定 UI，遮罩不明显，不在普通技能判定范围。）
+
+    `baseline`：该格「可用时」的参考亮度，强烈建议传入（用 `measure_baseline`
+    在进图前/城镇记录）。不传则只退化为「绝对亮度 < 45 视为 CD」的粗判。
     """
-    if slot_cooldown_text(frame, col, top):
-        return False
+    b = slot_brightness(frame, col, top)
     if baseline is not None and baseline > 1:
-        return slot_brightness(frame, col, top) >= baseline * 0.65
-    return True
+        return b / baseline >= 0.7
+    return b >= 45.0
 
 
 def measure_baseline(frame: np.ndarray) -> dict:
-    """记录「技能全部可用」时每格的亮度基准（进图前调用一次）。"""
+    """记录「技能全部可用」时每格的亮度基准（进图前调用一次）。
+
+    返回 {"top": [按列序的亮度], "bottom": [...]}。之后每个格子用
+    `available(frame, col, top, baseline=base["top"][col])` 判可用性。
+    """
     return {
         "top": [round(slot_brightness(frame, i, True), 1)
                 for i in range(len(TOP_KEYS))],
