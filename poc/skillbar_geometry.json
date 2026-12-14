@@ -1,0 +1,62 @@
+{
+  "geometry": {
+    "screen": [
+      1282,
+      722
+    ],
+    "slot": 40,
+    "pitch": 45,
+    "top_y": 612,
+    "bot_y": 659,
+    "x0": 570
+  },
+  "slots": {
+    "top": [
+      "Q",
+      "W",
+      "E",
+      "R",
+      "T",
+      "G",
+      "1",
+      "2",
+      "3",
+      "4",
+      "TAB"
+    ],
+    "bottom": [
+      "SPACE",
+      "A",
+      "S",
+      "D",
+      "F",
+      "C",
+      "V",
+      "5",
+      "6",
+      "7",
+      "NUMLOCK",
+      "NUM/"
+    ]
+  },
+  "matched_2026_12_14": {
+    "Q": null,
+    "W": "CLASS_2_ONE_INCH",
+    "E": "CLASS_2_SWING",
+    "R": "CLASS_2_HYPER_NEEDLE",
+    "T": "CLASS_3_HYPER_WORLD",
+    "G": "CLASS_4_HYPER_SLASH",
+    "1": null,
+    "2": null,
+    "3": null,
+    "4": null,
+    "TAB": null,
+    "SPACE": "CLASS_4_QUAKE_EX",
+    "A": "CLASS_4_SLASH_EX",
+    "S": "CLASS_4_NEEDLE_SHOT_EX",
+    "D": "CLASS_1_HYPER_SLASH",
+    "F": null,
+    "C": "COMMON_BEAST_MODE",
+    "V": null
+  }
+}
