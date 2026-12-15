@@ -125,136 +125,135 @@ def is_entry(frame) -> bool:
     return hit is not None
 
 
-# ---------------------------------------------------------------- 固定坐标（1280×720）
+# ---------------------------------------------------------------- 全 OCR 流程
+#
+# 2026-12-16 推倒重做：以前用「固定坐标 + 模板匹配」两套混着，问题一堆：
+#   - 坐标是照某一张截图标的，用户界面缩放/分辨率一变就全歪；
+#   - 左侧分类列表**内容不固定**（收藏夹组 Tab 下是「日常/周本/收藏夹组3/4」，
+#     副本分类 Tab 下才是「全部/推荐副本/特殊/活动/…」）；
+#   - 小模板（62×28）在全屏里会撞到别处的相似块（实测点到了副本卡片）。
+# 现在全部按**屏幕上的文字**定位，和分辨率、缩放、列表内容都无关。
 
-#: 顶部「副本分类」Tab 中心。面板有记忆，可能已经是高亮态 —— 照样点一下没坏处。
-TAB_CATEGORY_XY = (154, 26)
-#: 左侧分类列表：**用固定坐标点**，不靠模板。
-#: 2026-12-16 实测「特殊」模板全屏会命中右侧的副本卡片「堕落之妃」，
-#: 点下去直接进本（用户反馈的问题）。列表位置是固定的，坐标比模板可靠。
-CATEGORY_XY = {
-    "全部": (100, 88),
-    "推荐副本": (100, 130),
-    "特殊": (100, 196),
-    "活动": (100, 240),
-    "军团长讨伐": (100, 284),
-    "整合副本": (100, 328),
-    "军团长调查": (100, 372),
-    "纪念任务": (100, 416),
-    "格瑞莫": (100, 460),
-    "古龙遗迹": (100, 504),
-}
+#: 面板里出现这个就说明「整合入场系统」开着
+ENTRY_TITLE_KEYWORD = "整合入场系统"
+#: 我们要点的那两个标签 / 分类（按文字匹配，不用坐标）
+TAB_TARGET = "副本分类"
+CATEGORY_TARGET = "特殊"
+#: 波动门卡片的标题关键字
+WAVEGATE_KEYWORDS = ("逆战波动", "逆戰波動")
 
 
-def _split_wavegate_candidates(ctrl, verbose: bool = True):
-    """在**卡片区**里找波动门卡片，返回 (坐标, 分数) 或 (None, 0)。
-
-    只在 `ROI_CARDS` 里找，不全区乱找 —— 否则会把右侧的普通副本卡片
-    （堕落之妃之类，长得也很像）当成波动门。
-    """
-    frame = ctrl.post_screencap().wait().get()
-    hit = locate(frame, CARD_WAVEGATE, roi=ROI_CARDS)
-    if hit is None:
-        return None, 0.0
-    x, y, score = hit
-    return (int(x), int(y)), score
-
-
-#: 卡片网格（1280×720）：3 列 × 2 行
-CARD_COLS_X = (232, 588, 944)        # 三列的左边缘
-CARD_ROW_TITLES = (62, 348)          # 两行标题带的 y 起点
-CARD_TITLE_H = 33                    # 标题带高度
-CARD_AREA_X1 = 1280
-
-#: 波动门卡片的标题关键字（用户 2026-12-16：直接认字比模板稳）
-WAVEGATE_KEYWORDS = ("逆战波动", "逆戰波動", "波动")
-
-
-def find_wavegate_card(ctrl, verbose: bool = True):
-    """OCR 卡片标题，找出波动门那张，返回它的卡片中心坐标。
-
-    为什么用 OCR 不用模板（2026-12-16 用户建议 + 实测）：
-      - 模板匹配：波动门 0.99，但「堕落之妃的安息处」也有 0.80 —— 分不开；
-      - OCR 标题：`操作：逆战波动` (1.00) vs `堕落之妃的安息处` (0.96)，
-        内容完全不同，直接按名字找，命中即点。
-    """
+def _ocr_all(frame, scale: float = 2.0):
+    """整帧 OCR，返回 [(中心x, 中心y, 文字, 分数)]（坐标已换算回 1280×720）。"""
     import gate_scan as GS
     eng = GS._ocr()
     if eng is None:
-        if verbose:
-            print("     [ocr] 引擎不可用，退回模板匹配", flush=True)
-        xy, score = _split_wavegate_candidates(ctrl)
-        return xy if score >= 0.88 else None
-
-    frame = ctrl.post_screencap().wait().get()
+        return []
     f = CD.normalize(frame)
     if f is None:
-        return None
-    for row_i, y0 in enumerate(CARD_ROW_TITLES):
-        y1 = y0 + CARD_TITLE_H
-        strip = f[y0:y1, 220:CARD_AREA_X1]
-        if strip.size == 0:
+        return []
+    big = cv2.resize(f, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    try:
+        results, _ = eng(big)
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for box, text, score in (results or []):
+        if not text or (score or 0) < 0.5:
             continue
-        big = cv2.resize(strip, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-        try:
-            results, _ = eng(big)
-        except Exception:  # noqa: BLE001
+        xs = [pt[0] / scale for pt in box]
+        ys = [pt[1] / scale for pt in box]
+        out.append((sum(xs) / len(xs), sum(ys) / len(ys), str(text), float(score)))
+    return out
+
+
+def _find_text(items, keyword: str, y_min=None, y_max=None,
+               x_min=None, x_max=None):
+    """在 OCR 结果里找含关键词的一条，可限定区域。返回 (x, y, text, score)。"""
+    for x, y, text, score in items:
+        if keyword not in text:
             continue
-        for box, text, score in (results or []):
-            if not text or (score or 0) < 0.5:
-                continue
-            if not any(k in text for k in WAVEGATE_KEYWORDS):
-                continue
-            # OCR 坐标是 2 倍放大后的；x 换算回 1280 基准
-            cx = box[0][0] / 2.0 + 220
-            # 找到最接近的列，点该卡片中心
-            col = min(range(len(CARD_COLS_X)),
-                      key=lambda i: abs(CARD_COLS_X[i] + 140 - cx))
-            card_cx = CARD_COLS_X[col] + 140
-            card_cy = y0 + 135          # 卡片竖直中心（标题到卡片底的中段）
-            if verbose:
-                print(f"     卡片「{text}」→ 第 {row_i+1} 行第 {col+1} 列 "
-                      f"({card_cx},{card_cy})", flush=True)
-            return (card_cx, card_cy)
+        if y_min is not None and y < y_min:
+            continue
+        if y_max is not None and y > y_max:
+            continue
+        if x_min is not None and x < x_min:
+            continue
+        if x_max is not None and x > x_max:
+            continue
+        return x, y, text, score
     return None
 
 
-def prepare_wavegate(ctrl, verbose: bool = True) -> bool:
-    """固定流程：副本分类 → 特殊 → 波动门卡片。
+def find_wavegate_card(ctrl, verbose: bool = True):
+    """OCR 找波动门的卡片标题，返回卡片中心坐标。
 
-    **每一步都不依赖「界面变了」这个信号**（2026-12-16 用户提醒）：
-    面板有记忆，进来时可能就停在「特殊」，点它不会产生任何变化。
-    所以判据只看**终态**：卡片区里有没有波动门卡片。
-
-    - Tab 和分类列表位置固定 → 用坐标点，避免小模板在画面别处误命中
-      （实测「特殊」模板会命中右侧的副本卡片，点下去直接进本）；
-    - 点完「特殊」后如果没看到波动门卡片，**重点最多 3 次**（点歪/被动画吞掉）；
-    - 波动门卡片只在卡片区找，且分数要 ≥ 0.88（实测波动门 0.99、
-      普通副本卡片只有 0.80，这个阈值能把两者分开）。
+    卡片标题里带「逆战波动」，普通副本不会出现这四个字。
     """
-    # ① 点「副本分类」（已经在这页时点了也无害）
+    frame = ctrl.post_screencap().wait().get()
+    items = _ocr_all(frame)
+    hit = _find_text(items, "逆战波动")
+    if hit is None:
+        return None
+    x, y, text, score = hit
     if verbose:
-        print("  [entry] ① 副本分类", flush=True)
-    ui_coords.click(ctrl, TAB_CATEGORY_XY, settle=0.9)
+        print(f"     卡片「{text}」({score:.2f}) @ ({x:.0f},{y:.0f})", flush=True)
+    # 标题在卡片顶部，点击点往下挪到卡片中部（避免点到标题栏的关闭按钮）
+    return (int(x), int(y) + 70)
 
-    # ②③ 点「特殊」→ 找波动门卡片。本来就在特殊时，第一轮就能找到。
+
+def prepare_wavegate(ctrl, verbose: bool = True) -> bool:
+    """全 OCR 流程：副本分类 → 特殊 → 波动门卡片。
+
+    每一步都先截图 OCR，按**屏幕上的文字**定位再点，不用坐标、不用小模板。
+    这样界面缩放、分辨率、左侧列表内容变化都不影响。
+
+    点「特殊」后如果没看到波动门卡片会重点，最多 3 次。
+    """
+    def _click_text(keyword: str, label: str, **region) -> bool:
+        frame = ctrl.post_screencap().wait().get()
+        items = _ocr_all(frame)
+        if not items:
+            if verbose:
+                print(f"  [entry] 找不到「{label}」：OCR 没读到任何文字"
+                      f"（引擎不可用或画面被遮挡）", flush=True)
+            return False
+        hit = _find_text(items, keyword, **region)
+        if hit is None:
+            area = "、".join(f"{k}={v}" for k, v in region.items()) or "全屏"
+            if verbose:
+                print(f"  [entry] 找不到「{label}」（限定 {area}），"
+                      f"OCR 读到的前 10 条：[{[t for _x, _y, t, _s in items][:10]}]",
+                      flush=True)
+            return False
+        x, y, text, score = hit
+        if verbose:
+            print(f"  [entry] 点「{text}」({score:.2f}) @ ({x:.0f},{y:.0f})",
+                  flush=True)
+        ui_coords.click(ctrl, (int(x), int(y)), settle=1.0)
+        return True
+
+    # ① 副本分类 Tab（在顶部，y < 120）
+    if not _click_text(TAB_TARGET, "副本分类", y_max=120):
+        return False
+
+    # ②③ 特殊 → 波动门卡片
     for attempt in range(3):
         if verbose:
-            print(f"  [entry] ② 特殊（第 {attempt + 1} 次）", flush=True)
-        ui_coords.click(ctrl, CATEGORY_XY["特殊"], settle=1.0)
+            print(f"  [entry] 特殊（第 {attempt + 1} 次）", flush=True)
+        _click_text(CATEGORY_TARGET, "特殊", x_max=260, y_min=100)
         deadline = time.time() + 3.0
         while time.time() < deadline:
             xy = find_wavegate_card(ctrl, verbose=verbose)
             if xy is not None:
                 if verbose:
-                    print(f"  [entry] ③ 点波动门卡片 {xy}", flush=True)
+                    print(f"  [entry] 点波动门卡片 {xy}", flush=True)
                 ui_coords.click(ctrl, xy, settle=1.0)
                 return True
             time.sleep(0.4)
         if verbose:
-            print("     没看到波动门卡片（可能还没切到特殊），重点一次", flush=True)
+            print("     没看到波动门卡片，重点一次", flush=True)
 
     if verbose:
         print("  [entry] 三次都没找到波动门卡片，放弃", flush=True)
     return False
-
