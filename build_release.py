@@ -41,10 +41,11 @@ POC_DIRS = [
     "assets/catalog_icons_new", "assets/reward_icons", "assets/ui",
     "assets/extracted/rewards",
     # 技能栏识别模板（2026-12-14 起按技能名驱动）：
-    #   skillbar_named  = 用户命名过的技能图标（文件名就是技能中文名）
-    #   skillbar_extra  = 客户端资源里缺失、从实机截图裁的 4 个模板
-    # 少了这两个目录，打包版的技能识别会整条失效。
-    "assets/skillbar_named", "assets/skillbar_extra",
+    #   skillbar_named = 用户命名过的技能图标（文件名就是技能中文名）
+    # **不再带 skillbar_extra**（2026-12-15 核实）：那 4 个实机截图模板
+    # （APOPHIS/ISIS/MEDJED/BASTET）和 skillbar_named 里的中文名版本是
+    # 同一图形，64×64 的命名版质量更好；实测去掉后 23 格识别结果逐格相同。
+    "assets/skillbar_named",
     "skills",
 ]
 #: 根目录级资源（poc/assets/*.png 模板等）

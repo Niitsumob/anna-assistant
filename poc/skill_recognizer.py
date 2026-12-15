@@ -31,7 +31,10 @@ import numpy as np
 
 WORKSPACE = Path(__file__).resolve().parent.parent
 ICON_DIR = WORKSPACE / "poc" / "assets" / "extracted" / "all_icons"
-#: 从实机截图裁出的补充模板（客户端资源里缺失的技能图标）
+#: 从实机截图裁出的补充模板。**已废弃**（2026-12-15）：
+#: 里面 4 张（APOPHIS/ISIS/MEDJED/BASTET）和 `skillbar_named/` 的中文名版本
+#: 是同一图形，命名版 64×64 质量更好；实测去掉后识别结果逐格相同。
+#: 目录保留只为兼容老安装包，新打包不再带它。
 EXTRA_DIR = WORKSPACE / "poc" / "assets" / "skillbar_extra"
 #: **用户命名**的技能图标（文件名 = 技能中文名）。这是首选来源：
 #: 文件名本身就是返回的技能名，识别结果就能直接用在「按名字释放」里。
