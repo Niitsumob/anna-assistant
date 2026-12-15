@@ -318,15 +318,19 @@ def main() -> int:
               f"最多刷新 {fcfg.get('max_refresh')} 次，"
               f"耗次数开关 {'开' if fcfg.get('burn_to_three') else '关'}", flush=True)
 
+        abort_reason = ""
         while done_chars < args.characters:
             if not F.enter_wavegate(c, verbose=True):
-                print("  进不了波动门，停", flush=True)
+                abort_reason = "进不了波动门（选图界面走不到）"
+                print(f"\n[中止] {abort_reason}", flush=True)
                 break
 
             frame = c.post_screencap().wait().get()
             if gate.is_gate(frame) and gate.no_attempts_left(frame):
                 print("\n本角色次数已用完，准备切换角色", flush=True)
                 if not back_to_town(c):
+                    abort_reason = "换角色前回不到城镇"
+                    print(f"\n[中止] {abort_reason}", flush=True)
                     break
                 # 保持面板开着：后面马上要在面板里点行切角色
                 cur_row, cur_name, rows, geom = identify_current(c, keep_open=True)
@@ -350,8 +354,8 @@ def main() -> int:
                     nxt = r
                     break
                 if nxt is None:
-                    print("  面板里没有可切换的角色了"
-                          "（也可能都被 --only/--skip 过滤掉了）", flush=True)
+                    abort_reason = "面板里没有可切换的角色了（可能都被跳过名单过滤掉）"
+                    print(f"\n[中止] {abort_reason}", flush=True)
                     break
                 print(f"  切到第 {nxt['row'] + 1} 行：{nxt['name']}", flush=True)
                 if args.dry_run:
@@ -359,7 +363,8 @@ def main() -> int:
                     break
                 if not PR.switch_to(c, geom, nxt["row"],
                                     page=nxt.get("page", 1)):
-                    print("  切换失败，停", flush=True)
+                    abort_reason = f"切换到「{nxt['name']}」失败"
+                    print(f"\n[中止] {abort_reason}", flush=True)
                     break
                 done_chars += 1
                 used.add((nxt.get("page", 1), nxt["row"], nxt["name"]))
@@ -397,6 +402,8 @@ def main() -> int:
                                   verbose=True)
                 print("\n筛选用尽，准备换角色", flush=True)
                 if not back_to_town(c):
+                    abort_reason = "换角色前回不到城镇"
+                    print(f"\n[中止] {abort_reason}", flush=True)
                     break
                 cur_row, cur_name, rows, geom = identify_current(c, keep_open=True)
                 nxt = next((r2 for r2 in rows
@@ -405,14 +412,16 @@ def main() -> int:
                             and not r2.get("blocked")
                             and pick_allowed(r2["name"], only, skip)), None)
                 if nxt is None:
-                    print("  没有可切换的角色了", flush=True)
+                    abort_reason = "没有可切换的角色了"
+                    print(f"\n[中止] {abort_reason}", flush=True)
                     break
                 if args.dry_run:
                     print(f"  [dry-run] 本该切到 {nxt['name']}", flush=True)
                     break
                 if not PR.switch_to(c, geom, nxt["row"],
                                     page=nxt.get("page", 1)):
-                    print("  切换失败，停", flush=True)
+                    abort_reason = f"切换到「{nxt['name']}」失败"
+                    print(f"\n[中止] {abort_reason}", flush=True)
                     break
                 done_chars += 1
                 used.add((nxt.get("page", 1), nxt["row"], nxt["name"]))
@@ -424,7 +433,11 @@ def main() -> int:
             time.sleep(1.5)
 
     print(f"\n=== 结束：成功 {total_ok} 趟，切换过 {done_chars} 次角色 ===")
-    return 0
+    if abort_reason:
+        print(f"=== 中止原因：{abort_reason} ===")
+    else:
+        print("=== 正常完成（达到设定的角色数）===")
+    return 0 if not abort_reason else 1
 
 
 if __name__ == "__main__":
