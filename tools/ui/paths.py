@@ -24,9 +24,11 @@ _PY_LAST_ERROR: dict = {"tried": []}
 
 #: 刷图脚本 import 的第三方包。探测解释器时要求它们在 *纯解释器参数* 下也成立：
 #: 同时验证「这是真 Python（不是商店占位符）」和「依赖装在这个 Python 里」。
-#: 解释器验收：除了基础依赖，**OCR 也必须在**（城镇判定靠它读右上角文字）。
-#: 少了 OCR 不会让脚本报错，而是静默判不出城镇 → 一直按 ESC 退不回去。
-_PROBE_CODE = "import cv2, numpy, maa, rapidocr_onnxruntime"
+#: 解释器验收：只查脚本**必须**能跑起来的基础依赖。
+#: 2026-12-15 踩过：往这里加 `rapidocr_onnxruntime` 会把所有老用户卡死 ——
+#: 他们的 python/ 是上一个版本装的、还没有 OCR，探测直接判「找不到解释器」。
+#: OCR 有没有单独用 `has_ocr()` 查，缺了只降级城镇判据，不影响刷图。
+_PROBE_CODE = "import cv2, numpy, maa"
 _PROBE_TIMEOUT = 20
 
 
@@ -38,6 +40,25 @@ def _interpreter_ok(prefix: list[str]) -> bool:
     try:
         r = subprocess.run([*prefix, "-c", _PROBE_CODE], capture_output=True,
                            timeout=_PROBE_TIMEOUT, creationflags=0x08000000)
+    except Exception:  # noqa: BLE001
+        return False
+    return r.returncode == 0
+
+
+def has_ocr(prefix: list[str] | None = None) -> bool:
+    """这个解释器能不能 import OCR（城镇判定的可选依赖）。
+
+    缺了不影响刷图，只是 `scene.where()` 少一条城镇兜底判据。
+    老用户的 python/ 里没有它，代码包增量更新会补（自 v1.2.1 起）。
+    """
+    import subprocess
+    prefix = prefix or python_for_scripts()
+    if not prefix:
+        return False
+    try:
+        r = subprocess.run([*prefix, "-c", "import rapidocr_onnxruntime"],
+                           capture_output=True, timeout=_PROBE_TIMEOUT,
+                           creationflags=0x08000000)
     except Exception:  # noqa: BLE001
         return False
     return r.returncode == 0

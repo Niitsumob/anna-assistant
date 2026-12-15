@@ -334,6 +334,16 @@ def build() -> int:
             for f in d.rglob("*"):
                 if f.is_file() and "__pycache__" not in f.parts:
                     z.write(f, f.relative_to(exe_dir).as_posix())
+            # **`.libs` 和 `.dist-info` 也要带**：shapely 的 GEOS DLL
+            # 在 `shapely.libs/`，少了它 import 直接报
+            # 「DLL load failed while importing lib」。
+            for suffix in (".libs", "-*.dist-info"):
+                for d2 in site.glob(pkg.replace("_", "[-_]") + suffix):
+                    if not d2.is_dir():
+                        continue
+                    for f in d2.rglob("*"):
+                        if f.is_file() and "__pycache__" not in f.parts:
+                            z.write(f, f.relative_to(exe_dir).as_posix())
     code_mb = code_zip.stat().st_size / 1024 / 1024
     _log(f"代码包：{code_zip}  ({code_mb:.1f} MB)")
     return 0
