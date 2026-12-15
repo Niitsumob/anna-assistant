@@ -66,9 +66,15 @@ PY_EMBED_URL = (f"https://www.python.org/ftp/python/{PY_VER}/"
                 f"python-{PY_VER}-embed-amd64.zip")
 PY_DIR = ROOT / "build" / "python_embed"
 PY_DEPS = ["maafw==5.16.1", "numpy==2.5.4", "opencv-python==5.0.0.93",
-           "psutil==7.2.2", "pillow"]
+           "psutil==7.2.2", "pillow",
+           # 城镇判定要用 OCR 读右上角的 `chN. 第N季`（2026-12-15）：
+           # 用户机器上没装过这个包，必须随包带（~16MB）。
+           # 不带的话 gate_scan._ocr() 返回 None，城镇永远认不出来 →
+           # 一直按 ESC（用户实测就是这个）。
+           "rapidocr_onnxruntime==1.4.4"]
 PYPI_MIRROR = "https://pypi.tuna.tsinghua.edu.cn/simple"
-PY_CHECK = "import cv2, numpy, maa, psutil, PIL"
+PY_CHECK = ("import cv2, numpy, maa, psutil, PIL; "
+            "import rapidocr_onnxruntime")
 
 HIDDEN_IMPORTS = [
     "tools.ui.app", "maa", "maa.toolkit", "maa.controller", "maa.resource",
@@ -315,6 +321,19 @@ def build() -> int:
                 continue
             if f.suffix in (".py", ".json"):
                 z.write(f, rel.as_posix())
+        # 增量更新必须带上 OCR：老用户的 python/ 里没有 rapidocr，
+        # 城镇判定会静默失效（认不出城镇 → 一直按 ESC）。
+        # 只带 OCR 相关的几个包，不动其它运行时（否则代码包会涨到几百 MB）。
+        ocr_pkgs = ("rapidocr_onnxruntime", "onnxruntime", "pyclipper",
+                    "shapely", "tqdm", "yaml")
+        site = exe_dir / "python" / "Lib" / "site-packages"
+        for pkg in ocr_pkgs:
+            d = site / pkg
+            if not d.exists():
+                continue
+            for f in d.rglob("*"):
+                if f.is_file() and "__pycache__" not in f.parts:
+                    z.write(f, f.relative_to(exe_dir).as_posix())
     code_mb = code_zip.stat().st_size / 1024 / 1024
     _log(f"代码包：{code_zip}  ({code_mb:.1f} MB)")
     return 0

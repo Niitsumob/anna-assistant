@@ -24,7 +24,9 @@ _PY_LAST_ERROR: dict = {"tried": []}
 
 #: 刷图脚本 import 的第三方包。探测解释器时要求它们在 *纯解释器参数* 下也成立：
 #: 同时验证「这是真 Python（不是商店占位符）」和「依赖装在这个 Python 里」。
-_PROBE_CODE = "import cv2, numpy, maa"
+#: 解释器验收：除了基础依赖，**OCR 也必须在**（城镇判定靠它读右上角文字）。
+#: 少了 OCR 不会让脚本报错，而是静默判不出城镇 → 一直按 ESC 退不回去。
+_PROBE_CODE = "import cv2, numpy, maa, rapidocr_onnxruntime"
 _PROBE_TIMEOUT = 20
 
 

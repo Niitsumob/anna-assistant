@@ -121,10 +121,18 @@ def where(frame) -> str:
     # 用户 2026-12-15：有些机器上 HUD 模板匹配不出来，人被卡在
     # 「判成非城镇 → 狂按 ESC」的死循环里。文字判据和分辨率/UI 缩放无关。
     try:
-        if is_town_by_title(f) is True:
+        _title = is_town_by_title(f)
+        if _title is True:
             return "town"
-    except Exception:  # noqa: BLE001
-        pass
+        # 打进日志：用户端「认不出城镇」时要能看出是 OCR 没读到还是读到了不匹配
+        _txt = town_title_text(f)
+        if _txt:
+            import sys as _sys
+            print(f"  [scene] 右上角文字 {_txt} → 不是城镇", file=_sys.stderr,
+                  flush=True)
+    except Exception as Exc:  # noqa: BLE001
+        import sys as _sys
+        print(f"  [scene] 城镇 OCR 兜底出错：{Exc}", file=_sys.stderr, flush=True)
     return "other"
 
 
