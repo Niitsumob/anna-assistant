@@ -159,6 +159,11 @@ class FarmResult:
 _gate_ocr_cache: dict = {"t": 0.0, "value": False}
 _GATE_OCR_TTL = 1.5
 
+#: 调试开关：只用 OCR 判选图界面（跳过模板）。
+#: 用户 2026-12-16 要求实测时验证 OCR 单独能不能判准。
+#: 设成 True 时 `in_gate` 完全不走 `gate.is_gate`。
+_GATE_OCR_ONLY = [False]
+
 
 def in_gate(frame) -> bool:
     """是不是波动门选图界面：**模板或 OCR 任一命中**。
@@ -169,7 +174,7 @@ def in_gate(frame) -> bool:
 
     **模板判定优先**（便宜）；模板判否定时才跑一次 OCR，结果缓存 2 秒。
     """
-    if gate.is_gate(frame):
+    if not _GATE_OCR_ONLY[0] and gate.is_gate(frame):
         return True
     # OCR 兜底（时间缓存：1.5 秒内复用上次结果）
     import time as _t
