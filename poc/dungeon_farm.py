@@ -152,6 +152,35 @@ class FarmResult:
 # ---------------------------------------------------------------- 进本
 
 
+#: OCR 判定选图界面的**时间缓存**。
+#: OCR 单次 600~700ms，战斗循环里每放一组技能都要查一次 —— 不缓存会拖慢一倍。
+#: 按 `id(frame)` 缓存没用：截图每帧都是新数组对象，永远不命中。
+#: 改成「N 秒内复用上次结果」：选图界面/战斗场景不会在 1.5 秒内来回切。
+_gate_ocr_cache: dict = {"t": 0.0, "value": False}
+_GATE_OCR_TTL = 1.5
+
+
+def in_gate(frame) -> bool:
+    """是不是波动门选图界面：**模板或 OCR 任一命中**。
+
+    2026-12-16：以前各处只写 `gate.is_gate(frame)`，模板在加载/过渡帧判不出
+    时会把「已经在选图界面」误报成「没到选图界面」，整个 run_once 直接返回。
+    统一走这个函数，两套判据都试。
+
+    **模板判定优先**（便宜）；模板判否定时才跑一次 OCR，结果缓存 2 秒。
+    """
+    if gate.is_gate(frame):
+        return True
+    # OCR 兜底（时间缓存：1.5 秒内复用上次结果）
+    import time as _t
+    now = _t.monotonic()
+    if now - _gate_ocr_cache["t"] < _GATE_OCR_TTL:
+        return _gate_ocr_cache["value"]
+    val = entry_ui.is_gate_by_ocr(frame)
+    _gate_ocr_cache.update(t=now, value=val)
+    return val
+
+
 def _wait_gate(ctrl, timeout: float = 15.0, verbose: bool = True) -> bool:
     """等波动门选图界面出现（模板或 OCR 任一判定命中）。
 
@@ -160,7 +189,7 @@ def _wait_gate(ctrl, timeout: float = 15.0, verbose: bool = True) -> bool:
     t0 = time.time()
     while time.time() - t0 < timeout:
         frame = ctrl.post_screencap().wait().get()
-        if gate.is_gate(frame) or entry_ui.is_gate_by_ocr(frame):
+        if in_gate(frame):
             if verbose:
                 print(f"  选图界面已就绪（{time.time()-t0:.1f}s）", flush=True)
             return True
@@ -183,7 +212,7 @@ def enter_wavegate(ctrl, verbose=True) -> bool:
     for _ in range(6):
         frame = ctrl.post_screencap().wait().get()
 
-        if gate.is_gate(frame):
+        if in_gate(frame):
             if verbose:
                 print("  已在波动门选图界面", flush=True)
             return True
@@ -274,7 +303,7 @@ def enter_wavegate(ctrl, verbose=True) -> bool:
         time.sleep(1.4)
 
     frame = ctrl.post_screencap().wait().get()
-    ok = gate.is_gate(frame) or entry_ui.is_gate_by_ocr(frame)
+    ok = in_gate(frame)
     if verbose and not ok:
         print("  最终没能到选图界面", flush=True)
     return ok
@@ -482,6 +511,8 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True) -> FarmResult:
             frame = ctrl.post_screencap().wait().get()
 
             # 回到选图界面 = 这一趟结束了（通关或退出）
+            # 战斗循环里**只用模板**（OCR 600ms 太慢）：模板判不出说明还在打，
+            # 真回到选图界面时模板一定判得出来（界面是静止的）。
             if gate.is_gate(frame):
                 if verbose:
                     print(f"  [fight] {time.time()-t0:.0f}s 已回到选图界面，"
@@ -676,7 +707,7 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
 
     # 已经在选图界面的话，直接点开始战斗
     frame = ctrl.post_screencap().wait().get()
-    if not gate.is_gate(frame):
+    if not in_gate(frame):
         res.notes.append("没到选图界面")
         return res
 
@@ -726,7 +757,7 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
     # 没领奖就进不了下一关（用户 12-08 实测），先去领掉再开打。
     # 领完需要「重新选节点 → 开始战斗」，因为领奖那一下可能把选中态弄没了。
     frame = ctrl.post_screencap().wait().get()
-    if gate.is_gate(frame):
+    if in_gate(frame):
         if gate.claim_pending(ctrl, verbose=verbose) > 0:
             res.claimed = True
             if filter_cfg:
@@ -779,13 +810,13 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
     # 回到选图界面就领奖。**先确认真的回到选图界面再点**：
     # 通关瞬间可能还在加载/动画里，这时点「领取奖励」的坐标会点到地图上，
     # 反而把别的节点选中（2026-12-13 实测走了一轮才回到）。
-    if not gate.is_gate(ctrl.post_screencap().wait().get()):
+    if not in_gate(ctrl.post_screencap().wait().get()):
         for _ in range(12):
             time.sleep(0.5)
-            if gate.is_gate(ctrl.post_screencap().wait().get()):
+            if in_gate(ctrl.post_screencap().wait().get()):
                 break
     frame = ctrl.post_screencap().wait().get()
-    if gate.is_gate(frame):
+    if in_gate(frame):
         if verbose:
             print("  已回到选图界面，领取通关奖励", flush=True)
         gate.claim_pending(ctrl, verbose=verbose)
@@ -809,7 +840,7 @@ def _wait_buff_ready(ctrl, timeout: float = 12.0, verbose: bool = True) -> bool:
     hits = 0
     while time.time() - t0 < timeout:
         frame = ctrl.post_screencap().wait().get()
-        if gate.is_gate(frame):
+        if in_gate(frame):
             hits = 0
             time.sleep(0.3)
             continue
@@ -859,7 +890,7 @@ def start_battle_wait(ctrl, timeout: float = 90.0, verbose=True) -> bool:
     last_log = 0.0
     while time.time() - t0 < timeout:
         frame = ctrl.post_screencap().wait().get()
-        if gate.is_gate(frame):
+        if in_gate(frame):
             hits = 0
             time.sleep(0.2)
             continue
