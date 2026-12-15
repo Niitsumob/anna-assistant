@@ -257,3 +257,29 @@ def prepare_wavegate(ctrl, verbose: bool = True) -> bool:
     if verbose:
         print("  [entry] 三次都没找到波动门卡片，放弃", flush=True)
     return False
+
+
+# ---------------------------------------------------------------- 选图界面判定
+
+#: 波动门选图界面的**专属**文字锚点（用户 2026-12-16 建议）。
+#: 「操作员变更」左下角固定出现；「开始战斗F5」「刷新」也是这一屏独有。
+#: 三个里任意两个命中就认定是选图界面 —— 比模板稳，且不受画面明暗影响。
+GATE_ANCHORS = ("操作员变更", "开始战斗", "刷新")
+
+
+def is_gate_by_ocr(frame, need: int = 2, verbose: bool = False) -> bool:
+    """用 OCR 判「现在是不是波动门选图界面」。
+
+    2026-12-16：模板判定在**加载/过渡帧**会失败（`gate_scan.is_gate`
+    要求节点数 ≥3 或找到刷新按钮，过渡帧两者都没有），于是
+    `enter_wavegate` 掉进「尝试退出副本」把自己的流程打断。
+    OCR 认文字在多帧里都稳定（实测两张图 0.99+）。
+    """
+    items = _ocr_all(frame)
+    if not items:
+        return False
+    texts = [t for _x, _y, t, _s in items]
+    hits = [a for a in GATE_ANCHORS if any(a in t for t in texts)]
+    if verbose and hits:
+        print(f"     [gate-ocr] 命中 {hits}", flush=True)
+    return len(hits) >= need

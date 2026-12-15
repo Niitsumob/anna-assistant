@@ -152,6 +152,24 @@ class FarmResult:
 # ---------------------------------------------------------------- 进本
 
 
+def _wait_gate(ctrl, timeout: float = 15.0, verbose: bool = True) -> bool:
+    """等波动门选图界面出现（模板或 OCR 任一判定命中）。
+
+    F5 之后有一段加载，模板判据要等 UI 画完才成立；OCR 更早能认出来。
+    """
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        frame = ctrl.post_screencap().wait().get()
+        if gate.is_gate(frame) or entry_ui.is_gate_by_ocr(frame):
+            if verbose:
+                print(f"  选图界面已就绪（{time.time()-t0:.1f}s）", flush=True)
+            return True
+        time.sleep(0.6)
+    if verbose:
+        print(f"  {timeout:.0f}s 内没等到选图界面", flush=True)
+    return False
+
+
 def enter_wavegate(ctrl, verbose=True) -> bool:
     """把界面带到「波动门选图界面」。
 
@@ -169,6 +187,13 @@ def enter_wavegate(ctrl, verbose=True) -> bool:
             if verbose:
                 print("  已在波动门选图界面", flush=True)
             return True
+        # OCR 兜底：加载/过渡帧里模板判不出来，但「操作员变更/开始战斗/刷新」
+        # 这些文字一直在（用户 2026-12-16 建议）。不加这一步会在过渡帧
+        # 掉进「尝试退出副本」把自己打断。
+        if entry_ui.is_gate_by_ocr(frame):
+            if verbose:
+                print("  已在波动门选图界面（OCR 判定）", flush=True)
+            return True
 
         # 整合入场系统：按窗口标题认（不依赖 ui_state，那个跟标签页高亮状态有关）
         if entry_ui.is_entry(frame):
@@ -176,7 +201,11 @@ def enter_wavegate(ctrl, verbose=True) -> bool:
                 print("  在整合入场系统：副本分类 → 特殊 → 波动门", flush=True)
             if entry_ui.prepare_wavegate(ctrl, verbose=verbose):
                 KB.tap("F5")
-                time.sleep(2.6)
+                # 等选图界面出来（F5 之后有一段加载）。**不能只 sleep 然后
+                # continue** —— 过渡帧里模板判不出 gate，会掉进「退出副本」
+                # 分支把整个流程打断（2026-12-16 用户实测）。
+                if _wait_gate(ctrl, timeout=15.0, verbose=verbose):
+                    return True
                 continue
             if verbose:
                 print("  模板没找到，退回老路径（收藏夹 → 固定坐标）", flush=True)
@@ -217,7 +246,11 @@ def enter_wavegate(ctrl, verbose=True) -> bool:
                 print("  在整合入场系统（ui_state 判定），走三步导航", flush=True)
             if entry_ui.prepare_wavegate(ctrl, verbose=verbose):
                 KB.tap("F5")
-                time.sleep(2.6)
+                # 等选图界面出来（F5 之后有一段加载）。**不能只 sleep 然后
+                # continue** —— 过渡帧里模板判不出 gate，会掉进「退出副本」
+                # 分支把整个流程打断（2026-12-16 用户实测）。
+                if _wait_gate(ctrl, timeout=15.0, verbose=verbose):
+                    return True
                 continue
             click(ctrl, FAV_1, settle=0.8)
             click(ctrl, WAVEGATE_TILE, settle=1.0)
@@ -241,7 +274,7 @@ def enter_wavegate(ctrl, verbose=True) -> bool:
         time.sleep(1.4)
 
     frame = ctrl.post_screencap().wait().get()
-    ok = gate.is_gate(frame)
+    ok = gate.is_gate(frame) or entry_ui.is_gate_by_ocr(frame)
     if verbose and not ok:
         print("  最终没能到选图界面", flush=True)
     return ok

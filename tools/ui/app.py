@@ -60,7 +60,7 @@ SKILL_CFG = USER_ROOT / "poc" / "skill_groups.json"
 OUT_DIR = USER_ROOT / "poc" / "out"
 
 APP_NAME = "安娜小助手"
-APP_VERSION = "v1.2.4"
+APP_VERSION = "v1.2.5"
 LOGO_ICO = WORKSPACE / "poc" / "assets" / "ui" / "logo.ico"
 #: 更新源仓库（"owner/repo"）。发布时填上，用户启动就会收到新版本提示。
 APP_REPO = UPDATE_REPO

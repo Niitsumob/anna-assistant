@@ -106,6 +106,9 @@ def where(frame) -> str:
             return "result"
         if gate_scan.is_gate(f):
             return "gate"
+        # 模板判不出（加载/过渡帧）时用 OCR 认「操作员变更/开始战斗/刷新」
+        if entry_ui.is_gate_by_ocr(f):
+            return "gate"
         if entry_ui.is_entry(f):
             return "entry"
     except Exception:  # noqa: BLE001
@@ -143,6 +146,14 @@ import re as _re
 #: 城镇右上角副标题的形状：`ch1. 第1季` / `chs. 第2章` 这类。
 #: 城镇有、副本没有（副本第二行是「进攻（难度）」）。用户 2026-12-15 确认。
 _TOWN_TITLE_RE = _re.compile(r"ch\s*\d+|第\s*\d+\s*[季章]", _re.I)
+
+#: 已知的城镇地名（右上角主标题）。副本的标题是「永庆川」「中央公园」这类
+#: 副本名，不会撞。**副标题偶尔 OCR 不出来**（太靠边/被挡），这时靠地名兜底。
+#: 2026-12-16 用户日志里就出现过只读到地名、没读到 chN 的情况。
+_TOWN_NAMES = (
+    "诺亚的博物馆", "博物馆",
+    "新首尔", "首尔", "九老", "永登浦", "江南",
+)
 
 #: 右上角文字区域（1280×720 基准）
 TOWN_TITLE_ROI = (1040, 0, 1280, 48)
@@ -191,9 +202,17 @@ def is_town_by_title(frame, now: float | None = None) -> bool | None:
         c.update(t=now, value=None)
         return None
     joined = " ".join(texts)
-    val = bool(_TOWN_TITLE_RE.search(joined))
-    c.update(t=now, value=val)
-    return val
+    # ① 副标题形如 `chN. 第N季` → 确定是城镇
+    if _TOWN_TITLE_RE.search(joined):
+        c.update(t=now, value=True)
+        return True
+    # ② 只有主标题时，看是不是已知城镇地名（副标题 OCR 不出来时的兜底）
+    for name in _TOWN_NAMES:
+        if name in joined:
+            c.update(t=now, value=True)
+            return True
+    c.update(t=now, value=False)
+    return False
 
 
 def is_free_town(frame) -> bool:
