@@ -312,7 +312,8 @@ def _scan_candidates(scan_fn, ctrl, cfg: dict, dry_run: bool):
 
 def filter_gate(ctrl, cfg: dict | None = None, verbose: bool = True,
                 dry_run: bool = False, scan_fn=None, settle_node: float = 0.6,
-                settle_refresh: float = 1.2, max_rounds: int = 64):
+                settle_refresh: float = 1.2, max_rounds: int = 64,
+                counter: dict | None = None):
     """扫描 → 决策 → 必要时刷新 → 再扫描，直到选中一个可接的副本或用完次数。
 
     返回 `(ok, node, info)`：
@@ -325,6 +326,11 @@ def filter_gate(ctrl, cfg: dict | None = None, verbose: bool = True,
 
     `dry_run=True`：**一次都不点**。静态画面刷新也不会变，所以只做一轮决策就返回。
 
+    `counter`：**角色级刷新计数器**（`{"used": int}`）。用户 2026-12-14 定：
+    每个角色总共最多刷 `max_refresh` 次，**进本不重置、换角色才重置**。
+    传了它就拿它当累计值，并在每次真正点刷新时 +1；不传则按单次调用从 0 起算
+    （老行为，保持向后兼容）。
+
     2026-12-13：真扫时不再对**每个**节点点一遍读奖励（用户看到「每个副本
     被看了两三遍」），只有 `accept_rewards` 非空时才读，且只读颜色可接受的节点。
     """
@@ -334,7 +340,7 @@ def filter_gate(ctrl, cfg: dict | None = None, verbose: bool = True,
     cfg = load_config() if cfg is None else normalize(cfg)
     scan_fn = scan_fn or GS.scan
 
-    used = 0
+    used = int(counter.get("used", 0)) if counter is not None else 0
     history: list[dict] = []
     info = {"reason": "", "refreshes": 0, "elapsed": 0.0, "history": history,
             "cfg": cfg}
@@ -375,6 +381,8 @@ def filter_gate(ctrl, cfg: dict | None = None, verbose: bool = True,
             if verbose:
                 print(f"  [gate] 已点刷新 @ {xy}（第 {used + 1} 次）", flush=True)
             used += 1
+            if counter is not None:
+                counter["used"] = used
             continue
 
         info.update(reason=dec["reason"], refreshes=used,

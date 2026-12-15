@@ -102,10 +102,19 @@ def _steps(g: dict) -> list[dict]:
 class GroupRunner:
     """按配置执行技能组，并追踪每个组的冷却。"""
 
-    def __init__(self, ctrl, config: dict | None = None, verbose: bool = False):
+    def __init__(self, ctrl, config: dict | None = None, verbose: bool = False,
+                 skillbar_provider=None):
         self.ctrl = ctrl
         self.cfg = config or load_config()
         self.verbose = verbose
+        #: 返回当前帧的函数（numpy BGR）。给了就能按**技能名**找格子、
+        #: 再读用户标定的键（`poc/skillbar.json`）。不给则退回旧的按键直发。
+        self._skillbar_provider = skillbar_provider
+        #: 整栏识别结果缓存（2 秒有效：技能栏布局在一场战斗里不变，
+        #: 只是避免同一轮里反复识别）
+        self._bar_cache: dict = {"t": 0.0, "bar": None, "frame": None}
+        #: 「技能名 → 实际按键」的解析缓存（进场时清空）
+        self._resolved: dict[str, str] = {}
         self.groups = {k: v for k, v in self.cfg.items() if _is_group(k, v)}
         self.loop_cfg = self.cfg.get("loop", {})
         # 每个组下一次可用的时间戳（time.monotonic）
@@ -314,13 +323,66 @@ class GroupRunner:
         self._mark_trigger(rule)
         return pressed
 
+    # ------------------------------------------------------------ 按技能名解析
+
+    def _current_bar(self):
+        """拿当前技能栏和帧（1 秒内复用缓存，避免每步都截图）。"""
+        if self._skillbar_provider is None:
+            return None, None
+        now = time.monotonic()
+        if self._bar_cache["bar"] is not None and now - self._bar_cache["t"] < 2.0:
+            return self._bar_cache["bar"], self._bar_cache["frame"]
+        try:
+            frame = self._skillbar_provider()
+        except Exception:  # noqa: BLE001
+            return None, None
+        if frame is None:
+            return None, None
+        import cv2
+        import skill_recognizer as SR
+        f = frame
+        if f.shape[:2] != (720, 1280):
+            f = cv2.resize(f, (1280, 720), interpolation=cv2.INTER_AREA)
+        bar = SR.recognize_bar(f)
+        self._bar_cache.update(t=now, bar=bar, frame=f)
+        return bar, f
+
+    def resolve_key(self, step_key: str) -> str | None:
+        """把步骤里的「技能名」解析成实际要按的键。
+
+        - 步骤里写的就是 **已识别的技能名**（如「伊西斯的行进」）：
+          实时在技能栏里找那一格，再读用户标定的按键（`poc/skillbar.json`）。
+        - 找不到 / 不是在识别列表里的中文：原样返回，按普通键处理。
+        """
+        if not step_key:
+            return None
+        bar, _f = self._current_bar()
+        if bar is None:
+            return step_key
+        import skill_recognizer as SR
+        item = SR.find_skill(bar, step_key)
+        if item is None:
+            return step_key
+        top = any(x is item for x in bar["top"])
+        bound = SR.slot_key(item["col"], top)
+        return bound or step_key
+
     def _press(self, key: str, gap: float) -> bool:
-        vk = VK.get(key)
+        # 组内已经解析过同一个名字就直接复用 —— 一个组里同一个技能经常出现两次，
+        # 每次重新识别整条技能栏要 ~0.5s，一轮下来能省好几秒。
+        resolved = self._resolved.get(key)
+        if resolved is None:
+            resolved = self.resolve_key(key)
+            if resolved is not None:
+                self._resolved[key] = resolved
+        if resolved is None:
+            return False
+        vk = VK.get(resolved)
         if vk is None:
             if self.verbose:
-                print(f"    [skip] 未知键 {key}", flush=True)
+                print(f"    [skip] 未知键 {resolved}（来自 {key}）", flush=True)
             return False
-        KB.tap(key)
+        KB.tap(resolved)
         time.sleep(gap)
         return True
 
@@ -333,6 +395,9 @@ class GroupRunner:
         默认会检查冷却：没到时间就直接跳过（返回 0）。
         force=True 可以无视冷却（用于 form 这类一次性流程）。
         """
+        # 每次进组清掉解析缓存：技能栏可能在两次释放之间变了（换形态/换图），
+        # 组内则复用同一次解析结果（同一组里同一技能常出现两三次）。
+        self._resolved.clear()
         if not force and not self.is_ready(name):
             if self.verbose:
                 print(f"    [cd] {name} 还要 {self.remaining(name):.1f}s",

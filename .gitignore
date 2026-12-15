@@ -51,3 +51,10 @@ closers-maa/tests/screens/
 
 # ---- 开发机界面配置（含本机绝对路径） ----
 tools/ui/ui_config.json
+
+# ---- 本会话临时/用户私有 ----
+.scratch/
+SilverPalace量化排查记录.md
+商品价格提取.xlsx
+# 用户的技能栏标定（每台机器自己填，不进仓库）
+poc/skillbar.json

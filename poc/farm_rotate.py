@@ -194,7 +194,9 @@ def identify_current(ctrl, verbose: bool = True, keep_open: bool = False):
     `keep_open=True`：读完**不关面板**，方便紧接着点行切角色
     （2026-12-13：以前读完就关，切角色时对着已关闭的面板点，实际没切）。
     """
-    rows, geom, err = PR.read_panel(ctrl, pages=1, verbose=verbose,
+    # **翻到最后一页**：同名角色可能分布在后几页（用户 2026-12-15），
+    # 只看第一页会把「还有可切换的角色」误判成「没人可切了」。
+    rows, geom, err = PR.read_panel(ctrl, pages=-1, verbose=verbose,
                                     keep_open=keep_open)
     if err:
         if verbose:
@@ -289,7 +291,13 @@ def main() -> int:
     done_chars = 0
     total_ok = 0
     run_no = 0
-    used: set[str] = set()
+    #: **按面板行号**记录已经打过的角色，不是按名字 ——
+    #: 同一个名字可以有好几个号（用户 2026-12-15：第一页有两个「塞特」），
+    #: 按名字去重会把第二个塞特直接跳过，看起来就是「不换人」。
+    used: set[tuple[int, int, str]] = set()
+    #: 角色级刷新计数（用户 2026-12-14）：每个角色总共最多刷 max_refresh 次，
+    #: **进本不重置、换角色才重置**。字典以便传引用给 filter_gate 累加。
+    refresh_counter: dict = {"used": 0}
 
     with bg.ForegroundController(win.hwnd) as fg:
         c = fg._ctrl
@@ -298,8 +306,10 @@ def main() -> int:
             print("回不到城镇，停")
             return 1
         cur_row, cur_name, rows, geom = identify_current(c)
-        if cur_name:
-            used.add(cur_name)
+        if cur_name and cur_row is not None:
+            cur_page = next((rr["page"] for rr in rows
+                             if rr.get("current")), 1)
+            used.add((cur_page, cur_row, cur_name))
         use_skills_for(cur_name)
 
         # 波动门筛选：挑本、刷新、优先级都在这里（配置在 poc/wavegate_filter.json）
@@ -324,7 +334,7 @@ def main() -> int:
                 for r in rows:
                     if r["current"] or not r["attempts"] or not r["name"]:
                         continue
-                    if r["name"] in used:
+                    if (r.get("page", 1), r["row"], r["name"]) in used:
                         continue
                     # 「勘探中 / 露西申请中 / 解雇审核中」这类状态进不了副本（用户 2026-12-11）
                     if r.get("blocked"):
@@ -347,11 +357,13 @@ def main() -> int:
                 if args.dry_run:
                     print("  [dry-run] 到这里就停", flush=True)
                     break
-                if not PR.switch_to(c, geom, nxt["row"]):
+                if not PR.switch_to(c, geom, nxt["row"],
+                                    page=nxt.get("page", 1)):
                     print("  切换失败，停", flush=True)
                     break
                 done_chars += 1
-                used.add(nxt["name"])
+                used.add((nxt.get("page", 1), nxt["row"], nxt["name"]))
+                refresh_counter["used"] = 0        # 换角色 → 刷新额度重置
                 use_skills_for(nxt["name"])
                 continue
 
@@ -363,7 +375,8 @@ def main() -> int:
                 print("  [dry-run] 这里本该刷一趟", flush=True)
                 break
             r = F.run_once(c, args.fight_seconds, filter_cfg=fcfg,
-                           run_no=run_no, char_name=cur_name or "")
+                           run_no=run_no, char_name=cur_name or "",
+                           refresh_counter=refresh_counter)
             print(f"  结果：{r}", flush=True)
             if r.notes:
                 print(f"  备注：{r.notes}", flush=True)
@@ -388,7 +401,8 @@ def main() -> int:
                 cur_row, cur_name, rows, geom = identify_current(c, keep_open=True)
                 nxt = next((r2 for r2 in rows
                             if not r2["current"] and r2["attempts"] and r2["name"]
-                            and r2["name"] not in used and not r2.get("blocked")
+                            and (r2.get("page", 1), r2["row"], r2["name"]) not in used
+                            and not r2.get("blocked")
                             and pick_allowed(r2["name"], only, skip)), None)
                 if nxt is None:
                     print("  没有可切换的角色了", flush=True)
@@ -396,11 +410,13 @@ def main() -> int:
                 if args.dry_run:
                     print(f"  [dry-run] 本该切到 {nxt['name']}", flush=True)
                     break
-                if not PR.switch_to(c, geom, nxt["row"]):
+                if not PR.switch_to(c, geom, nxt["row"],
+                                    page=nxt.get("page", 1)):
                     print("  切换失败，停", flush=True)
                     break
                 done_chars += 1
-                used.add(nxt["name"])
+                used.add((nxt.get("page", 1), nxt["row"], nxt["name"]))
+                refresh_counter["used"] = 0        # 换角色 → 刷新额度重置
                 use_skills_for(nxt["name"])
                 continue
 

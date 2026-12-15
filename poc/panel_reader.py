@@ -203,9 +203,16 @@ def scan_page(frame, geom: "PG.Geom", page: int = 1, names=None) -> list[dict]:
     return out
 
 
+#: 面板最多翻多少页（防御性上限，防止翻页按钮识别错时无限点）
+MAX_PAGES = 10
+
+
 def read_panel(c, pages: int = 1, verbose: bool = True,
                save_prefix: str = "", keep_open: bool = False):
     """开面板 → 读 pages 页 → 关面板。返回 (rows, geom, error)。
+
+    `pages=-1` = **一直翻到最后一页**（用户 2026-12-15：同名角色可能分布在
+    后面几页，只看第一页会漏掉；翻到翻不动/空页/达到 MAX_PAGES 才停）。
 
     `keep_open=True` 时**读完后不关**（调用方马上要在面板里点行切角色；
     以前读完就关，`switch_to` 用的是旧几何、对着已经关掉的面板点，
@@ -240,13 +247,18 @@ def read_panel(c, pages: int = 1, verbose: bool = True,
             return [], geom, (f"只认出 {len(got0)}/{len(probe)} 行，位置对不上，"
                               f"为避免误点击已经停止。" + geometry_hint())
 
-        if pages > 1:
-            for _ in range(pages - 1):
-                ui_coords.click(c, geom.point(PREV_BTN), settle=0.7)
-            frame = wait_stable(c)
+        # pages>0：先退回到第 1 页（老行为）。
+        # pages=-1：**不动当前页**，直接从这一页开始往后翻 —— 硬点 10 次
+        # 「上一页」在已经停在第 1 页时会点在翻页按钮以外的位置，风险太大。
+        back = pages - 1 if pages > 0 else 0
+        for _ in range(back):
+            ui_coords.click(c, geom.point(PREV_BTN), settle=0.7)
+        frame = wait_stable(c)
 
         prev_sig = None
-        for page in range(1, pages + 1):
+        for page in range(1, MAX_PAGES + 1):
+            if pages > 0 and page > pages:
+                break
             page_rows = scan_page(frame, geom, page)
             if page_rows and not any(x["name"] for x in page_rows):
                 if verbose:
@@ -275,7 +287,13 @@ def read_panel(c, pages: int = 1, verbose: bool = True,
                 if item["current"] and cur is None:
                     cur = item
 
-            if len(page_rows) < ROWS or page >= pages:
+            # pages=-1：只有「翻不动」或「这一页空」才停；否则继续往后翻。
+            # pages>0：翻够指定页数就停（老行为）。
+            if pages > 0 and page >= pages:
+                break
+            if not got and page > 1:
+                if verbose:
+                    print(f"  [panel] 第 {page} 页是空的，停", flush=True)
                 break
             ui_coords.click(c, geom.point(NEXT_BTN), settle=0.9)
             nxt = wait_stable(c)
@@ -295,9 +313,39 @@ def read_panel(c, pages: int = 1, verbose: bool = True,
 # ---------------------------------------------------------------- 切角色
 
 
+def _goto_page(c, geom: "PG.Geom", page: int, verbose: bool = True) -> None:
+    """把面板翻到第 page 页（1 基）。
+
+    不知道当前在第几页，所以先尽量往前翻（PREV 点到翻不动），再往后翻。
+    每一跳都验「画面确实变了」，没变就停，避免误触别的按钮。
+    """
+    for _ in range(MAX_PAGES):
+        before = wait_stable(c)
+        ui_coords.click(c, geom.point(PREV_BTN), settle=0.7)
+        after = wait_stable(c)
+        if same(geom.portrait(before, 0, pad=0),
+                geom.portrait(after, 0, pad=0)) > 0.9:
+            break
+    for _ in range(max(0, page - 1)):
+        before = wait_stable(c)
+        ui_coords.click(c, geom.point(NEXT_BTN), settle=0.7)
+        after = wait_stable(c)
+        if same(geom.portrait(before, 0, pad=0),
+                geom.portrait(after, 0, pad=0)) > 0.9:
+            if verbose:
+                print(f"  [panel] 翻不到第 {page} 页（已经到底了）", flush=True)
+            break
+    if verbose:
+        print(f"  [panel] 已翻到第 {page} 页", flush=True)
+
+
 def switch_to(c, geom: "PG.Geom", row: int, verbose: bool = True,
-              timeout: float = 90.0) -> bool:
-    """点第 row 行（0 基）→ 等确认框 → 点确认 → 等离开面板。
+              timeout: float = 90.0, page: int | None = None) -> bool:
+    """点第 page 页的第 row 行（0 基）→ 等确认框 → 点确认 → 等离开面板。
+
+    `page`：目标行在哪一页。`read_panel(pages=-1)` 读完后面板停在**最后一页**，
+    直接按 row 点会点错位置，所以要先翻回目标页（用户 2026-12-15 的问题）。
+    None 表示不改页（老调用方式）。
 
     坐标按几何算，所以面板漂了也能点对（写死的话会点到隔壁行）。
 
@@ -318,9 +366,13 @@ def switch_to(c, geom: "PG.Geom", row: int, verbose: bool = True,
             return False
         geom = geom2
 
+    if page is not None:
+        _goto_page(c, geom, page, verbose=verbose)
+
     xy = geom.point(CD.row_center(row))
     if verbose:
-        print(f"  [panel] 切换到第 {row + 1} 行（{xy}）", flush=True)
+        print(f"  [panel] 切换到第 {page or '?'} 页第 {row + 1} 行（{xy}）",
+              flush=True)
     ui_coords.click(c, xy, settle=1.2)
 
     popped = False

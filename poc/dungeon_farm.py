@@ -330,7 +330,8 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True) -> FarmResult:
     frame_hist: list = []      # [(时间, 帧)] 最近的「安静时刻」帧，用来判卡墙
     adv = None          # 「前进」判定结果，每 4 轮才更新一次
 
-    runner = GroupRunner(ctrl, load_config(), verbose=False)
+    runner = GroupRunner(ctrl, load_config(), verbose=False,
+                         skillbar_provider=lambda: ctrl.post_screencap().wait().get())
     loop_cfg = runner.loop_cfg
     # escape_every / dodge_every / mana_every 已经废弃：不再有任何「按轮数自动放」的行为
     running_dir: str | None = None
@@ -614,7 +615,7 @@ def exit_dungeon(ctrl, verbose=True) -> bool:
 
 def run_once(ctrl, fight_seconds: float = 180, verbose=True,
              filter_cfg: dict | None = None, run_no: int = 0,
-             char_name: str = "") -> FarmResult:
+             char_name: str = "", refresh_counter: dict | None = None) -> FarmResult:
     """一趟完整流程：进本 → 刷图 → 回选图界面 → 领奖。
 
     `filter_cfg` 给了就按「波动门筛选」挑本（颜色/奖励/优先级/刷新），
@@ -622,6 +623,11 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
 
     `run_no` / `char_name` 只用于领奖侧信道记录（界面运行日志按趟号汇总
     这一轮拿到了什么奖励），不参与任何决策。
+
+    `refresh_counter`：**角色级刷新计数**（`{"used": int}`，跨趟累积）。
+    用户 2026-12-14：「每个角色的最大刷新次数为 10 次，进本不重置次数，
+    换角色重置次数」。由调用方（farm_rotate）维护，这里只透传给
+    `filter_gate`，保证一趟里多次筛选共用同一个额度。
     """
     try:
         import gate_scan
@@ -653,7 +659,8 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
 
     if filter_cfg:
         # 按筛选配置挑一个可接的副本（内部会刷新，直到选中或次数用完）
-        ok, node, info = GF.filter_gate(ctrl, filter_cfg, verbose=verbose)
+        ok, node, info = GF.filter_gate(ctrl, filter_cfg, verbose=verbose,
+                                        counter=refresh_counter)
         if not ok:
             res.notes.append("筛选没找到满意的（刷新次数用完）")
             res.filter_failed = True
@@ -667,7 +674,8 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
         if not start_battle_wait(ctrl, timeout=6.0, verbose=False):
             if gate.claim_pending(ctrl, verbose=verbose) > 0:
                 res.claimed = True
-                ok2, node2, _ = GF.filter_gate(ctrl, filter_cfg, verbose=verbose)
+                ok2, node2, _ = GF.filter_gate(ctrl, filter_cfg, verbose=verbose,
+                                               counter=refresh_counter)
                 if ok2:
                     gate.start_battle(ctrl, settle=3.0, verbose=verbose)
     # 依次试各个副本节点，直到进得去
@@ -689,7 +697,8 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
         if gate.claim_pending(ctrl, verbose=verbose) > 0:
             res.claimed = True
             if filter_cfg:
-                ok3, _, _ = GF.filter_gate(ctrl, filter_cfg, verbose=verbose)
+                ok3, _, _ = GF.filter_gate(ctrl, filter_cfg, verbose=verbose,
+                                           counter=refresh_counter)
                 if not ok3:
                     res.notes.append("领奖后没挑到可进的副本")
                     return res
@@ -711,7 +720,8 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
     # 注意：A 是**开关**语义，按两次可能把形态关掉，所以整组只放一次。
     time.sleep(1.4)
     _wait_buff_ready(ctrl, verbose=verbose)
-    runner = GroupRunner(ctrl, load_config())
+    runner = GroupRunner(ctrl, load_config(),
+                         skillbar_provider=lambda: ctrl.post_screencap().wait().get())
     ob = runner.open_buff_name()
     if ob:
         seq = [s.get("key", "?") for s in _steps(runner.group(ob))]

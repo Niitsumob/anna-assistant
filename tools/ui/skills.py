@@ -24,9 +24,10 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QDialogButtonBox, QDoubleSpinBox, QFormLayout,
-                               QFrame, QHBoxLayout, QLabel, QLineEdit,
+                               QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMenu, QMessageBox,
                                QPushButton, QVBoxLayout, QWidget)
 
@@ -36,6 +37,31 @@ from .theme import C, FONT, FS_BASE, FS_SMALL, FS_TITLE
 from .paths import app_root, user_root
 
 WORKSPACE = app_root()
+#: 用户命名过的技能图标（文件名 = 技能中文名）。技能组编辑器用它显示图标 + 名字。
+SKILL_ICON_DIR = app_root() / "poc" / "assets" / "skillbar_named"
+
+
+def skill_names() -> list[str]:
+    """能识别出来的技能中文名（按文件名，去后缀）。"""
+    if not SKILL_ICON_DIR.exists():
+        return []
+    out = []
+    for p in sorted(SKILL_ICON_DIR.glob("*.PNG")) + sorted(SKILL_ICON_DIR.glob("*.png")):
+        out.append(p.stem)
+    return out
+
+
+def skill_icon_pixmap(name: str, size: int = 22):
+    """按技能名取图标（QPixmap）；没有就返回 None。"""
+    from PySide6.QtGui import QPixmap
+    for ext in (".PNG", ".png"):
+        f = SKILL_ICON_DIR / f"{name}{ext}"
+        if f.exists():
+            pm = QPixmap(str(f))
+            if not pm.isNull():
+                return pm.scaled(size, size, Qt.KeepAspectRatio,
+                                 Qt.SmoothTransformation)
+    return None
 CONFIG = user_root() / "poc" / "skill_groups.json"
 #: 每个角色一份配置：`poc/skills/<角色名>.json`。运行时 farm_rotate.py 用的就是它，
 #: 没有这个文件就退回 CONFIG（通用那份）。
@@ -196,9 +222,12 @@ def problems_of(cfg: dict) -> list[str]:
         if name == "open_buff" and not _steps(cfg[name]):
             continue        # 开局 BUFF 可以故意留空（进图不放）
         # 只作「条件触发」用的组（例如 mana）不需要进输出循环，判「组为空」就行
+        valid_names = set(skill_names())
         for st in _steps(cfg[name]):
-            if st.get("key") not in VK:
-                problems.append(f"{name}：未知按键 {st.get('key')}")
+            k = st.get("key")
+            # 技能名（用户命名模板）和普通按键都合法；名称在运行时才会解析成当前格子
+            if k not in VK and k not in valid_names:
+                problems.append(f"{name}：未知技能 {k}")
             if st.get("dir") and st["dir"] not in DIR_KEYS:
                 problems.append(f"{name}：未知方向 {st['dir']}")
         if not _steps(cfg[name]):
@@ -398,6 +427,48 @@ class SkillModel(QObject):
         return self.save()
 
 
+# ---------------------------------------------------------------- 技能选择网格
+
+
+class SkillPicker(QWidget):
+    """技能图标网格：点一个格子选中该技能（图标 + 名字）。"""
+
+    picked = Signal(str)
+
+    def __init__(self, parent: QWidget | None = None, columns: int = 6):
+        super().__init__(parent)
+        self.current: str = ""
+        self._buttons: dict[str, QPushButton] = {}
+        grid = QGridLayout(self)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(6)
+        for i, name in enumerate(skill_names()):
+            pm = skill_icon_pixmap(name, 34)
+            btn = QPushButton()
+            btn.setCheckable(True)
+            btn.setFixedSize(74, 74)
+            btn.setToolTip(name)
+            if pm is not None:
+                btn.setIcon(QIcon(pm))
+                btn.setIconSize(pm.size())
+            else:
+                btn.setText(name[:4])
+            btn.clicked.connect(lambda _c=False, n=name: self.select(n))
+            grid.addWidget(btn, i // columns, i % columns)
+            self._buttons[name] = btn
+        rows_used = (len(self._buttons) + columns - 1) // columns
+        self.lbl_sel = W.label("点图标选择技能", FS_SMALL, C["text_muted"])
+        # 标签单独占一整行（跨满列数），不能和图标挤在同一格
+        grid.addWidget(self.lbl_sel, rows_used, 0, 1, columns)
+
+    def select(self, name: str) -> None:
+        self.current = name
+        for nm, b in self._buttons.items():
+            b.setChecked(nm == name)
+        self.lbl_sel.setText(f"已选：{name}")
+        self.picked.emit(name)
+
+
 # ---------------------------------------------------------------- 步骤对话框
 
 
@@ -415,19 +486,22 @@ class StepDialog(QDialog):
         lay.setContentsMargins(16, 14, 16, 12)
         lay.setSpacing(10)
 
+        # ---- 技能图标网格（主用法）
+        lay.addWidget(W.label("选技能（按图标 + 名字，位置/按键变了也能找到）",
+                              FS_SMALL, C["text_muted"]))
+        self.picker = SkillPicker()
+        lay.addWidget(self.picker)
+
+        # 回填：选中已有步骤的技能图标（老配置里的纯按键步骤也能显示出来）
+        if step and step.get("key"):
+            k = str(step["key"])
+            if k in skill_names():
+                self.picker.select(k)
+            else:
+                self._legacy_key = k
+
         form = QFormLayout()
         form.setSpacing(9)
-
-        self.cb_key = W.ComboBox()
-        self.cb_key.setEditable(True)     # 用户可以直接输入任意键名
-        self.cb_key.addItems(key_choices())
-        self.cb_key.setInsertPolicy(W.ComboBox.NoInsert)
-        self.cb_key.setToolTip(
-            "可以直接输入任意键：字母 a、数字 5、F9、SPACE、UP/DOWN/LEFT/RIGHT、"
-            "NUMPAD_5、PAGE_UP、标点 , . / ; 等（大小写、空格都不敏感）")
-        if step and step.get("key"):
-            self.cb_key.setCurrentText(str(step["key"]))
-        form.addRow("按键", self.cb_key)
 
         self.cb_dir = W.ComboBox()
         self.cb_dir.addItem("不按方向", "")
@@ -461,18 +535,13 @@ class StepDialog(QDialog):
         lay.addWidget(buttons)
 
     def _accept(self) -> None:
-        raw = self.cb_key.currentText().strip()
-        key = SG.normalize_key(raw) if hasattr(SG, "normalize_key") else None
-        if key is None:
+        key = self.picker.current or getattr(self, "_legacy_key", "")
+        if not key:
             from PySide6.QtWidgets import QMessageBox
             QMessageBox.warning(
-                self, "按键不认识",
-                f"「{raw}」不是一个认识的键名。\n\n"
-                "可以输入：字母（A~Z）、数字（0~9）、F1~F12、SPACE、TAB、ENTER、"
-                "ESC、UP/DOWN/LEFT/RIGHT、NUMPAD_1~9、PAGE_UP、标点（, . / ; 等）。")
-            self.cb_key.setFocus()
+                self, "还没选技能",
+                "请先在图标网格里点选一个技能。")
             return
-        self.cb_key.setCurrentText(key)
         step = {"key": key}
         d = self.cb_dir.currentData()
         if d:
@@ -738,8 +807,24 @@ class SkillGroupEditor(_ModelView):
         hint.setWordWrap(True)
         root.addWidget(hint)
 
+        # 技能组列**自己的**保存按钮：改完组和技能序列直接在这里保存，
+        # 不用跑到「波动门」卡片底下去点（2026-12-14 用户反馈）。
+        save_row = QHBoxLayout()
+        save_row.setSpacing(8)
         self.lbl_status = W.label("", FS_SMALL, C["text_muted"])
-        root.addWidget(self.lbl_status)
+        save_row.addWidget(self.lbl_status)
+        save_row.addStretch(1)
+        btn_reload = QPushButton("重新载入")
+        btn_reload.setProperty("class", "ghost")
+        btn_reload.clicked.connect(self._confirm_reload)
+        save_row.addWidget(btn_reload)
+        self.btn_save = QPushButton("保存技能组")
+        self.btn_save.setProperty("class", "primary")
+        self.btn_save.setFixedHeight(34)
+        self.btn_save.setMinimumWidth(110)
+        self.btn_save.clicked.connect(self.save)
+        save_row.addWidget(self.btn_save)
+        root.addLayout(save_row)
         self._update_status()
 
     def _build_group_card(self) -> QWidget:
@@ -795,45 +880,9 @@ class SkillGroupEditor(_ModelView):
         head.addStretch(1)
         lay.addLayout(head)
 
-        params = QHBoxLayout()
-        params.setSpacing(8)
-        params.addWidget(W.label("组内键间隔", FS_SMALL, C["text_muted"]))
-        self.sp_gap = W.DoubleSpinBox()
-        self.sp_gap.setRange(MIN_KEY_GAP, 3.0)  # 同上，物理下限
-        self.sp_gap.setSingleStep(0.01)
-        self.sp_gap.setDecimals(2)
-        self.sp_gap.setSuffix(" 秒")
-        self.sp_gap.setFixedWidth(92)
-        self.sp_gap.valueChanged.connect(self._touch)
-        params.addWidget(self.sp_gap)
-
-        params.addSpacing(10)
-        params.addWidget(W.label("冷却", FS_SMALL, C["text_muted"]))
-        self.sp_cd = W.DoubleSpinBox()
-        self.sp_cd.setRange(0.0, 120.0)
-        self.sp_cd.setSingleStep(0.5)
-        self.sp_cd.setDecimals(1)
-        self.sp_cd.setSuffix(" 秒")
-        self.sp_cd.setFixedWidth(92)
-        self.sp_cd.valueChanged.connect(self._touch)
-        params.addWidget(self.sp_cd)
-        params.addStretch(1)
-        lay.addLayout(params)
-
-        self.chk_hold = QCheckBox("整组按住前进方向")
-        self.chk_hold.toggled.connect(self._touch)
-        lay.addWidget(self.chk_hold)
-
-        note_row = QHBoxLayout()
-        note_row.setSpacing(8)
-        note_row.addWidget(W.label("备注", FS_SMALL, C["text_muted"]))
-        self.ed_note = QLineEdit()
-        self.ed_note.setPlaceholderText("给自己看的说明，例如「位移组 1：AA-D」")
-        self.ed_note.textChanged.connect(self._touch)
-        note_row.addWidget(self.ed_note, 1)
-        lay.addLayout(note_row)
-
-        lay.addWidget(W.label("按键序列（从上到下依次释放）", FS_SMALL, C["text_muted"]))
+        # 用户 2026-12-14：组内间隔/冷却/按住方向/备注全部去掉，固定用
+        # 「间隙走配置默认值、自动按住前进方向」—— 别再让用户调这些。
+        lay.addWidget(W.label("技能序列（从上到下依次释放）", FS_SMALL, C["text_muted"]))
 
         self.step_list = QListWidget()
         self.step_list.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -919,11 +968,10 @@ class SkillGroupEditor(_ModelView):
         self.lbl_name.setText(name)
         # 中文角色名只作为悬停提示（self.lbl_role 已隐藏，见 _build_detail_card）
         self.lbl_name.setToolTip(role_of(name))
-        self.sp_gap.setValue(float(g.get("gap", 0.2)))
-        self.sp_cd.setValue(float(g.get("cooldown", 0.0)))
-        self.chk_hold.setChecked(bool(g.get("hold_dir", False)))
-        self.ed_note.setText(g.get("note", ""))
-        self.ed_note.setCursorPosition(0)
+        # 固定的运行参数（不暴露给界面）：组内间隔 0.3（实机测过）、整组按住前进方向。
+        # 技能名步骤由运行时按名字解析成当前格子的键。
+        g.setdefault("gap", 0.3)
+        g.setdefault("hold_dir", True)
         self._refresh_steps()
         self._suspend = prev_suspend
 
@@ -934,25 +982,23 @@ class SkillGroupEditor(_ModelView):
             return
         if not self.current or self.current not in self.cfg:
             return
-        g = self.cfg[self.current]
-        g["gap"] = round(float(self.sp_gap.value()), 3)
-        g["cooldown"] = round(float(self.sp_cd.value()), 3)
-        if self.chk_hold.isChecked():
-            g["hold_dir"] = True
-        else:
-            g.pop("hold_dir", None)
-        note = self.ed_note.text().strip()
-        if note:
-            g["note"] = note
-        else:
-            g.pop("note", None)
+        # 界面不再编辑这些字段（固定值），这里只保证默认存在。
 
     def _refresh_steps(self) -> None:
         self.step_list.clear()
         if not self.current:
             return
         for i, st in enumerate(_steps(self.cfg[self.current])):
-            self.step_list.addItem(step_line(i, st))
+            text = step_line(i, st)
+            item = QListWidgetItem(text)
+            # 技能名步骤（中文）带图标：让用户一眼看出是哪个技能。
+            key = str(st.get("key") or "")
+            pm = skill_icon_pixmap(key, 22) if key else None
+            if pm is not None:
+                from PySide6.QtGui import QIcon
+                item.setIcon(QIcon(pm))
+            item.setData(Qt.UserRole, dict(st))
+            self.step_list.addItem(item)
 
     def _on_model_reloaded(self) -> None:
         # 外部改了文件 / 组增删后要连「选中组」的详情一起重铺；
@@ -978,7 +1024,7 @@ class SkillGroupEditor(_ModelView):
         if name in self.cfg:
             QMessageBox.warning(self, "名字重复", f"已经有一个叫「{name}」的组了")
             return
-        self.cfg[name] = {"steps": [], "gap": 0.2, "cooldown": 0.0, "note": ""}
+        self.cfg[name] = {"steps": [], "gap": 0.3, "cooldown": 0.0}
         self.model.mark_dirty()
         self._reload_all(keep=name)
         self.model.notify_structure()      # 让「释放顺序」那边的下拉框也认到新组
@@ -1079,6 +1125,13 @@ class SkillGroupEditor(_ModelView):
         self.model.mark_dirty()
         self._commit_current()
         self._update_status()
+
+    def _confirm_reload(self) -> None:
+        """技能组列的「重新载入」：有未保存修改先确认。"""
+        if self.model.is_dirty() and QMessageBox.question(
+                self, "重新载入", "有未保存的修改，确定丢弃并重新载入？") != QMessageBox.Yes:
+            return
+        self.model.load()
 
 
 # ---------------------------------------------------------------- 释放顺序视图

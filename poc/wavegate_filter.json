@@ -1,5 +1,5 @@
 {
-  "max_refresh": 10,
+  "max_refresh": 1,
   "accept_colors": [
     "yellow",
     "red",
@@ -89,5 +89,5 @@
     "普通强化燃料",
     "常见超能纤维"
   ],
-  "burn_to_three": false
+  "burn_to_three": true
 }

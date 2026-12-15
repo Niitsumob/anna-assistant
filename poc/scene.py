@@ -117,9 +117,85 @@ def where(frame) -> str:
             return "town"
     except Exception:  # noqa: BLE001
         pass
+    # 最后兜底：右上角文字是城镇独有的「chN. 第N季」就判城镇。
+    # 用户 2026-12-15：有些机器上 HUD 模板匹配不出来，人被卡在
+    # 「判成非城镇 → 狂按 ESC」的死循环里。文字判据和分辨率/UI 缩放无关。
+    try:
+        if is_town_by_title(f) is True:
+            return "town"
+    except Exception:  # noqa: BLE001
+        pass
     return "other"
 
 
+# ---------------------------------------------------------------- 城镇 OCR 兜底
+
+import re as _re
+
+#: 城镇右上角副标题的形状：`ch1. 第1季` / `chs. 第2章` 这类。
+#: 城镇有、副本没有（副本第二行是「进攻（难度）」）。用户 2026-12-15 确认。
+_TOWN_TITLE_RE = _re.compile(r"ch\s*\d+|第\s*\d+\s*[季章]", _re.I)
+
+#: 右上角文字区域（1280×720 基准）
+TOWN_TITLE_ROI = (1040, 0, 1280, 48)
+#: OCR 结果缓存：避免连续帧重复跑（单次 600~700ms）
+_town_ocr_cache: dict = {"t": 0.0, "value": None}
+_TOWN_OCR_TTL = 3.0          # 秒
+
+
+def town_title_text(frame) -> list[str]:
+    """OCR 读右上角的主标题 + 副标题（`诺亚的博物馆` / `ch1. 第1季`）。"""
+    f = _norm(frame)
+    if f is None:
+        return []
+    import gate_scan as GS
+    eng = GS._ocr()
+    if eng is None:
+        return []
+    x0, y0, x1, y1 = TOWN_TITLE_ROI
+    crop = f[y0:y1, x0:x1]
+    if crop.size == 0:
+        return []
+    big = cv2.resize(crop, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+    try:
+        results, _ = eng(big)
+    except Exception:  # noqa: BLE001
+        return []
+    return [str(t) for _b, t, s in (results or []) if t and (s or 0) >= 0.5]
+
+
+def is_town_by_title(frame, now: float | None = None) -> bool | None:
+    """用右上角文字判「在不在城镇」。
+
+    返回 True = 确定在城镇；False = 确定不是（副本/选图/入场系统都有不同的副标题）；
+    None = 读不出来（OCR 不可用 / 文字被遮挡）。
+
+    **带 3 秒缓存**：OCR 单次 600~700ms，不能每帧都跑。
+    读到 `chN` 或 `第N季/章` 就认定城镇 —— 这两个在副本里不会出现。
+    """
+    import time as _time
+    now = _time.monotonic() if now is None else now
+    c = _town_ocr_cache
+    if c["value"] is not None and now - c["t"] < _TOWN_OCR_TTL:
+        return c["value"]
+    texts = town_title_text(frame)
+    if not texts:
+        c.update(t=now, value=None)
+        return None
+    joined = " ".join(texts)
+    val = bool(_TOWN_TITLE_RE.search(joined))
+    c.update(t=now, value=val)
+    return val
+
+
 def is_free_town(frame) -> bool:
-    """是不是**干净的城镇**（没有任何浮层）。"""
-    return where(frame) == "town"
+    """是不是**干净的城镇**（没有任何浮层）。
+
+    先走快速判据（`where`）；判不出来时用**右上角文字**兜底 ——
+    城镇有 `chN. 第N季`，副本没有（用户 2026-12-15 的方案）。
+    这样「城镇误判成副本 → 狂按 ESC」就不会再发生。
+    """
+    if where(frame) == "town":
+        return True
+    by_title = is_town_by_title(frame)
+    return by_title is True

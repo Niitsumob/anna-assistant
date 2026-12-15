@@ -182,6 +182,9 @@ _ALIASES = {
     "NUMPAD8": "NUMPAD_8", "NUMPAD9": "NUMPAD_9",
     "BACKSLASH": "\\", "SLASH": "/", "SEMICOLON": ";", "COMMA": ",",
     "PERIOD": ".", "DOT": ".", "APOSTROPHE": "'", "GRAVE": "`",
+    # 技能栏最后一格的键位标签叫「NUM /」= **小键盘除号**，不是主键盘 /
+    # （2026-12-14：按主键盘 / 不释放技能，NUMPAD_DIV 才是）
+    "NUM/": "NUMPAD_DIV", "NUM_/": "NUMPAD_DIV", "NUMSLASH": "NUMPAD_DIV",
     "LEFTBRACKET": "[", "RIGHTBRACKET": "]",
     "MINUS": "-", "EQUALS": "=",
 }
@@ -225,6 +228,11 @@ _EXTENDED = {
     0x90, 0x91,                       # NumLock / ScrollLock
     0x5B, 0x5C, 0x5D,                 # 左 Win / 右 Win / Apps
     0xA3, 0xA5,                       # 右 Ctrl / 右 Alt
+    # 小键盘运算符：这些**必须**带扩展键标志，否则会被当成主键盘的同名键。
+    # 2026-12-14 踩过：NUMPAD_DIV 和主键盘 / 扫描码都是 0x35，不加标志时游戏
+    # 只认成主键盘 /，技能栏里绑了小键盘 / 的技能怎么按都不出来。
+    0x6F, 0x6A, 0x6B, 0x6D, 0x6E,    # 小键盘 / * + - .
+    0x0D,                             # 小键盘 Enter（与主键盘 Enter 区分）
 }
 
 

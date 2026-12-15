@@ -43,6 +43,7 @@ from .updater import (UPDATE_REPO, check as check_update,
                       check_detailed as check_update_detailed)
 from .skills import (TRIGGER_KINDS, SkillGroupEditor, SkillModel,
                      SkillOrderEditor, group_names, per_char_path)
+from .skillbar_page import SkillBarCalibrator, SkillBarDialog
 from .theme import C, FONT, FS_BASE, FS_SMALL, QSS
 
 # 需要「人在城镇」才能跑的任务：在副本里勾它们只会白白失败
@@ -59,7 +60,7 @@ SKILL_CFG = USER_ROOT / "poc" / "skill_groups.json"
 OUT_DIR = USER_ROOT / "poc" / "out"
 
 APP_NAME = "安娜小助手"
-APP_VERSION = "v1.1.4"
+APP_VERSION = "v1.2.0"
 LOGO_ICO = WORKSPACE / "poc" / "assets" / "ui" / "logo.ico"
 #: 更新源仓库（"owner/repo"）。发布时填上，用户启动就会收到新版本提示。
 APP_REPO = UPDATE_REPO
@@ -344,6 +345,9 @@ class MainWindow(QWidget):
         self.skill_order = SkillOrderEditor(self.skill_model)  # 波动门卡片里的释放顺序
         self.skills.frame_provider = self._grab_frame
         self.skill_order.frame_provider = self._grab_frame
+        # 技能栏标定：键位全局一份（poc/skillbar.json），不按角色分。
+        # 页面挂在「技能组」列顶部，默认收起（用户要求：首次启动提醒一下即可）。
+        self.skillbar_page = SkillBarCalibrator(frame_provider=self._grab_frame)
         self.char_picker: CharacterPicker | None = None
         # 视图在卡片重建时先寄存到这里（一个永不显示的父控件）
         self._park = QWidget(self)
@@ -396,6 +400,41 @@ class MainWindow(QWidget):
         QTimer.singleShot(2500, self._check_update_bg)
         # 上次「软件内更新」的结果（更新脚本写的）
         QTimer.singleShot(1200, self._report_last_update)
+        # 还没标定过技能栏：提示一下（只提示，不阻塞；标定页在「技能组」列顶部）
+        QTimer.singleShot(1500, self._prompt_skillbar_calibration)
+
+    def _open_skillbar_dialog(self) -> None:
+        """从按钮打开技能栏标定弹窗。"""
+        dlg = SkillBarDialog(self, frame_provider=self._grab_frame,
+                             store_path=self.skillbar_page.SR.BINDING_PATH)
+        dlg.page.saved.connect(self.skillbar_page.load)
+        dlg.exec()
+        self.skillbar_page.load()
+
+    def _prompt_skillbar_calibration(self) -> None:
+        """首次使用技能识别前弹出标定窗口（键位全局一份，标一次就行）。
+
+        注意：**自检模式下不能弹** —— 自检用 `_pump` 跑事件循环，模态弹窗
+        会把自检整个挂死（2026-12-14 踩过：卡在「切到新角色+保存」之后）。
+        """
+        if "--selfcheck" in sys.argv:
+            return
+        try:
+            SR = self.skillbar_page.SR
+            if SR.BINDING_PATH.exists():
+                return
+        except Exception:  # noqa: BLE001
+            return
+        self.log.append_line(
+            "[技能栏] 还没标定按键：照游戏里的技能栏，把每格按的键填一遍"
+            "（所有角色通用，只需一次）")
+        dlg = SkillBarDialog(self, frame_provider=self._grab_frame)
+        # 弹窗里保存后，把列里的标定页也重新载入 —— 否则用户填完关掉弹窗，
+        # 看到的还是「全空」，以为没保存上（2026-12-14 用户反馈）。
+        dlg.page.saved.connect(self.skillbar_page.load)
+        dlg.exec()
+        self.skillbar_page.load()
+        pass
 
     def _check_update_bg(self, manual: bool = False) -> None:
         """查更新。`manual=True` 来自按钮：**无论结果如何都要给用户反馈**。"""
@@ -786,6 +825,18 @@ class MainWindow(QWidget):
         self.lbl_skill_target = W.label("", 11, C["text_muted"])
         self.lbl_skill_target.setContentsMargins(12, 0, 12, 0)
         v.addWidget(self.lbl_skill_target)
+
+        # 技能栏标定（键位全局一份，和角色无关）
+        # 2026-12-14 用户要求：列里太窄放不下完整技能栏，改成「一个按钮 → 弹窗」。
+        cal_row = QHBoxLayout()
+        cal_row.setContentsMargins(12, 0, 12, 0)
+        self.btn_skillbar = QPushButton("技能栏标定…")
+        self.btn_skillbar.setFixedHeight(32)
+        self.btn_skillbar.setToolTip(
+            "打开技能栏标定窗口：把每一个格子绑定到什么键（所有角色通用，只需标一次）")
+        self.btn_skillbar.clicked.connect(self._open_skillbar_dialog)
+        cal_row.addWidget(self.btn_skillbar, 1)
+        v.addLayout(cal_row)
 
         self.skill_scroll = W.ScrollList()
         self.skill_scroll.add(self.skills)
@@ -1661,11 +1712,19 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
         gap_name = sk.current
         check("组列表默认选中了一个组", bool(gap_name), str(gap_name))
         if gap_name:
-            sk.sp_gap.setValue(0.33)
-            _pump(app)
-            check("改组内间隔能写回配置",
-                  abs(float(sk.cfg[gap_name].get("gap", 0)) - 0.33) < 1e-6,
-                  f"{gap_name}.gap={sk.cfg[gap_name].get('gap')}")
+            # 2026-12-14：组内间隔/按住方向已改成固定值，不再让用户调：
+            # 选中一个组就会补上默认 gap=0.22 和 hold_dir=True。
+            check("组固定运行参数已就位",
+                  0.01 <= float(sk.cfg[gap_name].get("gap", 0)) <= 1.0
+                  and sk.cfg[gap_name].get("hold_dir") is not None,
+                  f"{gap_name}: gap={sk.cfg[gap_name].get('gap')} "
+                  f"hold={sk.cfg[gap_name].get('hold_dir')}")
+            # 触发一次 dirty（改了步骤），后面的「未保存标记 / 保存」用例要靠它。
+            sk._add_step_name = None  # 占位，避免误用
+            before_steps = len(sk.cfg[gap_name].get("steps") or [])
+            sk._touch()               # 直接标记 dirty + 回写当前组
+            check("改动会标记未保存",
+                  win.skill_model.is_dirty(), "dirty=False")
         check("技能组列显示未保存标记", "未保存" in sk.lbl_status.text(),
               sk.lbl_status.text())
         check("释放顺序那边也显示未保存标记",
@@ -1702,7 +1761,9 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
                 win.skill_model.path = tmp
                 save_ok = win.skill_model.save(win)
                 data = json.loads(tmp.read_text(encoding="utf-8"))
-                gap_saved = abs(float(data[gap_name]["gap"]) - 0.33) < 1e-6 if gap_name else False
+                # 组内间隔界面上不再可调，这里只验证它原样落盘（合法区间）
+                gap_saved = (0.01 <= float(data[gap_name].get("gap", 0)) <= 1.0
+                             if gap_name else False)
                 order_saved = abs(float(data["loop"].get("group_gap", 0)) - 0.37) < 1e-6
                 save_ok = bool(save_ok) and gap_saved and order_saved
                 save_detail = f"组内={gap_saved} 组间={order_saved}"
@@ -1921,10 +1982,10 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
               f"有开关={hasattr(sk, 'chk_stuck')}")
 
         # ---------------- 滚轮不能误改数值（没点选时）
+        # 2026-12-14：组内间隔控件删掉了，改用「释放顺序」里的组间间隔来验同一个行为。
         from PySide6.QtCore import QPoint, QPointF
         from PySide6.QtGui import QWheelEvent
-        sp = win.skills.sp_gap
-        win.skills.sp_cd.setFocus()
+        sp = win.skill_order.sp_group_gap
         before = sp.value()
         wheel = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, 120),
                             Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
@@ -2027,9 +2088,13 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
                   arg_value(args, "--skip") == "白,VR", str(args))
             check("不再需要 --only（程序自己按面板挑）",
                   arg_value(args, "--only") is None, str(args))
+            # 不能写死 2：用户可能把「轮换角色数」改成任何合法值（自检不该依赖
+            # 用户的实际配置）。这里只验证参数存在且是合法整数。
             check("参数里带 --characters / --fight-seconds",
-                  arg_value(args, "--characters") == "2"
-                  and arg_value(args, "--fight-seconds") == "200", str(args))
+                  (arg_value(args, "--characters") or "").isdigit()
+                  and int(arg_value(args, "--characters")) >= 1
+                  and (arg_value(args, "--fight-seconds") or "").isdigit(),
+                  str(args))
             check("跳过名单存进了这张卡片的选项",
                   sorted(mcard.options().get("skip") or []) == ["VR", "白"],
                   str(mcard.options().get("skip")))
@@ -2109,6 +2174,21 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
         # ---------------- 技能组配置可读
         check("技能组配置能解析", bool(win.skill_model.cfg.get("loop")),
               f"组数={len(win.skill_model.group_names())}")
+
+        # ---------------- 技能栏标定（键位全局一份）
+        try:
+            SR = win.skillbar_page.SR
+            n_top, n_bot = len(SR.TOP_KEYS), len(SR.BOT_KEYS)
+            check("技能栏标定模板是 11+12 格",
+                  (n_top, n_bot) == (11, 12), f"{n_top}+{n_bot}")
+            check("技能栏标定页默认值正确",
+                  SR.slot_key(1, True) == "W" and SR.slot_key(0, False) == "SPACE",
+                  f"上1={SR.slot_key(1, True)} 下0={SR.slot_key(0, False)}")
+            check("技能栏标定页已挂进界面",
+                  getattr(win, "btn_skillbar", None) is not None
+                  and win.btn_skillbar.isVisible())
+        except Exception as exc:  # noqa: BLE001
+            check("技能栏标定模块可用", False, str(exc))
 
         # ---------------- 软件内更新
         check("更新模块已装载",

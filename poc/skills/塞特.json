@@ -21,140 +21,141 @@
         "enabled": true,
         "steps": [
             {
-                "key": "C",
+                "key": "强制打断",
                 "after": 0.5
             },
-            "A"
+            "EX荷鲁斯的猛袭"
         ],
-        "gap": 0.35,
-        "cooldown": 0.0
+        "gap": 0.3,
+        "cooldown": 0.0,
+        "hold_dir": true
     },
     "move1": {
         "steps": [
             {
-                "key": "A",
+                "key": "EX荷鲁斯的猛袭",
                 "after": 0.1
             },
             {
-                "key": "A",
+                "key": "EX荷鲁斯的猛袭",
                 "after": 0.1
             },
             {
-                "key": "D",
+                "key": "EX阿努比斯的审判",
                 "after": 1.0
             }
         ],
-        "gap": 0.2,
-        "cooldown": 3.0,
+        "gap": 0.3,
+        "cooldown": 0.0,
         "note": "位移组 1：AA-D",
         "hold_dir": true
     },
     "move2": {
         "steps": [
             {
-                "key": "D",
+                "key": "EX阿努比斯的审判",
                 "after": 1.0
             }
         ],
-        "gap": 0.2,
-        "cooldown": 2.0,
+        "gap": 0.3,
+        "cooldown": 0.0,
         "hold_dir": true,
         "note": "位移组 2：单按 D（备选，CD 好就用）"
     },
     "damage": {
         "steps": [
             {
-                "key": "Q",
+                "key": "塞尔凯特的烙印",
                 "after": 0.1
             },
             {
-                "key": "W",
+                "key": "托特的徽收",
                 "after": 0.1
             },
             {
-                "key": "Q",
+                "key": "塞尔凯特的烙印",
                 "after": 0.1
             },
             {
-                "key": "S",
+                "key": "EX奈芙西斯的恩宠",
                 "after": 0.05
             },
             {
-                "key": "S",
+                "key": "EX奈芙西斯的恩宠",
                 "after": 0.05
             },
             {
-                "key": "F",
+                "key": "必杀：奥西里斯的死亡",
                 "after": 0.1
             },
             {
-                "key": "4",
+                "key": "巴斯特的慈悲",
                 "after": 0.1
             },
             {
-                "key": "F",
+                "key": "必杀：奥西里斯的死亡",
                 "after": 0.1
             },
             {
-                "key": "6",
+                "key": "阿图姆的记忆",
                 "after": 0.2
             }
         ],
-        "gap": 0.22,
-        "cooldown": 2.5,
+        "gap": 0.3,
+        "cooldown": 0.0,
         "hold_dir": true,
         "note": "伤害组 Q-W-Q-S-S-F-4-F-6。0.22 秒是扫描码修好后的新尝试，太短会吞键"
     },
     "aoe": {
         "steps": [
             {
-                "key": "R",
+                "key": "必杀：崛起的方尖塔",
                 "after": 0.45
             },
             {
-                "key": "T",
+                "key": "必杀：阿蒙瑞的愤怒",
                 "after": 0.35
             },
             {
-                "key": "G",
+                "key": "必杀：九柱神的安慰",
                 "dir": "DOWN",
                 "after": 0.35
             }
         ],
-        "gap": 0.22,
-        "cooldown": 8.0,
+        "gap": 0.3,
+        "cooldown": 0.0,
         "hold_dir": true,
         "note": "全屏伤害组 R-T-↓G（G 按下方向键释放有形态差异）"
     },
     "escape": {
         "steps": [
-            "C"
+            "强制打断"
         ],
-        "gap": 0.15,
-        "cooldown": 20.0,
+        "gap": 0.3,
+        "cooldown": 0.0,
         "note": "强制打断，脱出硬直。游戏内冷却 33s，这里留 20s 保险"
     },
     "dodge": {
         "steps": [
-            "SPACE"
+            "紧急闪避"
         ],
-        "gap": 0.15,
-        "cooldown": 1.5,
+        "gap": 0.3,
+        "cooldown": 0.0,
         "note": "闪避"
     },
     "mana": {
         "steps": [
             {
-                "key": "E",
+                "key": "涅伊特的裁决",
                 "after": 1.5
             },
             {
-                "key": "V",
+                "key": "释放野性",
                 "after": 1.0
             }
         ],
-        "gap": 0.2,
-        "cooldown": 12.0,
+        "gap": 0.3,
+        "cooldown": 0.0,
         "hold_dir": true,
         "note": "回蓝组 E-V。E 有 1.5 秒后摇、V 有 1 秒，所以 after 必须给够"
     },

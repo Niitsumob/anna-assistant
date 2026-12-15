@@ -40,6 +40,11 @@ POC_DIRS = [
     "assets/characters", "assets/characters_hd", "assets/catalog_icons",
     "assets/catalog_icons_new", "assets/reward_icons", "assets/ui",
     "assets/extracted/rewards",
+    # 技能栏识别模板（2026-12-14 起按技能名驱动）：
+    #   skillbar_named  = 用户命名过的技能图标（文件名就是技能中文名）
+    #   skillbar_extra  = 客户端资源里缺失、从实机截图裁的 4 个模板
+    # 少了这两个目录，打包版的技能识别会整条失效。
+    "assets/skillbar_named", "assets/skillbar_extra",
     "skills",
 ]
 #: 根目录级资源（poc/assets/*.png 模板等）
@@ -283,10 +288,32 @@ def build() -> int:
         for f in (exe_dir / "_internal" / "tools").rglob("*"):
             if f.is_file() and "__pycache__" not in f.parts:
                 z.write(f, f.relative_to(exe_dir).as_posix())
+        # poc/ 下：脚本和配置全带；assets/ 只带**识别必需的小模板**，
+        # 大目录（extracted 79M / characters_hd 1.8M）留给完整包。
+        # 2026-12-15 修：以前 assets/ 整个排除，导致增量更新后技能模板丢了，
+        # 用户端技能识别会全失效。
+        SMALL_ASSET_DIRS = {"skillbar_named", "skillbar_extra", "characters",
+                            "catalog_icons", "catalog_icons_new",
+                            "reward_icons", "ui"}
         for f in (exe_dir / "poc").rglob("*"):
-            if f.is_file() and f.suffix in (".py", ".json") \
-                    and "assets" not in f.parts:
-                z.write(f, f.relative_to(exe_dir).as_posix())
+            if not f.is_file():
+                continue
+            rel = f.relative_to(exe_dir)
+            parts = rel.parts
+            if "assets" in parts:
+                idx = parts.index("assets")
+                if idx + 1 >= len(parts):
+                    continue
+                sub = parts[idx + 1]
+                # assets 下只放行白名单小目录；extracted(79M)/characters_hd 等排除。
+                # 注意别再用「后缀是 .png 就放行」——extracted 里 779 个 PNG
+                # 会全部混进来（2026-12-15 踩过）。
+                if sub not in SMALL_ASSET_DIRS:
+                    continue
+                z.write(f, rel.as_posix())
+                continue
+            if f.suffix in (".py", ".json"):
+                z.write(f, rel.as_posix())
     code_mb = code_zip.stat().st_size / 1024 / 1024
     _log(f"代码包：{code_zip}  ({code_mb:.1f} MB)")
     return 0
