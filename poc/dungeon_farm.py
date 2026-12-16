@@ -721,6 +721,10 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
     n_claimed = gate.claim_pending(ctrl, verbose=verbose)
     res.claimed = n_claimed > 0
     time.sleep(0.6)
+    if gate.has_pending(ctrl.post_screencap().wait().get()):
+        res.stop_reason = "claim_pending"
+        res.notes.append("仍有未领取的宝箱，暂停筛选和进本")
+        return res
 
     GF = None
     if filter_cfg:
@@ -737,7 +741,8 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
         if verbose:
             print(f"  [filter] {GF.describe(node) if node else ''}", flush=True)
         if not gate.start_battle(ctrl, settle=3.0, verbose=verbose):
-            res.notes.append("点开始战斗没反应")
+            res.stop_reason = "claim_pending"
+            res.notes.append("筛选后发现未领取的宝箱，已取消进本")
             return res
         # 没进本 → 先把所有挂宝箱的副本领掉（没领奖就进不了下一关），再重试一次
         if not start_battle_wait(ctrl, timeout=6.0, verbose=False):
@@ -745,8 +750,9 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
                 res.claimed = True
                 ok2, node2, _ = GF.filter_gate(ctrl, filter_cfg, verbose=verbose,
                                                counter=refresh_counter)
-                if ok2:
-                    gate.start_battle(ctrl, settle=3.0, verbose=verbose)
+                if not ok2 or not gate.start_battle(ctrl, settle=3.0, verbose=verbose):
+                    res.notes.append("领奖后未能重新开始战斗")
+                    return res
     # 依次试各个副本节点，直到进得去
     elif not gate.enter_any_dungeon(ctrl, verbose=verbose):
         res.notes.append("所有副本节点都进不去")
@@ -756,7 +762,6 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
     if not start_battle_wait(ctrl, verbose=verbose):
         res.notes.append("进不了副本")
         return res
-    res.entered = True
 
     # 选中的副本如果**还挂着宝箱**，说明刚才那一下领奖没生效：
     # 没领奖就进不了下一关（用户 12-08 实测），先去领掉再开打。
@@ -771,10 +776,15 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
                 if not ok3:
                     res.notes.append("领奖后没挑到可进的副本")
                     return res
-            gate.start_battle(ctrl, settle=3.0, verbose=verbose)
+            if not gate.start_battle(ctrl, settle=3.0, verbose=verbose):
+                res.notes.append("仍有未领取的宝箱，取消重试")
+                return res
             if not start_battle_wait(ctrl, verbose=verbose):
                 res.notes.append("进不了副本（领奖后重试仍失败）")
                 return res
+        else:
+            res.notes.append("仍在选图界面，取消战斗")
+            return res
 
     # 进图固定流程：释放「开局 BUFF 组」。
     #
@@ -788,7 +798,10 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
     #
     # 注意：A 是**开关**语义，按两次可能把形态关掉，所以整组只放一次。
     time.sleep(1.4)
-    _wait_buff_ready(ctrl, verbose=verbose)
+    if not _wait_buff_ready(ctrl, verbose=verbose):
+        res.notes.append("未确认副本画面，取消开局 BUFF 和战斗")
+        return res
+    res.entered = True
     runner = GroupRunner(ctrl, load_config(),
                          skillbar_provider=lambda: ctrl.post_screencap().wait().get())
     ob = runner.open_buff_name()
@@ -824,8 +837,7 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
     if in_gate(frame):
         if verbose:
             print("  已回到选图界面，领取通关奖励", flush=True)
-        gate.claim_pending(ctrl, verbose=verbose)
-        res.claimed = True
+        res.claimed = gate.claim_pending(ctrl, verbose=verbose) > 0 or res.claimed
         res.exited = True
     else:
         res.exited = exit_dungeon(ctrl, verbose)
@@ -839,7 +851,7 @@ def _wait_buff_ready(ctrl, timeout: float = 12.0, verbose: bool = True) -> bool:
 
     2026-12-13：玩家观察到「进图后 BUFF 有时不触发」。除了入场动画窗口，
     还有可能是**过场/切图**又吞了一段——这里等 HUD 稳定出现再返回。
-    最多等 `timeout` 秒，超时也放（不能因为判据卡死整趟）。
+    最多等 `timeout` 秒，超时取消战斗，避免在选图界面发键。
     """
     t0 = time.time()
     hits = 0
@@ -862,7 +874,7 @@ def _wait_buff_ready(ctrl, timeout: float = 12.0, verbose: bool = True) -> bool:
             hits = 0
         time.sleep(0.25)
     if verbose:
-        print(f"  [buff] 等 {timeout:.0f}s 画面仍未就绪，照常放 BUFF", flush=True)
+        print(f"  [buff] 等 {timeout:.0f}s 画面仍未就绪，取消战斗", flush=True)
     return False
 
 

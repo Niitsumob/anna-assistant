@@ -22,6 +22,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import gate_claimable
+import gate_scan
 import keys as KB
 import ui_coords
 import ui_state          # exit_dungeon 里判场景要用（之前漏了，真跑才炸）
@@ -61,7 +63,7 @@ _cache: dict[str, np.ndarray | None] = {}
 def _tpl(name: str):
     if name not in _cache:
         p = TPL_DIR / name
-        _cache[name] = cv2.imread(str(p), cv2.IMREAD_COLOR) if p.exists() else None
+        _cache[name] = gate_scan._imread(p)
     return _cache[name]
 
 
@@ -102,8 +104,29 @@ def find(img_bgr: np.ndarray, name: str, threshold: float = THRESHOLD,
 
 
 def is_gate(img_bgr: np.ndarray) -> bool:
-    """是不是波动门选图界面。用「开始战斗 F5」按钮做判据，最稳。"""
-    return find(img_bgr, "gate_start_btn.png") is not None
+    """快速判定，供领奖、等进本及战斗循环共用。待领奖时开始按钮可能变暗。"""
+    frame = gate_scan.normalize(img_bgr)
+    if frame is None:
+        return False
+    return (find(frame, "gate_start_btn.png", roi=(780, 375, 440, 100)) is not None
+            or gate_scan.is_gate(frame))
+
+
+def _claim_screen(frame) -> bool:
+    """领奖前后只检查当前帧，避免复用进入读条前缓存的 OCR 结果。"""
+    if frame is None:
+        return False
+    if is_gate(frame):
+        return True
+    import entry_ui
+    return entry_ui.is_gate_by_ocr(frame)
+
+
+def has_pending(frame) -> bool:
+    """仅在选图界面检查按钮和全图徽章，避免把城镇里的白字当作领奖按钮。"""
+    return _claim_screen(frame) and (
+        gate_claimable.claim_btn_state(frame)["claimable"]
+        or any(nd["chest"] for nd in gate_scan.find_nodes(frame)))
 
 
 def no_attempts_left(img_bgr: np.ndarray) -> bool:
@@ -128,7 +151,7 @@ def click(ctrl, xy, settle: float = 1.2, focus=None):
 def claim_reward(ctrl, settle: float = 1.5, verbose: bool = True) -> bool:
     """点「领取奖励」。位置优先用模板找，找不到再用固定坐标。"""
     frame = ctrl.post_screencap().wait().get()
-    xy = find(frame, "gate_claim_btn.png")
+    xy = find(frame, "gate_claim_btn.png", roi=(1050, 245, 205, 105))
     if xy is None:
         xy = CLAIM_BTN
     click(ctrl, xy, settle=settle)
@@ -146,30 +169,32 @@ def claim_pending(ctrl, max_round: int = 6, verbose: bool = True) -> int:
       - 没领奖就点「开始战斗」，界面完全没反应（也不报错），
         看起来就像「进不去副本」
 
-    2026-12-13 两个改动：
-      1. 找宝箱改用 `gate_scan.find_nodes` 的 `chest` 标记
-         （旧的颜色团块法在实机上一个都找不到）；
-      2. 兜底：宝箱没认出来时，逐个点节点看「领取奖励」按钮亮不亮
-         （用户给的判据：可领时按钮亮蓝、不可领时发灰），
-         见 `gate_claimable.claim_btn_state`。
+    先领当前已选中且按钮高亮的奖励，再按徽章定位其他节点。
+    没找到徽章时逐个选中检查按钮。只返回复查成功的次数。
     """
-    import gate_claimable
-    import gate_scan
-
     done = 0
     for _ in range(max_round):
         frame = ctrl.post_screencap().wait().get()
-        if not is_gate(frame):
+        if not _claim_screen(frame):
+            if verbose:
+                print("  [claim] 未确认选图界面，跳过本次领奖检查", flush=True)
             break
         nodes = gate_scan.find_nodes(frame)
         pending = [nd for nd in nodes if nd.get("chest")]
-        if pending:
+        # 选中后节点会放大，有时整个节点都被漏掉。按钮已亮就直接领当前关。
+        state = gate_claimable.claim_btn_state(frame)
+        if verbose:
+            print(f"  [claim] 节点={len(nodes)} 宝箱={len(pending)} "
+                  f"领取按钮亮点={state['bright']}", flush=True)
+        target = None
+        if not state["claimable"] and pending:
             nd = pending[0]
             target = (int(nd["x"]), int(nd["y"]))
             if verbose:
                 print(f"  [gate] 发现待领奖副本（{nd['color']}），"
                       f"点节点{target}", flush=True)
-        else:
+            click(ctrl, target, settle=1.4)
+        elif not state["claimable"]:
             # 宝箱一个都没认出来：兜底逐个点节点，看按钮高亮
             if verbose:
                 print("  [gate] 没找到宝箱标记，逐个点节点看「领取奖励」是否高亮",
@@ -180,37 +205,57 @@ def claim_pending(ctrl, max_round: int = 6, verbose: bool = True) -> int:
                     print("  [gate] 地图上没有待领奖的副本了", flush=True)
                 break
 
-        # 1) 选中这个副本（兜底路径已经点过了，再点一次无害）
-        click(ctrl, target, settle=1.4)
-        sel_frame = ctrl.post_screencap().wait().get()
-        if not is_gate(sel_frame):
-            break
+        if target is None:
+            sel_frame = frame
+            selected = next((n for n in nodes if n["selected"]), None)
+        else:
+            sel_frame = ctrl.post_screencap().wait().get()
+            if not _claim_screen(sel_frame):
+                if verbose:
+                    print("  [claim] 选中节点后未确认选图界面，暂停领奖", flush=True)
+                break
+            selected = _node_at(gate_scan.find_nodes(sel_frame), target)
+        if not (gate_claimable.claim_btn_state(sel_frame)["claimable"]
+                or (selected and selected["selected"] and selected["chest"])):
+            if verbose:
+                print("  [claim] 未确认选中可领奖的节点，重新检查", flush=True)
+            continue
 
         # 领奖前先读这一关的奖励名（领完面板就切走了，之后读不到）
-        claim_color = ""
+        claim_color = selected["color"] if selected else ""
         raw_name = ""
         try:
-            import gate_scan
             geom = gate_scan.locate_reward_panel(sel_frame)
             if geom is not None:
                 names = gate_scan._node_reward_names(sel_frame, geom)
                 if names:
                     raw_name = names[0]
-            for nd in nodes:
-                if (int(nd["x"]), int(nd["y"])) == target:
-                    claim_color = str(nd.get("color") or "")
-                    break
         except Exception:  # noqa: BLE001
             pass
 
         # 2) 点「领取奖励」
         claim_reward(ctrl, settle=1.8, verbose=verbose)
+        # 只有按钮变灰且原节点宝箱已消失才记账。过渡帧、点击无效都不算成功。
+        for _check in range(3):
+            after = ctrl.post_screencap().wait().get()
+            if _claim_screen(after) and not gate_claimable.claim_btn_state(after)["claimable"]:
+                remaining = gate_scan.find_nodes(after)
+                original = (_node_at(remaining, (selected["x"], selected["y"]))
+                            if selected else None)
+                if remaining and not (original and original["chest"]):
+                    break
+            time.sleep(0.4)
+        else:
+            if verbose:
+                print("  [claim] 未确认领奖成功，不记账，重新检查", flush=True)
+            continue
         try:
-            import gate_scan
             gate_scan.record_claim(**gate_scan.claim_record(raw_name, claim_color))
         except Exception:  # noqa: BLE001
             pass
         done += 1
+        if verbose:
+            print(f"  [claim] 已确认领取奖励，本次共 {done} 个", flush=True)
         time.sleep(0.8)
 
     return done
@@ -223,6 +268,10 @@ def pick_dungeon(ctrl, node=NODE_GREEN_TR, settle: float = 1.2) -> None:
 def start_battle(ctrl, settle: float = 3.0, verbose: bool = True) -> bool:
     """点「开始战斗」。位置优先用模板找。"""
     frame = ctrl.post_screencap().wait().get()
+    if has_pending(frame):
+        if verbose:
+            print("  [gate] 仍有待领取奖励，取消开始战斗", flush=True)
+        return False
     xy = find(frame, "gate_start_btn.png")
     if xy is None:
         xy = (922, 425)
@@ -244,8 +293,6 @@ def enter_any_dungeon(ctrl, settle: float = 2.5, verbose: bool = True) -> bool:
 
     返回 True 表示已经离开选图界面（进入加载/副本）。
     """
-    import gate_scan
-
     tried = []
     for node in NODE_TRY_ORDER:
         frame = ctrl.post_screencap().wait().get()
@@ -278,7 +325,8 @@ def enter_any_dungeon(ctrl, settle: float = 2.5, verbose: bool = True) -> bool:
             time.sleep(0.6)
 
         # 3) 再开始战斗
-        start_battle(ctrl, settle=settle, verbose=verbose)
+        if not start_battle(ctrl, settle=settle, verbose=verbose):
+            return False
         if wait_leave_gate(ctrl, timeout=7.0, verbose=False):
             if verbose:
                 print(f"  [gate] 用节点 {node} 进本成功", flush=True)

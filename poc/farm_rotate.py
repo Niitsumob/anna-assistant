@@ -394,6 +394,10 @@ def main() -> int:
                 claims = []
             print(format_run_rewards(claims), flush=True)
 
+            if r.stop_reason == "claim_pending":
+                abort_reason = "宝箱仍未领取，请检查选图界面和领奖日志"
+                break
+
             if r.filter_failed:
                 # 筛选把刷新次数用完了也没挑到满意的：
                 # 开了「耗次数」就把次数打到 3 再换号，否则直接换号

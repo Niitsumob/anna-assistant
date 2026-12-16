@@ -905,16 +905,19 @@ def read_rewards(frame, geom: Geom | None = None, detail: bool = False) -> dict:
 
 
 def is_gate(frame) -> bool:
-    """是不是波动门选图界面。
+    """选图界面有刷新按钮，或同时出现通关奖励面板和地图节点。
 
-    两个独立判据，命中一个就算：找得到「刷新」按钮 / 地图上有 >=3 个节点。
+    城镇的 NPC 图标也可能被认成三个节点，不能只凭数量判断。
     """
     frame = normalize(frame)
     if frame is None:
         return False
     if locate_refresh(frame) is not None:
         return True
-    return len(find_nodes(frame)) >= 3
+    panel = locate_reward_panel(frame)
+    # 日常任务页也可能匹配到「通关奖励」，但位置偏右约 230px。
+    return (panel is not None and abs(panel.tx - CANON_TITLE[0]) <= 60
+            and abs(panel.ty - CANON_TITLE[1]) <= 35 and len(find_nodes(frame)) >= 3)
 
 
 _REWARD_LIB = None

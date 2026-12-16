@@ -34,6 +34,8 @@ ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
 APP_DIR = DIST / "安娜小助手"
 APP_NAME = "安娜小助手"
+IMAGE_ROOT = Path("closers-maa/assets/resource/image")
+GATE_ASSETS = {"gate_refresh.png", "gate_reward_title.png", "wavegate_chest_badge.png"}
 
 #: 必须随包的 poc 子项（相对 poc/）
 POC_DIRS = [
@@ -259,6 +261,10 @@ def build() -> int:
     _log("拷贝 poc 资源…")
     _copy_poc(exe_dir / "poc")
     _copy_extra(exe_dir)
+    # dungeon_gate、ui_state 按项目相对路径加载，不在 poc/assets 内。
+    for folder in ("Dungeon", "Common"):
+        rel = IMAGE_ROOT / folder
+        shutil.copytree(ROOT / rel, exe_dir / rel, dirs_exist_ok=True)
 
     _log("放入嵌入式 Python…")
     embed_src = _prepare_embedded_python()
@@ -292,6 +298,8 @@ def build() -> int:
         code_zip.unlink()
     with zipfile.ZipFile(code_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         z.write(exe, f"{APP_NAME}.exe")
+        for f in (exe_dir / IMAGE_ROOT).rglob("*.png"):
+            z.write(f, f.relative_to(exe_dir).as_posix())
         for f in (exe_dir / "_internal" / "tools").rglob("*"):
             if f.is_file() and "__pycache__" not in f.parts:
                 z.write(f, f.relative_to(exe_dir).as_posix())
@@ -315,7 +323,7 @@ def build() -> int:
                 # assets 下只放行白名单小目录；extracted(79M)/characters_hd 等排除。
                 # 注意别再用「后缀是 .png 就放行」——extracted 里 779 个 PNG
                 # 会全部混进来（2026-12-15 踩过）。
-                if sub not in SMALL_ASSET_DIRS:
+                if sub not in SMALL_ASSET_DIRS and sub not in GATE_ASSETS:
                     continue
                 z.write(f, rel.as_posix())
                 continue
