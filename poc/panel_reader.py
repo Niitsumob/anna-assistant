@@ -95,40 +95,60 @@ def is_blank(frame, geom: "PG.Geom", row: int) -> bool:
 # ---------------------------------------------------------------- 开面板
 
 
-def ensure_town(c, verbose: bool = True, tries: int = 2) -> tuple[bool, str]:
-    """确保人在城镇：面板只在城镇能正常打开。
-
-    判据只用 `scene.where()`（2026-12-13）：
-    - **波动门选图界面是盖在城镇上的浮层**，右下角城镇 HUD 还在，town 分数
-      一样是 0.98 —— 按分数判会以为在城镇，结果点不开面板；
-      所以只有 `town`（没有任何浮层）才算到了。
-    - 只有确认是浮层（panel / quickmenu / entry …）才按 ESC 关，
-      副本 / 野外（`other`）里 ESC 会打开快捷菜单，别按。
-    """
+def ensure_town(c, verbose: bool = True, tries: int = 2, *,
+                timeout: float = 45.0, prefix: str = "panel") -> tuple[bool, str]:
+    """切号与开面板共用。加载不消耗操作次数，连续两帧城镇才放行。"""
+    import dungeon_gate as gate
     import scene
 
-    state = ""
-    esc_left = tries
-    other_waits = 0
-    for _ in range(tries * 2 + 6):
+    start = time.monotonic()
+    deadline = start + timeout
+    previous = None
+    state = "other"
+    actions = moves = town_hits = checks = 0
+    while (now := time.monotonic()) < deadline:
         frame = c.post_screencap().wait().get()
-        state = scene.where(frame)
+        details = []
+        state = scene.where(frame, details=details)
+        checks += 1
+        if verbose and (state != previous or (state == "result" and moves == 1)):
+            print(f"  [{prefix}] +{now-start:.1f}s 第 {checks} 次判定 {state} "
+                  f"({'，'.join(details)})", flush=True)
+        previous = state
         if state == "town":
-            return True, "town"
+            town_hits += 1
+            if town_hits >= 2:
+                return True, state
+            time.sleep(0.4)
+            continue
+        town_hits = 0
         if state == "other":
-            other_waits += 1
-            if other_waits > 3:
-                break
+            # 结算消失后可能仍在读条。此时按 ESC 会在城镇弹出快捷菜单。
             time.sleep(0.8)
             continue
-        if esc_left <= 0:
+        if state == "result":
+            if moves >= 2:
+                # 慢机器上 F3 后结算界面可能停留数秒，等到超时也不重复发键。
+                time.sleep(0.8)
+                continue
+            if verbose and moves:
+                print(f"  [{prefix}] 仍停在结算页，改用 F3 键重试", flush=True)
+            sent = gate.click_move_to_town(c, frame, verbose=verbose, retry=moves > 0)
+            if verbose and not sent:
+                print(f"  [{prefix}] 未能发出回城操作", flush=True)
+            moves += 1
+            time.sleep(1.2)
+            continue
+        if state not in ("gate", "quickmenu", "entry", "panel") or actions >= tries:
             break
-        esc_left -= 1
+        actions += 1
         if verbose:
-            print(f"  [panel] 当前是 {state}，按 ESC 回城镇"
-                  f"（剩余 {esc_left} 次）", flush=True)
+            print(f"  [{prefix}] 按 ESC 关闭 {state}", flush=True)
         KB.tap("ESC")
-        time.sleep(1.4)
+        time.sleep(1.6)
+    if verbose:
+        print(f"  [{prefix}] 未确认回城，最后场景 {state}，检查 {checks} 次，"
+              f"回城操作 {moves} 次，ESC {actions} 次，停止打开面板", flush=True)
     return False, state
 
 
@@ -136,7 +156,20 @@ def open_panel(c, verbose: bool = True, timeout: float = 12.0):
     """点面板图标，用标题模板确认真的打开了。返回 (frame, geom) 或 (None, None)。"""
     t0 = time.time()
     attempt = 0
+    import scene
     while time.time() - t0 < timeout:
+        # 重试前重看当前画面。上一次点击可能已经生效，也可能刚弹出菜单。
+        before = c.post_screencap().wait().get()
+        details = []
+        state = scene.where(before, details=details)
+        if verbose and (attempt or state != "town"):
+            print(f"  [panel] 点击前复查 {state} ({'，'.join(details)})", flush=True)
+        if state == "panel":
+            return before, PG.locate(before)
+        if state != "town":
+            ok, _ = ensure_town(c, verbose=verbose)
+            if not ok:
+                return None, None
         attempt += 1
         ui_coords.click(c, PS.PANEL_ICON, settle=1.2)
         frame = wait_stable(c, timeout=1.6)
@@ -147,7 +180,8 @@ def open_panel(c, verbose: bool = True, timeout: float = 12.0):
                       flush=True)
             return frame, geom
         if verbose:
-            print(f"  [panel] 第 {attempt} 次点击后没找到面板标题，重试…", flush=True)
+            print(f"  [panel] 第 {attempt} 次点击 {PS.PANEL_ICON} 后未找到面板标题，"
+                  f"已等 {time.time()-t0:.1f}s", flush=True)
         time.sleep(0.6)
     return None, None
 

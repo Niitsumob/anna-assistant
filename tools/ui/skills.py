@@ -45,10 +45,9 @@ def skill_names() -> list[str]:
     """能识别出来的技能中文名（按文件名，去后缀）。"""
     if not SKILL_ICON_DIR.exists():
         return []
-    out = []
-    for p in sorted(SKILL_ICON_DIR.glob("*.PNG")) + sorted(SKILL_ICON_DIR.glob("*.png")):
-        out.append(p.stem)
-    return out
+    # Windows 上 *.PNG 和 *.png 会命中同一批文件。只遍历一次，每个技能一个按钮。
+    return sorted({p.stem for p in SKILL_ICON_DIR.iterdir()
+                   if p.suffix.lower() == ".png" and p.is_file()})
 
 
 def skill_icon_pixmap(name: str, size: int = 22):

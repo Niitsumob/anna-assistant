@@ -378,51 +378,28 @@ def is_leave_confirm(img_bgr: np.ndarray) -> bool:
     return find(img_bgr, "leave_confirm_btn.png") is not None
 
 
-#: 副本结算浮层的「移动到区域城市 F3」（从实机截图裁的文字模板）
-RESULT_MOVE_TPL = PROJECT / "poc" / "assets" / "result_move_town.png"
-#: 找不到模板时的兜底坐标（文字中心，1280×720 基准）
-RESULT_MOVE_FALLBACK = (1165, 490)
-
-
 def is_result_menu(frame) -> bool:
-    """是不是副本结算浮层（再次战斗 / 移动到区域城市）。
-
-    直接用 `scene.result_menu_open`（标题模板），保证两处判据一致。
-    """
     import scene
     return scene.result_menu_open(frame)
 
 
-def click_move_to_town(ctrl, frame=None, verbose: bool = True) -> bool:
-    """在结算浮层里点「移动到区域城市 F3」。"""
+def click_move_to_town(ctrl, frame=None, verbose: bool = True, *, retry=False) -> bool:
+    """仅在结算页点回城。没有定位到按钮或首次点击无效时改用 F3 键。"""
+    import scene
     frame = frame if frame is not None else ctrl.post_screencap().wait().get()
-    xy = _find_abs(frame, RESULT_MOVE_TPL) or RESULT_MOVE_FALLBACK
-    click(ctrl, xy, settle=2.4)
+    xy = scene.result_move_xy(frame)
+    if xy is None and not is_result_menu(frame):
+        return False
+    if retry or xy is None:
+        if verbose:
+            print("  [exit] 结算浮层：按 F3 移动到区域城市", flush=True)
+        sent = KB.tap("F3")
+        time.sleep(2.4)
+        return sent
     if verbose:
-        print(f"  [exit] 结算浮层：点「移动到区域城市」@ {xy}", flush=True)
+        print(f"  [exit] 结算浮层：点「移动到区域城市 F3」@ {xy}", flush=True)
+    click(ctrl, xy, settle=2.4)
     return True
-
-
-def _find_abs(frame, tpl_path, threshold: float = 0.80):
-    """在帧里找任意模板（模板文件不在 Dungeon 目录时用这个）。"""
-    data = np.fromfile(str(tpl_path), np.uint8)
-    if data.size == 0:
-        return None
-    tpl = cv2.imdecode(data, cv2.IMREAD_COLOR)
-    if tpl is None:
-        return None
-    f = frame[..., :3]
-    h, w = f.shape[:2]
-    s = w / 1280.0
-    if f.shape[0] < tpl.shape[0] or f.shape[1] < tpl.shape[1]:
-        return None
-    res = cv2.matchTemplate(f, tpl, cv2.TM_CCOEFF_NORMED)
-    _mn, mx, _mnl, mxl = cv2.minMaxLoc(res)
-    if mx < threshold:
-        return None
-    cx = (mxl[0] + tpl.shape[1] // 2) / max(1e-6, s)
-    cy = (mxl[1] + tpl.shape[0] // 2) / max(1e-6, s)
-    return (int(round(cx)), int(round(cy)))
 
 
 def exit_dungeon(ctrl, timeout: float = 45.0, verbose: bool = True) -> bool:

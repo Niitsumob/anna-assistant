@@ -42,7 +42,6 @@ import gate_scan as GS  # noqa: E402
 import harness as H  # noqa: E402
 import keys as KB  # noqa: E402
 import panel_reader as PR  # noqa: E402
-import scene  # noqa: E402
 import skill_groups as SG  # noqa: E402
 
 WORKSPACE = Path(__file__).resolve().parent.parent
@@ -141,47 +140,10 @@ def use_skills_for(name: str | None, verbose: bool = True) -> str:
 
 
 def back_to_town(ctrl, tries: int = 6, verbose: bool = True) -> bool:
-    """回城镇。判据只用 `scene.where()`，不能用城镇 HUD 分数：
-    **波动门选图界面是盖在城镇上的浮层，右下角城镇 HUD 依然可见**，
-    那里 town 分数一样是 0.98 —— 按分数判会以为「已在城镇」直接返回。
-
-    - `town`     → 到了
-    - `result`   → 副本结算浮层：没有「脱离作战」，点「移动到区域城市」
-    - 其它       → 按 ESC（快捷菜单/面板/入场系统/选图界面都是按一下关掉）
-
-    每步都打日志（用户 2026-12-13：别的电脑上一直 ESC 却不说明原因，
-    排查时只能靠猜）。失败时附上 town 分数，能直接看出是没认出来还是真不在城镇。
-    """
-    for i in range(tries):
-        frame = ctrl.post_screencap().wait().get()
-        where = scene.where(frame)
-        if verbose:
-            print(f"  [back] 第 {i + 1} 次判定：{where}", flush=True)
-        if where == "town":
-            if verbose:
-                print("  已在城镇", flush=True)
-            return True
-        if where == "result":
-            gate.click_move_to_town(ctrl, frame, verbose=verbose)
-            time.sleep(2.4)
-            continue
-        KB.tap("ESC")
-        time.sleep(1.6)
-    frame = ctrl.post_screencap().wait().get()
-    where = scene.where(frame)
-    ok = where == "town"
-    if verbose:
-        msg = f"  回城镇{'成功' if ok else f'失败（{where}）'}"
-        if not ok:
-            try:
-                import ui_state
-                _st, sc = ui_state.detect(frame)
-                msg += (f"，town 分数 {sc.get('town', 0):.2f}"
-                        f"（低于 0.62 就认不出来；"
-                        f"确保游戏是 1280×720 且右下角 HUD 没被遮挡）")
-            except Exception:  # noqa: BLE001
-                pass
-        print(msg, flush=True)
+    """回城逻辑与面板读取保持一致，结算未消失时不能开始切号。"""
+    ok, _ = PR.ensure_town(ctrl, verbose=verbose, tries=tries, prefix="back")
+    if ok and verbose:
+        print("  已在城镇", flush=True)
     return ok
 
 
@@ -202,6 +164,9 @@ def identify_current(ctrl, verbose: bool = True, keep_open: bool = False):
         if verbose:
             print(f"  [panel] 读面板失败：{err.replace(chr(10), ' ')}", flush=True)
         return None, None, [], None
+    if verbose:
+        print(f"  [panel] 共读取 {len(rows)} 行，有次数 {sum(bool(r['attempts']) for r in rows)} 行，"
+              f"状态受限 {sum(bool(r.get('blocked')) for r in rows)} 行", flush=True)
     cur = next((r for r in rows if r["current"]), None)
     cur_row = cur["row"] if cur else None
     cur_name = cur["name"] if cur else None
@@ -280,6 +245,7 @@ def main() -> int:
         r = wintypes.RECT()
         ctypes.windll.user32.GetClientRect(wintypes.HWND(win.hwnd), ctypes.byref(r))
         cw, ch = r.right - r.left, r.bottom - r.top
+        print(f"  [窗口] 游戏客户区 {cw}×{ch}", flush=True)
         if cw > 0 and ch > 0 and (cw < 1280 or ch < 720
                                   or abs(cw / ch - 16 / 9) > 0.01):
             print(f"  [警告] 游戏客户区 {cw}×{ch}，不是 16:9 或小于 1280×720 —— "
@@ -334,6 +300,10 @@ def main() -> int:
                     break
                 # 保持面板开着：后面马上要在面板里点行切角色
                 cur_row, cur_name, rows, geom = identify_current(c, keep_open=True)
+                if geom is None:
+                    abort_reason = "切号时读取副本状态面板失败，未能检查候选角色"
+                    print(f"\n[中止] {abort_reason}", flush=True)
+                    break
                 nxt = None
                 for r in rows:
                     if r["current"] or not r["attempts"] or not r["name"]:
@@ -410,6 +380,10 @@ def main() -> int:
                     print(f"\n[中止] {abort_reason}", flush=True)
                     break
                 cur_row, cur_name, rows, geom = identify_current(c, keep_open=True)
+                if geom is None:
+                    abort_reason = "切号时读取副本状态面板失败，未能检查候选角色"
+                    print(f"\n[中止] {abort_reason}", flush=True)
+                    break
                 nxt = next((r2 for r2 in rows
                             if not r2["current"] and r2["attempts"] and r2["name"]
                             and (r2.get("page", 1), r2["row"], r2["name"]) not in used

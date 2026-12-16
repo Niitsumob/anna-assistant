@@ -8,16 +8,39 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import re
 import subprocess
 import sys
 import time
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 
 from .paths import (describe_python_problem, python_for_scripts,
                     scripts_root, user_root)
+
+
+class TaskLog(RotatingFileHandler):
+    """只保存本地任务输出，最多一个当前文件和两个备份。"""
+
+    def __init__(self, out: Path):
+        out.mkdir(parents=True, exist_ok=True)
+        super().__init__(out / "运行日志.log", maxBytes=2 * 1024 * 1024,
+                         backupCount=2, encoding="utf-8")
+        self.setFormatter(logging.Formatter("[%(asctime)s] %(message)s", "%Y-%m-%d %H:%M:%S"))
+
+    def handleError(self, record):
+        # 交由 QueueRunner 停止写文件并提示一次，避免反复输出异常栈。
+        raise OSError("写入任务日志失败")
+
+    def write_line(self, text: str) -> None:
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", text)
+        for line in plain.splitlines():
+            if line.strip():
+                self.emit(logging.LogRecord("task", logging.INFO, "", 0, line, (), None))
 
 
 class Job:
@@ -49,9 +72,11 @@ class QueueRunner(QThread):
     task_finished = Signal(str, bool, float)
     queue_finished = Signal(bool, float)
 
-    def __init__(self, jobs: list[Job], parent=None):
+    def __init__(self, jobs: list[Job], parent=None, *, version: str = ""):
         super().__init__(parent)
         self._jobs = jobs
+        self._version = version
+        self._file_log: TaskLog | None = None
         self._stop = False
         self._proc: subprocess.Popen | None = None
 
@@ -74,7 +99,37 @@ class QueueRunner(QThread):
         return self._stop
 
     # ---- 线程体
-    def run(self) -> None:  # noqa: D401
+    def _report(self, text: str, *, show: bool = True) -> None:
+        if show:
+            self.log.emit(text)
+        if self._file_log is not None:
+            try:
+                self._file_log.write_line(text)
+            except OSError:
+                self._close_log()
+                self.log.emit("[警告] 日志写入失败，后续仅显示在窗口中")
+
+    def _close_log(self) -> None:
+        if self._file_log is not None:
+            try:
+                self._file_log.close()
+            except OSError:
+                pass
+            self._file_log = None
+
+    def run(self) -> None:
+        try:
+            self._file_log = TaskLog(user_root() / "poc" / "out")
+        except OSError:
+            self.log.emit("[警告] 无法创建日志文件，本次仅显示在窗口中")
+        try:
+            self._report(f"[任务] 安娜小助手 {self._version}，共 {len(self._jobs)} 个任务",
+                         show=False)
+            self._run_queue()
+        finally:
+            self._close_log()
+
+    def _run_queue(self) -> None:
         t_all = time.time()
         all_ok = True
         # 解释器问题在开跑前一次性查清并说清楚，别让每个任务各刷一遍失败
@@ -82,7 +137,8 @@ class QueueRunner(QThread):
             Job("", "", "farm_rotate.py", []).command()
         except RuntimeError as exc:
             for line in str(exc).splitlines():
-                self.log.emit(line)
+                self._report(line)
+            self._report("[任务] 解释器检查失败，未启动任务", show=False)
             self.queue_finished.emit(False, time.time() - t_all)
             return
         except Exception:  # noqa: BLE001
@@ -91,20 +147,24 @@ class QueueRunner(QThread):
             if self._stop:
                 all_ok = False
                 break
-            self.log.emit(f"\n===== {job.label} =====")
-            self.log.emit(f"$ {job.display()}")
+            self._report(f"\n===== {job.label} =====")
+            self._report(f"$ {job.display()}")
             self.task_started.emit(job.key)
             t0 = time.time()
             ok = self._run_one(job)
             cost = time.time() - t0
             if self._stop:
                 ok = False
+            self._report(f"[任务] {job.label} {'成功' if ok else '未完成'}，耗时 {cost:.1f}s",
+                         show=False)
             self.task_finished.emit(job.key, ok, cost)
             all_ok = all_ok and ok
             if self._stop:
                 break
         if self._stop:
-            self.log.emit("\n[已停止]")
+            self._report("\n[已停止]")
+        self._report(f"[结束] {'全部成功' if all_ok else '有任务未完成'}，耗时 {time.time()-t_all:.1f}s",
+                     show=False)
         self.queue_finished.emit(all_ok, time.time() - t_all)
 
     def _run_one(self, job: Job) -> bool:
@@ -118,7 +178,7 @@ class QueueRunner(QThread):
         try:
             cmd = job.command()
         except Exception as exc:  # noqa: BLE001
-            self.log.emit(f"[启动失败] {exc}")
+            self._report(f"[启动失败] {exc}")
             return False
         try:
             proc = subprocess.Popen(
@@ -135,7 +195,7 @@ class QueueRunner(QThread):
                 creationflags=creationflags,
             )
         except Exception as exc:  # noqa: BLE001
-            self.log.emit(f"[启动失败] {exc}")
+            self._report(f"[启动失败] {exc}")
             return False
 
         self._proc = proc
@@ -143,12 +203,13 @@ class QueueRunner(QThread):
         try:
             for raw in proc.stdout:
                 line = raw.rstrip("\r\n")
-                self.log.emit(line)
+                self._report(line)
                 if self._stop:
                     break
         except Exception as exc:  # noqa: BLE001
-            self.log.emit(f"[读取输出失败] {exc}")
+            self._report(f"[读取输出失败] {exc}")
         finally:
+            proc.stdout.close()
             try:
                 proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
@@ -158,9 +219,9 @@ class QueueRunner(QThread):
 
         code = proc.returncode
         if code != 0 and not self._stop:
-            self.log.emit(f"[退出码 {code}]")
+            self._report(f"[退出码 {code}]")
             if code == 9009:
-                self.log.emit(
+                self._report(
                     "[诊断] 9009 = Windows 找不到可执行的命令："
                     "解释器路径无效（常见于微软商店的 python 占位符，"
                     "或 Python 被卸载/移动）。运行日志上方的「检查更新」旁可查看"

@@ -18,8 +18,9 @@
 | 选图界面 | `gate_scan.is_gate()`（刷新按钮/节点）或 `dungeon_gate.no_attempts_left()` |
 | 整合入场系统 | `entry_ui.is_entry()`（窗口标题模板） |
 | 副本状态面板 | `panel_geom.locate()`（面板标题模板） |
-| 快捷菜单 | 标题模板 `poc/assets/quickmenu_title.png` |
-| **干净的城镇** | 城镇 HUD 可见 **且上面四个都不是** |
+| 快捷菜单 | 紧贴文字的标题或完整标题 |
+| 结算浮层 | 右侧移动到区域城市 F3 按钮或 QUICK MENU 标题 |
+| **干净的城镇** | 没有上述浮层且城镇 HUD 或城镇标题可见 |
 """
 
 from __future__ import annotations
@@ -30,6 +31,8 @@ import cv2
 import numpy as np
 
 WORKSPACE = Path(__file__).resolve().parent.parent
+MENU_TEXT = WORKSPACE / "closers-maa/assets/resource/image/Common/quickmenu_title.png"
+RESULT_MOVE_TPL = WORKSPACE / "poc/assets/result_move_town.png"
 QUICKMENU_TPL = WORKSPACE / "poc" / "assets" / "quickmenu_title.png"
 #: 副本结算浮层（通关后自动弹出：「再次战斗 F2」/「移动到区域城市 F3」）
 RESULT_TITLE_TPL = WORKSPACE / "poc" / "assets" / "result_menu_title.png"
@@ -54,88 +57,110 @@ def _norm(frame):
     return frame
 
 
-def quickmenu_open(frame) -> bool:
-    """「快捷菜单」是不是真的开着（标题模板）。"""
-    tpl = _imread(QUICKMENU_TPL)
+def _match(frame, path, rect):
+    """在规范坐标的指定区域内返回模板得分和中心点。"""
+    tpl = _imread(path)
+    if frame is None or tpl is None:
+        return 0.0, None
+    x, y, right, bottom = rect
+    roi = frame[y:bottom, x:right]
+    h, w = tpl.shape[:2]
+    if roi.shape[0] < h or roi.shape[1] < w:
+        return 0.0, None
+    gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+    tg = cv2.cvtColor(tpl, cv2.COLOR_BGR2GRAY)
+    _, score, _, (dx, dy) = cv2.minMaxLoc(cv2.matchTemplate(gray, tg, cv2.TM_CCOEFF_NORMED))
+    return score, (x + dx + w // 2, y + dy + h // 2)
+
+
+def quickmenu_open(frame, *, details=None) -> bool:
+    """优先匹配紧贴文字的标题，减少城镇背景透过菜单边缘造成的干扰。"""
     f = _norm(frame)
-    if f is None or tpl is None:
-        return False
-    h, w = f.shape[:2]
-    band = f[int(h * 0.10):int(h * 0.20), int(w * 0.35):int(w * 0.65)]
-    tg = cv2.cvtColor(np.ascontiguousarray(tpl), cv2.COLOR_BGR2GRAY)
-    bg = cv2.cvtColor(np.ascontiguousarray(band), cv2.COLOR_BGR2GRAY)
-    if bg.shape[0] < tg.shape[0] or bg.shape[1] < tg.shape[1]:
-        return False
-    return float(cv2.matchTemplate(bg, tg, cv2.TM_CCOEFF_NORMED).max()) >= 0.85
+    text, _ = _match(f, MENU_TEXT, (185, 0, 1095, 345))
+    if text >= 0.90:
+        if details is not None:
+            details.append(f"快捷菜单文字 {text:.3f}")
+        return True
+    title, _ = _match(f, QUICKMENU_TPL, (448, 72, 832, 144))
+    if details is not None and (title >= 0.75 or text >= 0.80):
+        details.append(f"快捷菜单文字 {text:.3f} 标题 {title:.3f}")
+    return title >= 0.85
 
 
-def result_menu_open(frame) -> bool:
-    """副本结算浮层（通关后自动弹出的「再次战斗 / 移动到区域城市」）是不是开着。
+def result_move_xy(frame, *, details=None):
+    """右侧「移动到区域城市 F3」可直接确认结算页，返回可点击的规范坐标。"""
+    score, xy = _match(_norm(frame), RESULT_MOVE_TPL, (1040, 455, 1280, 535))
+    if details is not None:
+        details.append(f"F3 {score:.3f}")
+    return xy if score >= 0.78 else None
 
-    这**不是**快捷菜单：标题是英文「QUICK MENU」、在右侧竖排，
-    和 ESC 呼出的快捷菜单完全不同；而且它盖在副本画面上，按 ESC 不会自动关。
-    """
-    tpl = _imread(RESULT_TITLE_TPL)
+
+def result_menu_open(frame, *, details=None) -> bool:
+    """结算标题是半透明的，亮背景下可能只有 0.82，此时仍能认出 F3。"""
     f = _norm(frame)
-    if f is None or tpl is None:
-        return False
-    h, w = f.shape[:2]
-    band = f[int(h * 0.53):int(h * 0.62), int(w * 0.83):int(w * 0.98)]
-    tg = cv2.cvtColor(np.ascontiguousarray(tpl), cv2.COLOR_BGR2GRAY)
-    bg = cv2.cvtColor(np.ascontiguousarray(band), cv2.COLOR_BGR2GRAY)
-    if bg.shape[0] < tg.shape[0] or bg.shape[1] < tg.shape[1]:
-        return False
-    return float(cv2.matchTemplate(bg, tg, cv2.TM_CCOEFF_NORMED).max()) >= 0.85
+    if result_move_xy(f, details=details) is not None:
+        return True
+    score, _ = _match(f, RESULT_TITLE_TPL, (1040, 370, 1280, 450))
+    if details is not None and score >= 0.70:
+        details.append(f"结算标题 {score:.3f}")
+    return score >= 0.85
 
 
-def where(frame) -> str:
+def where(frame, *, details: list[str] | None = None) -> str:
     """返回场景名：gate / entry / panel / quickmenu / result / town / other。"""
+    def detected(name, reason):
+        if details is not None:
+            details.append(reason)
+        return name
+
     f = _norm(frame)
     if f is None:
-        return "other"
+        return detected("other", "未获取到画面")
+    # 遮挡层优先，不能让背后的城镇 HUD 或地名覆盖结算/菜单判定。
+    if quickmenu_open(f, details=details):
+        return "quickmenu"
+    if result_menu_open(f, details=details):
+        return "result"
     try:
         import entry_ui
         import gate_scan
         import panel_geom
         if panel_geom.locate(f) is not None:
-            return "panel"
-        # 菜单要排在 gate 前面：菜单开着时 `gate_scan.is_gate` 可能误判成选图界面
-        if quickmenu_open(f):
-            return "quickmenu"
-        if result_menu_open(f):
-            return "result"
+            return detected("panel", "副本状态面板标题")
         if gate_scan.is_gate(f):
-            return "gate"
+            return detected("gate", "选图模板")
         # 模板判不出（加载/过渡帧）时用 OCR 认「操作员变更/开始战斗/刷新」
         if entry_ui.is_gate_by_ocr(f):
-            return "gate"
+            return detected("gate", "选图 OCR")
         if entry_ui.is_entry(f):
-            return "entry"
-    except Exception:  # noqa: BLE001
-        pass
+            return detected("entry", "整合入场标题")
+    except Exception as exc:
+        if details is not None:
+            details.append(f"面板检测异常 {type(exc).__name__}")
     try:
         import ui_state
         _st, sc = ui_state.detect(f)
-        if float((sc or {}).get("town", 0) or 0) >= 0.5:
+        town_score = float((sc or {}).get("town", 0) or 0)
+        if details is not None:
+            details.append(f"城镇 HUD {town_score:.2f}/0.50")
+        if town_score >= 0.5:
             return "town"
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:
+        if details is not None:
+            details.append(f"HUD 检测异常 {type(exc).__name__}")
     # 最后兜底：右上角文字是城镇独有的「chN. 第N季」就判城镇。
     # 用户 2026-12-15：有些机器上 HUD 模板匹配不出来，人被卡在
     # 「判成非城镇 → 狂按 ESC」的死循环里。文字判据和分辨率/UI 缩放无关。
     try:
-        _title = is_town_by_title(f)
-        if _title is True:
+        town = is_town_by_title(f)
+        if details is not None:
+            texts = " ".join(_town_ocr_cache.get("texts", []))[:60]
+            details.append(f"城镇 OCR「{texts or '未读到文字'}」")
+        if town is True:
             return "town"
-        # 打进日志：用户端「认不出城镇」时要能看出是 OCR 没读到还是读到了不匹配
-        _txt = town_title_text(f)
-        if _txt:
-            import sys as _sys
-            print(f"  [scene] 右上角文字 {_txt} → 不是城镇", file=_sys.stderr,
-                  flush=True)
-    except Exception as Exc:  # noqa: BLE001
-        import sys as _sys
-        print(f"  [scene] 城镇 OCR 兜底出错：{Exc}", file=_sys.stderr, flush=True)
+    except Exception as exc:
+        if details is not None:
+            details.append(f"城镇 OCR 异常 {type(exc).__name__}")
     return "other"
 
 
@@ -147,9 +172,7 @@ import re as _re
 #: 城镇有、副本没有（副本第二行是「进攻（难度）」）。用户 2026-12-15 确认。
 _TOWN_TITLE_RE = _re.compile(r"ch\s*\d+|第\s*\d+\s*[季章]", _re.I)
 
-#: 已知的城镇地名（右上角主标题）。副本的标题是「永庆川」「中央公园」这类
-#: 副本名，不会撞。**副标题偶尔 OCR 不出来**（太靠边/被挡），这时靠地名兜底。
-#: 2026-12-16 用户日志里就出现过只读到地名、没读到 chN 的情况。
+#: 只认完整地名。「归来的九老地铁站」也含「九老」，但它是副本。
 _TOWN_NAMES = (
     "诺亚的博物馆", "博物馆",
     "新首尔", "首尔", "九老", "永登浦", "江南",
@@ -194,35 +217,26 @@ def is_town_by_title(frame, now: float | None = None) -> bool | None:
     """
     import time as _time
     now = _time.monotonic() if now is None else now
-    c = _town_ocr_cache
-    if c["value"] is not None and now - c["t"] < _TOWN_OCR_TTL:
-        return c["value"]
-    texts = town_title_text(frame)
-    if not texts:
-        c.update(t=now, value=None)
+    f = _norm(frame)
+    if f is None:
         return None
-    joined = " ".join(texts)
-    # ① 副标题形如 `chN. 第N季` → 确定是城镇
-    if _TOWN_TITLE_RE.search(joined):
-        c.update(t=now, value=True)
-        return True
-    # ② 只有主标题时，看是不是已知城镇地名（副标题 OCR 不出来时的兜底）
-    for name in _TOWN_NAMES:
-        if name in joined:
-            c.update(t=now, value=True)
-            return True
-    c.update(t=now, value=False)
-    return False
+    x0, y0, x1, y1 = TOWN_TITLE_ROI
+    key = f[y0:y1, x0:x1].tobytes()
+    c = _town_ocr_cache
+    if c.get("key") == key and now - c["t"] < _TOWN_OCR_TTL:
+        return c["value"]
+    texts = town_title_text(f)
+    joined = "".join("".join(t.split()) for t in texts)
+    if not joined:
+        value = None
+    elif "进攻" in joined:
+        value = False
+    else:
+        value = bool(_TOWN_TITLE_RE.search(joined)) or joined in _TOWN_NAMES
+    c.update(t=now, key=key, texts=texts, value=value)
+    return value
 
 
 def is_free_town(frame) -> bool:
-    """是不是**干净的城镇**（没有任何浮层）。
-
-    先走快速判据（`where`）；判不出来时用**右上角文字**兜底 ——
-    城镇有 `chN. 第N季`，副本没有（用户 2026-12-15 的方案）。
-    这样「城镇误判成副本 → 狂按 ESC」就不会再发生。
-    """
-    if where(frame) == "town":
-        return True
-    by_title = is_town_by_title(frame)
-    return by_title is True
+    """where 已含城镇 OCR 兜底，不能再用背景地名推翻浮层判定。"""
+    return where(frame) == "town"

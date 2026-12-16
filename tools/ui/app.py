@@ -60,7 +60,7 @@ SKILL_CFG = USER_ROOT / "poc" / "skill_groups.json"
 OUT_DIR = USER_ROOT / "poc" / "out"
 
 APP_NAME = "安娜小助手"
-APP_VERSION = "v1.2.8"
+APP_VERSION = "v1.2.9"
 LOGO_ICO = WORKSPACE / "poc" / "assets" / "ui" / "logo.ico"
 #: 更新源仓库（"owner/repo"）。发布时填上，用户启动就会收到新版本提示。
 APP_REPO = UPDATE_REPO
@@ -1030,10 +1030,12 @@ class MainWindow(QWidget):
         row = QHBoxLayout()
         row.setSpacing(6)
         btn_clear = QPushButton("清空")
+        btn_clear.setToolTip("清空窗口内容，保留输出目录中的任务日志")
         btn_clear.setProperty("class", "ghost")
         btn_clear.clicked.connect(self.log.clear)
         row.addWidget(btn_clear)
         btn_open = QPushButton("打开输出目录")
+        btn_open.setToolTip("运行日志.log 保存带时间的任务记录，较早内容在 .1 和 .2 中")
         btn_open.setProperty("class", "ghost")
         btn_open.clicked.connect(self._open_out_dir)
         row.addWidget(btn_open)
@@ -1367,7 +1369,7 @@ class MainWindow(QWidget):
             card.setStatus("idle", "")
         self.log.append_line(f"\n===== 开始 {len(jobs)} 个任务 =====")
 
-        self.runner = QueueRunner(jobs, self)
+        self.runner = QueueRunner(jobs, self, version=APP_VERSION)
         self.runner.log.connect(self.log.append_line)
         self.runner.task_started.connect(self._on_task_started)
         self.runner.task_finished.connect(self._on_task_finished)
@@ -1681,6 +1683,14 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
         sk = win.skills
         check("技能组列里的编辑器可见", sk.isVisible())
         check("技能组编辑器有高度", sk.height() > 300, f"h={sk.height()}")
+        from .skills import SkillPicker
+        picker = SkillPicker()
+        icons = picker.findChildren(QPushButton)
+        names = {btn.toolTip() for btn in icons}
+        check("技能选择器每个技能只显示一个图标",
+              bool(icons) and len(icons) == len(names) and all(not b.icon().isNull() for b in icons),
+              f"按钮 {len(icons)}，技能 {len(names)}")
+        picker.deleteLater()
 
         # 通用配置可能**故意是空的或只有开局 BUFF**（用户 2026-12-13：每个角色单独配）。
         # 这时先往通用配置里塞一个临时组，验证完还原 —— 自检不该依赖用户的配置内容。

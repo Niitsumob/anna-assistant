@@ -35,7 +35,10 @@ DIST = ROOT / "dist"
 APP_DIR = DIST / "安娜小助手"
 APP_NAME = "安娜小助手"
 IMAGE_ROOT = Path("closers-maa/assets/resource/image")
-GATE_ASSETS = {"gate_refresh.png", "gate_reward_title.png", "wavegate_chest_badge.png"}
+GATE_ASSETS = {
+    "gate_refresh.png", "gate_reward_title.png", "wavegate_chest_badge.png",
+    "result_menu_title.png", "result_move_town.png", "quickmenu_title.png", "panel_title.png",
+}
 
 #: 必须随包的 poc 子项（相对 poc/）
 POC_DIRS = [
