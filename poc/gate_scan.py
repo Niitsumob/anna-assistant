@@ -545,8 +545,30 @@ def _badge_template():
     return _badge_tpl
 
 
+def _badge_gray(im) -> np.ndarray:
+    """把徽章转成「只看图案、不看背景」的灰度图。
+
+    2026-12-16 用户反馈宝箱没认出来：模板背景是深色，而实机徽章贴在
+    **绿色节点边缘**上，直接灰度相关只有 0.68（阈值 0.8）。
+    做法：只保留**金色像素**（徽章本体），其余置 0 —— 背景色就不影响了。
+    """
+    hsv = cv2.cvtColor(im, cv2.COLOR_BGR2HSV)
+    h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    gold = ((h >= 8) & (h <= 38) & (s > 80) & (v > 90)).astype(np.float32)
+    gray = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    return gray * gold
+
+
+def _template_gray(im) -> np.ndarray:
+    return _badge_gray(im)
+
+
 def _has_badge(frame, cx, cy, bw, bh) -> bool:
-    """节点下方有没有宝箱徽章（模板匹配，实测真徽章 0.99、其它节点下方 ≤0.37）。"""
+    """节点下方有没有宝箱徽章。
+
+    比的是**金色图案**而不是整块图（见 `_badge_gray`）：
+    同一张徽章贴在深色/绿色背景上都能认出来。
+    """
     tpl = _badge_template()
     if tpl is None:
         return False
@@ -558,12 +580,20 @@ def _has_badge(frame, cx, cy, bw, bh) -> bool:
     roi = frame[y0:y1, x0:x1, :3]
     if roi.shape[0] < tpl.shape[0] or roi.shape[1] < tpl.shape[1]:
         return False
-    res = cv2.matchTemplate(roi, tpl, cv2.TM_CCOEFF_NORMED)
-    return float(res.max()) >= BADGE_SCORE
+    t = _template_gray(tpl)
+    r = _badge_gray(roi)
+    # 模板里金色像素太少说明模板本身有问题，退回原来的整块匹配
+    if (t > 0).sum() < 80:
+        res = cv2.matchTemplate(roi, tpl, cv2.TM_CCOEFF_NORMED)
+        return float(res.max()) >= BADGE_SCORE
+    res = cv2.matchTemplate(r, t, cv2.TM_CCOEFF_NORMED)
+    return float(res.max()) >= BADGE_GOLD_SCORE
 
 
 #: 徽章模板匹配阈值（真 0.99 / 假 ≤0.37，0.8 足够分干净）
 BADGE_SCORE = 0.80
+#: 只比金色图案时的阈值（背景已去掉，分数会更高；见 `_has_badge`）
+BADGE_GOLD_SCORE = 0.55
 
 
 def _node_height(hsv, lab, i, bx, by, bw, bh) -> int:
