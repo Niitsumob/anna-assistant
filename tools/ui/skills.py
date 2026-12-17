@@ -1,21 +1,4 @@
-"""技能组编辑器：一列「技能组」+ 波动门卡片里的「释放顺序 / 循环」。
-
-2026-12-11 拆成两个视图（用户要求「技能组单独开一列」）：
-
-    SkillGroupEditor   「技能组」列（整列独立滚动）
-                       组列表 / 新建 / 删除 / 组内键间隔 / 冷却 /
-                       整组按住前进方向 / 备注 / 按键序列的增删改排序
-    SkillOrderEditor   「波动门」卡片的展开区
-                       组间间隔 / 最高优先级 / 开局 BUFF / 输出循环 /
-                       条件触发 / 撞墙检测 / 重新载入 / 保存技能组
-
-两边共用**同一个 SkillModel**（同一份 cfg、同一个 dirty、同一个 save）。
-绝对不要做成两个各自 load/save 的实例 —— 那样一边保存会把另一边
-未保存的改动覆盖掉，这是明确不要的。
-
-改完点「保存技能组」写回 poc/skill_groups.json，下次跑图就生效。
-读取和执行仍然在 poc/skill_groups.py 里，这里只是配置的编辑层。
-"""
+"""角色技能库负责技能组和共享速度，副本视图负责释放顺序与条件。"""
 
 from __future__ import annotations
 
@@ -26,57 +9,41 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
-                               QDialogButtonBox, QDoubleSpinBox, QFormLayout,
+                               QDialogButtonBox, QDoubleSpinBox, QFormLayout, QFileDialog,
                                QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMenu, QMessageBox,
                                QPushButton, QVBoxLayout, QWidget)
 
-from . import widgets as W
+from . import widgets as W, preset_io
+from .group_strip import GroupStrip, GroupChooser
 from .theme import C, FONT, FS_BASE, FS_SMALL, FS_TITLE
 
 from .paths import app_root, user_root
 
 WORKSPACE = app_root()
-#: 用户命名过的技能图标（文件名 = 技能中文名）。技能组编辑器用它显示图标 + 名字。
-SKILL_ICON_DIR = app_root() / "poc" / "assets" / "skillbar_named"
+sys.path.insert(0, str(WORKSPACE / "poc"))
+import skill_presets as presets
+from .skill_tiles import Tiles, SpeedBoard, tile, rules_icon
+from PySide6.QtWidgets import QTabWidget
+from role_skills import CLASS_BY_NAME, icons  # noqa: E402
 
-
-def skill_names() -> list[str]:
-    """能识别出来的技能中文名（按文件名，去后缀）。"""
-    if not SKILL_ICON_DIR.exists():
-        return []
-    # Windows 上 *.PNG 和 *.png 会命中同一批文件。只遍历一次，每个技能一个按钮。
-    return sorted({p.stem for p in SKILL_ICON_DIR.iterdir()
-                   if p.suffix.lower() == ".png" and p.is_file()})
-
-
-def skill_icon_pixmap(name: str, size: int = 22):
-    """按技能名取图标（QPixmap）；没有就返回 None。"""
-    from PySide6.QtGui import QPixmap
-    for ext in (".PNG", ".png"):
-        f = SKILL_ICON_DIR / f"{name}{ext}"
-        if f.exists():
-            pm = QPixmap(str(f))
-            if not pm.isNull():
-                return pm.scaled(size, size, Qt.KeepAspectRatio,
-                                 Qt.SmoothTransformation)
-    return None
-CONFIG = user_root() / "poc" / "skill_groups.json"
-#: 每个角色一份配置：`poc/skills/<角色名>.json`。运行时 farm_rotate.py 用的就是它，
-#: 没有这个文件就退回 CONFIG（通用那份）。
 SKILLS_DIR = user_root() / "poc" / "skills"
 
-#: 游戏按键识别的**物理下限**（秒）。封印者用 DirectInput + 扫描码，
-#: 按下时长低于 ~30ms 会被直接吃掉（`poc/poc.md` 3.3 实测：0ms/10ms 无效，30ms 起有效）。
-#: 所以界面上所有「间隔/等待」都不许低于这个值；这个数**不让用户改**。
-MIN_KEY_GAP = 0.03
+
+def skill_icon_pixmap(path: Path | None, size: int = 22):
+    from PySide6.QtGui import QPixmap
+    if path:
+        pm = QPixmap(str(path))
+        if not pm.isNull():
+            return pm.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    return None
 
 
 def per_char_path(name: str) -> Path:
     return SKILLS_DIR / f"{name}.json"
 
 # 复用运行时的键表 / 方向表 / 配置解析，保证两边不会说两套话
-sys.path.insert(0, str(WORKSPACE / "poc"))
+
 try:
     import skill_groups as SG  # noqa: E402
 
@@ -170,17 +137,6 @@ def sort_key(name: str):
     return (ROLE_ORDER.get(name, 9), name)
 
 
-def step_line(index: int, step: dict) -> str:
-    key = step.get("key", "?")
-    d = step.get("dir")
-    head = f"{index + 1:02d}.   [{'↓' if d == 'DOWN' else d}] + {key}" if d \
-        else f"{index + 1:02d}.   {key}"
-    extras = []
-    if step.get("after"):
-        extras.append(f"按完后等 {step['after']:g}s")
-    return head + ("    · " + "，".join(extras) if extras else "")
-
-
 # ---------------------------------------------------------------- 纯函数
 #
 # 这两个函数以前是 SkillGroupEditor 的方法，会把「顺手把缺的字段写回 cfg」
@@ -190,9 +146,7 @@ def step_line(index: int, step: dict) -> str:
 def group_names(cfg: dict) -> list[str]:
     """配置里真正需要编辑/释放的组。
 
-    2026-12-13：用户把通用配置清空、每角色单独配，通用那份里只留一个
-    `open_buff: {enabled: false, steps: []}`。这种「禁用且没步骤」的 open_buff
-    不算组，否则界面会显示一个空组、保存校验也会报「输出循环是空的」。
+    禁用且没有步骤的开局 BUFF 不显示为可编辑组。
     """
     out = []
     for k, v in cfg.items():
@@ -209,19 +163,18 @@ def triggers_of(cfg: dict) -> list[dict]:
     return rules if isinstance(rules, list) else []
 
 
-def problems_of(cfg: dict) -> list[str]:
+def problems_of(cfg: dict, character: str) -> list[str]:
     """保存前的校验。返回给人看的条目列表，空表示没问题。
 
-    **允许整体为空**：用户 2026-12-13 明确「通用技能组清空，每个角色单独配」。
-    所以只有「有内容但写错了」才报错；整个配置一个组都没有时直接放行。
+    未配置的角色允许保存空配置。
     """
     problems: list[str] = []
     names = group_names(cfg)
+    valid_names = icons(CLASS_BY_NAME.get(character, ""))
     for name in names:
         if name == "open_buff" and not _steps(cfg[name]):
             continue        # 开局 BUFF 可以故意留空（进图不放）
         # 只作「条件触发」用的组（例如 mana）不需要进输出循环，判「组为空」就行
-        valid_names = set(skill_names())
         for st in _steps(cfg[name]):
             k = st.get("key")
             # 技能名（用户命名模板）和普通按键都合法；名称在运行时才会解析成当前格子
@@ -236,13 +189,6 @@ def problems_of(cfg: dict) -> list[str]:
         for n in loop.get(field, []) or []:
             if n not in names:
                 problems.append(f"{title}引用了不存在的组 {n}")
-    # 只有「真正要进输出循环的组」才要求输出循环非空。
-    # mana / escape / dodge 这类只作条件触发或保命用的组不算（用户 2026-12-13：
-    # 通用配置只留 open_buff + mana，输出循环留空等每角色单独配）。
-    _NON_CYCLE = {"open_buff", "form", "mana", "escape", "dodge"}
-    cycle_groups = [n for n in names if n not in _NON_CYCLE]
-    if cycle_groups and not loop.get("attack_cycle"):
-        problems.append("输出循环是空的，刷图时不会放技能")
     for i, rule in enumerate(triggers_of(cfg), 1):
         if not isinstance(rule, dict):
             problems.append(f"条件触发第 {i} 条格式不对")
@@ -262,7 +208,7 @@ def problems_of(cfg: dict) -> list[str]:
 
 
 class SkillModel(QObject):
-    """`poc/skill_groups.json` 的唯一事实来源。
+    """`poc/skills/<角色名>.json` 的唯一事实来源。
 
     两个视图（组 / 释放顺序）拿到的是同一个对象，所以：
       - 哪边改都写进同一份 cfg
@@ -270,17 +216,20 @@ class SkillModel(QObject):
       - 保存一次两份改动一起落盘
     """
 
+    groupIconChanged = Signal(str, QIcon)
+    groupRequested = Signal(str)
     dirtyChanged = Signal(bool)
     reloaded = Signal()          # 载入 / 组增删 / 开局 BUFF 开关这类结构性变化
     saved = Signal()
-    pathChanged = Signal(str)    # 换编辑对象（通用 <-> 某个角色）
+    pathChanged = Signal(str)    # 换编辑对象（切换角色）
 
-    def __init__(self, path: Path | str = CONFIG, parent: QObject | None = None):
+    def __init__(self, path: Path | str, parent: QObject | None = None, *, dungeon="wavegate"):
         super().__init__(parent)
+        self.dungeon = dungeon
         self.path = Path(path)
         self.cfg: dict = {"loop": {}}
         self.dirty = False
-        self.seeded = False          # True = 这份配置是从通用那份复制来的，还没落过盘
+        self.seeded = False          # True = 这份配置是新建的，还没落过盘
         self.load_error = ""
         self._commit_hooks: list = []
         self.load(silent=True)
@@ -292,7 +241,11 @@ class SkillModel(QObject):
             cfg = json.loads(self.path.read_text(encoding="utf-8"))
             if not isinstance(cfg, dict):
                 raise ValueError("顶层不是对象")
-            self.cfg = cfg
+            self.cfg = presets.unpack(cfg, self.dungeon)
+            presets.migrate(self.cfg, group_names(self.cfg))
+            self.load_error = ""
+        except FileNotFoundError:
+            self.cfg = {"loop": {"attack_cycle": [], "move_cycle": []}}
             self.load_error = ""
         except Exception as exc:  # noqa: BLE001
             self.cfg = {"loop": {}}
@@ -300,21 +253,15 @@ class SkillModel(QObject):
             if not silent:
                 QMessageBox.warning(None, "读取失败", f"{self.path.name}：{exc}")
         self.cfg.setdefault("loop", {})
+        presets.migrate(self.cfg, self.group_names())
         self.dirty = False
-        self.seeded = False
+        self.seeded = not self.path.exists()
         self.dirtyChanged.emit(False)
         self.reloaded.emit()
 
     def switch_to(self, path: Path | str, ask: bool = True,
-                  seed_from: Path | str | None = None,
                   parent: QWidget | None = None) -> bool:
-        """换编辑对象：通用配置 <-> `poc/skills/<角色名>.json`。
-
-        - 有未保存改动时先问（保存 / 丢弃 / 取消），取消就什么都不换
-        - 目标文件还不存在 → 从 `seed_from`（一般是通用那份）复制一份到内存，
-          标成 dirty，**保存时才真正建文件**。这样切过去看一眼不会凭空多出文件。
-        - 返回 False 表示没换成（用户取消或保存失败）
-        """
+        """切换角色，首次编辑使用空配置，保存时才创建文件。"""
         path = Path(path)
         if path.resolve() == self.path.resolve():
             return True
@@ -333,26 +280,6 @@ class SkillModel(QObject):
                 return False
 
         self.path = path
-        seed = Path(seed_from) if seed_from else None
-        if not path.exists() and seed is not None and seed.exists():
-            try:
-                cfg = json.loads(seed.read_text(encoding="utf-8"))
-                if not isinstance(cfg, dict):
-                    raise ValueError("顶层不是对象")
-                self.cfg = cfg
-                self.cfg.setdefault("loop", {})
-                self.load_error = ""
-                self.seeded = True
-                # 只是切过去看一眼，**不算未保存改动** —— 否则用户光浏览下拉，
-                # 关窗口时也会被问「要不要保存」，很烦（截图/无人值守还会卡住）。
-                # 真正改了什么才会标脏，保存时才把文件建出来。
-                self.dirty = False
-                self.dirtyChanged.emit(False)
-                self.reloaded.emit()
-                self.pathChanged.emit(str(self.path))
-                return True
-            except Exception:  # noqa: BLE001  复制失败就退回普通载入
-                pass
         self.load(silent=True)
         self.pathChanged.emit(str(self.path))
         return True
@@ -373,7 +300,7 @@ class SkillModel(QObject):
             # 每角色配置放在 poc/skills/ 下，第一次保存时这个目录还不存在
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(
-                json.dumps(self.cfg, ensure_ascii=False, indent=4) + "\n",
+                json.dumps(presets.pack(self.cfg, self.dungeon), ensure_ascii=False, indent=4) + "\n",
                 encoding="utf-8")
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(parent, "保存失败", str(exc))
@@ -411,6 +338,15 @@ class SkillModel(QObject):
     def is_dirty(self) -> bool:
         return self.dirty
 
+    def group_icon(self, name, images=None):
+        if images is None:
+            images = icons(CLASS_BY_NAME.get(self.path.stem, ""))
+        steps = _steps(self.cfg.get(name, {}))
+        if steps:
+            key = steps[0]["key"]
+            return tile(key, images.get(key), None, size=24).icon()
+        return QIcon()
+
     def group_names(self) -> list[str]:
         return group_names(self.cfg)
 
@@ -418,7 +354,7 @@ class SkillModel(QObject):
         return triggers_of(self.cfg)
 
     def _problems(self) -> list[str]:
-        return problems_of(self.cfg)
+        return problems_of(self.cfg, self.path.stem)
 
     def save_if_dirty(self) -> bool:
         if not self.dirty:
@@ -434,15 +370,16 @@ class SkillPicker(QWidget):
 
     picked = Signal(str)
 
-    def __init__(self, parent: QWidget | None = None, columns: int = 6):
+    def __init__(self, parent: QWidget | None = None, columns: int = 6, *, character: str):
         super().__init__(parent)
         self.current: str = ""
         self._buttons: dict[str, QPushButton] = {}
         grid = QGridLayout(self)
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(6)
-        for i, name in enumerate(skill_names()):
-            pm = skill_icon_pixmap(name, 34)
+        templates = icons(CLASS_BY_NAME.get(character, ""))
+        for i, (name, path) in enumerate(templates.items()):
+            pm = skill_icon_pixmap(path, 34)
             btn = QPushButton()
             btn.setCheckable(True)
             btn.setFixedSize(74, 74)
@@ -474,7 +411,7 @@ class SkillPicker(QWidget):
 class StepDialog(QDialog):
     """添加 / 修改一个按键步骤。"""
 
-    def __init__(self, parent: QWidget | None, step: dict | None = None):
+    def __init__(self, parent: QWidget | None, step: dict | None = None, *, character: str):
         super().__init__(parent)
         self.setWindowTitle("按键步骤")
         self.setModal(True)
@@ -486,17 +423,17 @@ class StepDialog(QDialog):
         lay.setSpacing(10)
 
         # ---- 技能图标网格（主用法）
-        lay.addWidget(W.label("选技能（按图标 + 名字，位置/按键变了也能找到）",
+        lay.addWidget(W.label("按图标选择技能，换键后也能找到",
                               FS_SMALL, C["text_muted"]))
-        self.picker = SkillPicker()
+        self.picker = SkillPicker(character=character)
         lay.addWidget(self.picker)
 
         # 回填：选中已有步骤的技能图标（老配置里的纯按键步骤也能显示出来）
         if step and step.get("key"):
             k = str(step["key"])
-            if k in skill_names():
+            if k in self.picker._buttons:
                 self.picker.select(k)
-            else:
+            elif k in VK:
                 self._legacy_key = k
 
         form = QFormLayout()
@@ -510,14 +447,6 @@ class StepDialog(QDialog):
             idx = self.cb_dir.findData(step["dir"])
             self.cb_dir.setCurrentIndex(max(0, idx))
         form.addRow("按住方向", self.cb_dir)
-
-        self.sp_after = W.DoubleSpinBox()
-        self.sp_after.setRange(MIN_KEY_GAP, 5.0)  # 低于 30ms 游戏会吃掉
-        self.sp_after.setSingleStep(0.05)
-        self.sp_after.setDecimals(2)
-        self.sp_after.setSuffix(" 秒")
-        self.sp_after.setValue(float(step.get("after", 0) or 0) if step else 0.0)
-        form.addRow("按完后等待", self.sp_after)
 
         lay.addLayout(form)
 
@@ -545,9 +474,6 @@ class StepDialog(QDialog):
         d = self.cb_dir.currentData()
         if d:
             step["dir"] = d
-        after = round(float(self.sp_after.value()), 3)
-        if after > 0:
-            step["after"] = after
         self.result_step = step
         self.accept()
 
@@ -765,7 +691,6 @@ class _ModelView(QWidget):
             self.lbl_status.setText("● 有未保存的修改")
             color = C["warn"]
         else:
-            # seeded = 从通用那份复制来的新配置，文件还没建出来
             default = "还没保存过（新配置）" if self.model.seeded else "已是最新"
             self.lbl_status.setText(message or default)
             color = C["text_muted"]
@@ -777,15 +702,11 @@ class _ModelView(QWidget):
 
 
 class SkillGroupEditor(_ModelView):
-    """「技能组」列：只放「组」相关的部分。
-
-    组列表 / 新建 / 删除；选中组的组内间隔、冷却、整组按住前进方向、
-    备注、按键序列的增删改排序。释放顺序 / 循环在 SkillOrderEditor 里。
-    """
+    """角色技能库的编排和速度两个标签页。"""
 
     def __init__(self, model: SkillModel | None = None,
                  parent: QWidget | None = None):
-        super().__init__(model or SkillModel(), parent)
+        super().__init__(model or SkillModel(per_char_path(next(iter(CLASS_BY_NAME)))), parent)
         self.current: str | None = None
         self._build()
         self.model.add_commit_hook(self._commit_current)
@@ -798,33 +719,104 @@ class SkillGroupEditor(_ModelView):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(10)
 
-        root.addWidget(self._build_group_card(), 0)
-        root.addWidget(self._build_detail_card(), 1)
+        self.tabs = QTabWidget()
+        self.tabs.setStyleSheet("""
+          QTabWidget::pane {border:0;}
+          QTabBar::tab {padding:9px 28px; background:#f3f6fa; color:#607088; border-radius:6px;}
+          QTabBar::tab:selected {background:#dff7ee; color:#007d53; font-weight:bold;}
+        """)
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 8, 0, 0)
+        lay.addWidget(self._build_group_card())
+        lay.addWidget(self._build_detail_card())
+        self.speed = SpeedBoard(self.model)
+        self.speed.changed.connect(self._refresh_steps)
+        self.tabs.currentChanged.connect(lambda _: self.speed.refresh())
+        self.tabs.addTab(page, "技能编排")
+        self.tabs.addTab(self.speed, "释放设置")
+        root.addWidget(self.tabs)
 
-        hint = W.label("释放顺序 / 条件触发 / 撞墙检测在「波动门」卡片里改。",
-                       FS_SMALL, C["text_muted"])
-        hint.setWordWrap(True)
-        root.addWidget(hint)
-
-        # 技能组列**自己的**保存按钮：改完组和技能序列直接在这里保存，
-        # 不用跑到「波动门」卡片底下去点（2026-12-14 用户反馈）。
         save_row = QHBoxLayout()
         save_row.setSpacing(8)
         self.lbl_status = W.label("", FS_SMALL, C["text_muted"])
         save_row.addWidget(self.lbl_status)
         save_row.addStretch(1)
-        btn_reload = QPushButton("重新载入")
+        for title, hint, slot in (
+            ("↓ 导入", "从 JSON 合并当前角色的技能预设", self._import_preset),
+            ("↑ 导出", "分享当前角色的技能组和释放设置", self._export_preset),
+        ):
+            btn = QPushButton(title)
+            btn.setProperty("class", "ghost")
+            btn.setToolTip(hint)
+            btn.clicked.connect(slot)
+            save_row.addWidget(btn)
+        btn_reload = QPushButton("↻")
+        btn_reload.setToolTip("重新载入")
         btn_reload.setProperty("class", "ghost")
         btn_reload.clicked.connect(self._confirm_reload)
         save_row.addWidget(btn_reload)
-        self.btn_save = QPushButton("保存技能组")
+        self.btn_save = QPushButton("保存")
         self.btn_save.setProperty("class", "primary")
         self.btn_save.setFixedHeight(34)
-        self.btn_save.setMinimumWidth(110)
+        self.btn_save.setToolTip("保存角色技能库及副本释放规则")
         self.btn_save.clicked.connect(self.save)
         save_row.addWidget(self.btn_save)
-        root.addLayout(save_row)
+        root.insertLayout(0, save_row)
         self._update_status()
+
+    def _candidate(self, data):
+        keys = set(icons(CLASS_BY_NAME.get(self.model.path.stem, ""))) | set(VK)
+        return preset_io.merge(self.model, data, keys, DIR_KEYS)
+
+    def _export_preset(self):
+        try:
+            data = preset_io.export_data(self.model)
+            self._candidate(data)
+            text = json.dumps(data, ensure_ascii=False, indent=2)
+            if len(text.encode("utf-8")) > preset_io.LIMIT:
+                raise ValueError("预设过大，请减少技能组数量")
+            output, _ = QFileDialog.getSaveFileName(
+                self, "导出技能预设", f"{self.model.path.stem}.preset.json", "技能预设 (*.json)")
+            if not output:
+                return
+            path = Path(output)
+            if path.resolve().parent == self.model.path.parent.resolve():
+                raise ValueError("请将分享文件保存到角色配置目录以外")
+            path.write_text(text, encoding="utf-8")
+            self._update_status("预设已导出")
+        except (OSError, ValueError, TypeError) as exc:
+            QMessageBox.warning(self, "无法导出", str(exc))
+
+    def _import_preset(self):
+        source, _ = QFileDialog.getOpenFileName(self, "导入技能预设", "", "技能预设 (*.json)")
+        if not source:
+            return
+        try:
+            data = preset_io.read_file(Path(source))
+            candidate = self._candidate(data)
+        except (OSError, ValueError, TypeError, RecursionError) as exc:
+            QMessageBox.warning(self, "无法导入", str(exc))
+            return
+        groups = data["groups"]
+        overlap = sorted(set(groups).intersection(self.model.group_names()))
+        raw = sorted({step["key"] for name in groups for step in candidate[name]["steps"]
+                      if step["key"] in VK})
+        msg = QMessageBox(self)
+        msg.setWindowTitle("导入技能预设")
+        msg.setTextFormat(Qt.PlainText)
+        msg.setText(f"{self.model.path.stem} · 导入 {len(groups)} 组，替换 {len(overlap)} 个同名组")
+        msg.setInformativeText(
+            "将替换该角色的速度与连按设置。其他组和副本规则保留。点击保存后才写入文件。"
+            + ("\n同名组 " + "、".join(overlap[:8]) if overlap else "")
+            + ("\n含直接按键 " + "、".join(raw) if raw else ""))
+        msg.setDetailedText("、".join(groups))
+        msg.setStandardButtons(QMessageBox.Ok | QMessageBox.Cancel)
+        msg.setDefaultButton(QMessageBox.Cancel)
+        if msg.exec() == QMessageBox.Ok:
+            self.model.cfg = candidate
+            self.model.mark_dirty()
+            self.model.notify_structure()
 
     def _build_group_card(self) -> QWidget:
         card = QFrame()
@@ -836,27 +828,27 @@ class SkillGroupEditor(_ModelView):
         head = QHBoxLayout()
         head.setSpacing(8)
         head.addWidget(W.label("技能组", FS_BASE, bold=True))
+        head.addWidget(W.label("拖入左侧或双击追加", FS_SMALL, C["text_muted"]))
         head.addStretch(1)
         self.lbl_count = W.label("", FS_SMALL, C["text_muted"])
         head.addWidget(self.lbl_count)
         lay.addLayout(head)
 
-        self.group_list = QListWidget()
-        self.group_list.setFixedHeight(282)     # 8 个组一屏放完，不用滚
+        self.group_list = GroupStrip(self.model, library=True)
+        self.group_list.itemDoubleClicked.connect(
+            lambda item: self.model.groupRequested.emit(item.data(Qt.UserRole)))
+        self.group_list.setFlow(QListWidget.LeftToRight)
+        self.group_list.setWrapping(True)
+        self.group_list.setResizeMode(QListWidget.Adjust)
+        self.group_list.setFixedHeight(114)
         self.group_list.currentItemChanged.connect(self._on_group_changed)
         lay.addWidget(self.group_list)
-
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        btn_new = QPushButton("＋ 新建")
-        btn_new.setFixedHeight(28)
-        btn_new.clicked.connect(self._new_group)
-        row.addWidget(btn_new, 1)
-        self.btn_del = QPushButton("删除")
-        self.btn_del.setFixedHeight(28)
-        self.btn_del.clicked.connect(self._del_group)
-        row.addWidget(self.btn_del, 1)
-        lay.addLayout(row)
+        for symbol, tip, slot in [("＋", "新建技能组", self._new_group), ("−", "删除技能组", self._del_group)]:
+            btn = QPushButton(symbol)
+            btn.setToolTip(tip)
+            btn.setFixedSize(32, 28)
+            btn.clicked.connect(slot)
+            head.addWidget(btn)
         return card
 
     def _build_detail_card(self) -> QWidget:
@@ -879,29 +871,19 @@ class SkillGroupEditor(_ModelView):
         head.addStretch(1)
         lay.addLayout(head)
 
-        # 用户 2026-12-14：组内间隔/冷却/按住方向/备注全部去掉，固定用
-        # 「间隙走配置默认值、自动按住前进方向」—— 别再让用户调这些。
-        lay.addWidget(W.label("技能序列（从上到下依次释放）", FS_SMALL, C["text_muted"]))
-
-        self.step_list = QListWidget()
-        self.step_list.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.step_list.setMinimumHeight(160)
+        head.addWidget(W.label("拖动排序 · 右键修改方向或删除", FS_SMALL, C["text_muted"]))
+        self.step_list = Tiles("steps")
+        self.step_list.setFixedHeight(121)
+        self.step_list.moved.connect(self._reorder)
         self.step_list.itemDoubleClicked.connect(lambda _i: self._edit_step())
-        lay.addWidget(self.step_list, 1)
-
-        btns = QHBoxLayout()
-        btns.setSpacing(6)
-        for text, slot in (("＋ 添加按键", self._add_step),
-                           ("编辑", self._edit_step),
-                           ("删除", self._del_step),
-                           ("↑ 上移", lambda: self._move_step(-1)),
-                           ("↓ 下移", lambda: self._move_step(1))):
-            btn = QPushButton(text)
-            btn.setFixedHeight(28)
-            btn.clicked.connect(slot)
-            btns.addWidget(btn)
-        btns.addStretch(1)
-        lay.addLayout(btns)
+        self.step_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.step_list.customContextMenuRequested.connect(self._step_menu)
+        lay.addWidget(self.step_list)
+        lay.addWidget(W.label("可用技能   ·   点击追加", FS_SMALL, C["text_muted"]))
+        self.library = Tiles("library")
+        self.library.setFixedHeight(236)
+        self.library.itemClicked.connect(lambda item: self._append(item.data(Qt.UserRole)))
+        lay.addWidget(self.library)
         return card
 
     # ------------------------------------------------------------ 读
@@ -914,21 +896,27 @@ class SkillGroupEditor(_ModelView):
             self._refresh_groups(keep=keep)
         finally:
             self._suspend = prev
+        self.speed.refresh()
+        self._refresh_steps()
         self._update_status()
 
     def _refresh_groups(self, keep: str | None = None) -> None:
         prev_suspend = self._suspend
         self._suspend = True
+        self.current = None
+        self.step_list.clear()
+        self.lbl_name.setText("点 ＋ 新建或导入预设")
+        self.lbl_name.setToolTip("")
         self.group_list.clear()
         names = sorted(self.model.group_names(), key=sort_key)
+        images = icons(CLASS_BY_NAME.get(self.model.path.stem, ""))
         for name in names:
             g = self.cfg[name]
             # 用户 2026-12-12：列表里统一只显示组名本身（不再拼「位移 · move1」），
             # 中文角色名降级成悬停提示，和备注一起显示。
             # 也**不再加「（已关）」**——开局 BUFF 现在可以选别的组，
             # 这个标记挂在 open_buff 上会误导（用户明确说容易引起歧义）。
-            text = name
-            item = QListWidgetItem(text)
+            item = QListWidgetItem(self.model.group_icon(name, images), name)
             item.setData(Qt.UserRole, name)
             note = (g.get("note") or "").strip()
             role = role_of(name)
@@ -937,7 +925,7 @@ class SkillGroupEditor(_ModelView):
         self.lbl_count.setText(f"{len(names)} 组")
         self._suspend = prev_suspend
 
-        target = keep or (names[0] if names else None)
+        target = keep if keep in names else (names[0] if names else None)
         if target:
             self._select(target)
 
@@ -985,40 +973,84 @@ class SkillGroupEditor(_ModelView):
 
     def _refresh_steps(self) -> None:
         self.step_list.clear()
+        self.library.clear()
+        images = icons(CLASS_BY_NAME.get(self.model.path.stem, ""))
+        self.library.setEnabled(bool(self.current))
+        for key, path in images.items():
+            i = presets.speed_index(self.cfg, key)
+            if key in self.cfg.get("_custom_delays", {}):
+                i = 5
+            seconds = presets.delay(self.cfg, {"key": key})
+            self.library.addItem(tile(key, path, i, f"{seconds:g}s", casts=presets.casts(self.cfg, key)))
         if not self.current:
             return
-        for i, st in enumerate(_steps(self.cfg[self.current])):
-            text = step_line(i, st)
-            item = QListWidgetItem(text)
-            # 技能名步骤（中文）带图标：让用户一眼看出是哪个技能。
-            key = str(st.get("key") or "")
-            pm = skill_icon_pixmap(key, 22) if key else None
-            if pm is not None:
-                from PySide6.QtGui import QIcon
-                item.setIcon(QIcon(pm))
-            item.setData(Qt.UserRole, dict(st))
+        group_icon = self.model.group_icon(self.current, images)
+        if self.group_list.currentItem():
+            self.group_list.currentItem().setIcon(group_icon)
+        self.model.groupIconChanged.emit(self.current, group_icon)
+        for step in _steps(self.cfg[self.current]):
+            key = step["key"]
+            i = (5 if "_legacy_delay" in step or key in self.cfg.get("_custom_delays", {})
+                 else presets.speed_index(self.cfg, key))
+            item = tile(key, images.get(key), i, f"{presets.delay(self.cfg, step):g}s", direction=step.get("dir"),
+                        casts=presets.casts(self.cfg, key))
+            item.setData(Qt.UserRole, step)
             self.step_list.addItem(item)
 
+    def _append(self, key):
+        if not self.current:
+            return
+        group = self.cfg[self.current]
+        group["steps"] = _steps(group) + [{"key": key}]
+        group.pop("keys", None)
+        self.model.mark_dirty()
+        self._refresh_steps()
+        self.step_list.scrollToBottom()
+
+    def _reorder(self, _, dest):
+        row = self.step_list.currentRow()
+        if row >= 0:
+            self._move_step(dest - row - int(dest > row))
+
+    def _step_menu(self, pos):
+        item = self.step_list.itemAt(pos)
+        if not item:
+            return
+        self.step_list.setCurrentItem(item)
+        menu = QMenu(self)
+        for key, title in [("", "默认方向"), ("UP","↑"), ("DOWN","↓"), ("LEFT","←"), ("RIGHT","→")]:
+            if not key or key in DIR_KEYS:
+                menu.addAction(title).triggered.connect(lambda checked=False, k=key: self._direction(k))
+        menu.addSeparator()
+        menu.addAction("删除", self._del_step)
+        menu.exec(self.step_list.viewport().mapToGlobal(pos))
+
+    def _direction(self, key):
+        steps = _steps(self.cfg[self.current])
+        step = steps[self.step_list.currentRow()]
+        step.pop("dir", None)
+        if key:
+            step["dir"] = key
+        self.cfg[self.current]["steps"] = steps
+        self.model.mark_dirty()
+        self._refresh_steps()
+
     def _on_model_reloaded(self) -> None:
-        # 外部改了文件 / 组增删后要连「选中组」的详情一起重铺；
-        # 先把 current 清掉，否则 _on_group_changed 会因为同名直接返回，
-        # 详情面板就一直是旧值。
         keep = self.current
-        self.current = None
         self._reload_all(keep=keep)
 
     # ------------------------------------------------------------ 组的增删
 
     def _new_group(self) -> None:
         from PySide6.QtWidgets import QInputDialog
-        name, ok = QInputDialog.getText(self, "新建技能组", "组名（英文，例如 burst）：")
+        name, ok = QInputDialog.getText(self, "新建技能组", "组名")
         if not ok:
             return
         name = name.strip()
         if not name:
             return
-        if name.startswith("_"):
-            QMessageBox.warning(self, "名字不合法", "组名不能以下划线开头（那是说明字段）")
+        if name in ("loop", "triggers") or name.startswith("_"):
+            QMessageBox.warning(self, "名字不合法", "请避开保留名 loop、triggers 和下划线开头的名称")
             return
         if name in self.cfg:
             QMessageBox.warning(self, "名字重复", f"已经有一个叫「{name}」的组了")
@@ -1033,22 +1065,16 @@ class SkillGroupEditor(_ModelView):
         name = self.current
         if not name:
             return
-        if is_open_buff(name):
-            QMessageBox.information(self, "不能删", "开局 BUFF 组是进图流程的一部分，不能删。\n"
-                                                   "不想用的话把「进图后自动释放」关掉就行。")
-            return
-        if QMessageBox.question(self, "删除技能组", f"确定删除「{name}」？") != QMessageBox.Yes:
+        if QMessageBox.question(self, "删除技能组", f"删除「{name}」并移除所有副本对它的引用？") != QMessageBox.Yes:
             return
         self.cfg.pop(name, None)
-        loop = self.cfg.setdefault("loop", {})
-        for field in ("attack_cycle", "move_cycle"):
-            if isinstance(loop.get(field), list):
-                loop[field] = [x for x in loop[field] if x != name]
-        # 引用这个组的触发规则一起清掉，免得留下死规则
-        rules = self.cfg.get("triggers")
-        if isinstance(rules, list):
-            self.cfg["triggers"] = [r for r in rules
-                                    if not isinstance(r, dict) or r.get("group") != name]
+        presets.forget_group(self.cfg, name)
+        for profile in self.cfg.get("_profiles", {}).values():
+            presets.forget_group(profile, name)
+        buff = self.cfg.get("open_buff", {})
+        if buff.get("group") == name:
+            buff.pop("group")
+            buff["enabled"] = False
         self.current = None
         self.model.mark_dirty()
         self._reload_all()
@@ -1057,20 +1083,6 @@ class SkillGroupEditor(_ModelView):
 
     # ------------------------------------------------------------ 步骤
 
-    def _add_step(self) -> None:
-        if not self.current:
-            return
-        dlg = StepDialog(self)
-        if dlg.exec() != QDialog.Accepted or dlg.result_step is None:
-            return
-        steps = _steps(self.cfg[self.current])
-        steps.append(dlg.result_step)
-        self.cfg[self.current]["steps"] = steps
-        self.cfg[self.current].pop("keys", None)
-        self.model.mark_dirty()
-        self._refresh_steps()
-        self._update_status()
-
     def _edit_step(self) -> None:
         if not self.current:
             return
@@ -1078,9 +1090,11 @@ class SkillGroupEditor(_ModelView):
         if row < 0:
             return
         steps = _steps(self.cfg[self.current])
-        dlg = StepDialog(self, steps[row])
+        dlg = StepDialog(self, steps[row], character=self.model.path.stem)
         if dlg.exec() != QDialog.Accepted or dlg.result_step is None:
             return
+        if steps[row]["key"] == dlg.result_step["key"] and "_legacy_delay" in steps[row]:
+            dlg.result_step["_legacy_delay"] = steps[row]["_legacy_delay"]
         steps[row] = dlg.result_step
         self.cfg[self.current]["steps"] = steps
         self.model.mark_dirty()
@@ -1110,7 +1124,7 @@ class SkillGroupEditor(_ModelView):
         j = row + delta
         if not (0 <= j < len(steps)):
             return
-        steps[row], steps[j] = steps[j], steps[row]
+        steps.insert(j, steps.pop(row))
         self.cfg[self.current]["steps"] = steps
         self.model.mark_dirty()
         self._refresh_steps()
@@ -1137,19 +1151,12 @@ class SkillGroupEditor(_ModelView):
 
 
 class SkillOrderEditor(_ModelView):
-    """「波动门」卡片里的「释放顺序 / 循环」部分。
-
-    组与组之间的间隔、最高优先级、开局 BUFF 开关 + 放哪个组、输出循环列表、
-    条件触发、撞墙检测，以及底部的「重新载入 / 保存技能组」。
-
-    它和 SkillGroupEditor 共用同一个 SkillModel，所以保存一次两边一起落盘。
-    """
+    """当前副本的释放顺序，条件按需展开。"""
 
     def __init__(self, model: SkillModel | None = None,
                  parent: QWidget | None = None):
-        super().__init__(model or SkillModel(), parent)
+        super().__init__(model or SkillModel(per_char_path(next(iter(CLASS_BY_NAME)))), parent)
         self._build()
-        self.model.add_commit_hook(self._commit_order)
         self._refresh_all()
 
     # ------------------------------------------------------------ 构建
@@ -1159,38 +1166,23 @@ class SkillOrderEditor(_ModelView):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(8)
 
-        head = QHBoxLayout()
-        head.setSpacing(8)
-        # 标题由外层的折叠头负责（2026-12-12 用户要求「释放顺序也加折叠头」），
-        # 这里只留右上的「组与组之间停」，避免标题重复。
-        head.addStretch(1)
-        head.addWidget(W.label("组与组之间停", FS_SMALL, C["text_muted"]))
-        self.sp_group_gap = W.DoubleSpinBox()
-        # 游戏按键识别有下限（30ms），间隔再小会被吃掉，所以下限写死
-        self.sp_group_gap.setRange(MIN_KEY_GAP, 5.0)
-        self.sp_group_gap.setSingleStep(0.05)
-        self.sp_group_gap.setDecimals(2)
-        self.sp_group_gap.setSuffix(" 秒")
-        self.sp_group_gap.setFixedWidth(92)
-        self.sp_group_gap.setToolTip(f"最小 {MIN_KEY_GAP * 1000:.0f} 毫秒"
-                                     f"（游戏识别下限，再小会被吃掉）")
-        self.sp_group_gap.valueChanged.connect(self._on_group_gap)
-        head.addWidget(self.sp_group_gap)
-        root.addLayout(head)
-
-        self._build_priority_rows(root)
-        self.attack_list = self._build_order_row(root, "输出循环")
-        self._build_trigger_row(root)
-        self._build_buff_row(root)
-
-        hint = W.label("优先级：最高优先级 → 条件触发 → 输出循环。"
-                       "输出循环可以拖动排序；最高优先级适合放位移技能，按间隔放，不用看 CD。",
-                       FS_SMALL, C["text_muted"])
-        hint.setWordWrap(True)
-        root.addWidget(hint)
-
-        root.addWidget(self._build_stuck_card(), 0)
-        root.addLayout(self._build_bottom())
+        self.attack_list = self._build_order_row(root)
+        self.model.groupIconChanged.connect(self._update_icon)
+        self.model.groupRequested.connect(self._append_group)
+        self.chooser = GroupChooser()
+        self.chooser.picked.connect(self._append_group)
+        self.chooser.close_btn.clicked.connect(lambda: self.add_button.setChecked(False))
+        self.add_button.toggled.connect(self._show_chooser)
+        root.addWidget(self.chooser)
+        self.rules = QWidget()
+        rules = QVBoxLayout(self.rules)
+        rules.setContentsMargins(0, 4, 0, 4)
+        self._build_priority_rows(rules)
+        self._build_trigger_row(rules)
+        self._build_buff_row(rules)
+        self.rules.hide()
+        root.addWidget(self.rules)
+        self.toggle_rules.toggled.connect(self.rules.setVisible)
 
     def _build_priority_rows(self, parent_lay) -> None:
         row = QHBoxLayout()
@@ -1247,7 +1239,7 @@ class SkillOrderEditor(_ModelView):
         self.cb_buff = W.ComboBox()
         self.cb_buff.setFixedHeight(28)
         self.cb_buff.setMinimumWidth(120)
-        self.cb_buff.setToolTip("进图后自动释放这一组（开关关掉时不能选）")
+        self.cb_buff.setToolTip("可提前选组，勾选后才会在进图时释放")
         self.cb_buff.currentIndexChanged.connect(self._on_buff_group_changed)
         row.addWidget(self.cb_buff, 1)
 
@@ -1255,37 +1247,38 @@ class SkillOrderEditor(_ModelView):
         row.addWidget(self.lbl_buff_group)
         parent_lay.addLayout(row)
 
-    def _build_order_row(self, parent_lay, title: str):
+    def _build_order_row(self, parent_lay):
         row = QHBoxLayout()
         row.setSpacing(6)
-        name = W.label(title, FS_SMALL, C["text_muted"])
-        name.setFixedWidth(64)
-        row.addWidget(name)
-
-        lst = QListWidget()
-        lst.setFixedHeight(46)
-        lst.setSelectionMode(QAbstractItemView.SingleSelection)
-        lst.setFlow(QListWidget.LeftToRight)
-        lst.setWrapping(False)
-        lst.setResizeMode(QListWidget.Fixed)
-        lst.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        # 直接拖着改顺序（用户 2026-12-09 要的）
-        lst.setDragDropMode(QAbstractItemView.InternalMove)
-        lst.setDefaultDropAction(Qt.MoveAction)
-        lst.model().rowsMoved.connect(lambda *a, l=lst: self._order_sync(l))
+        self.role_label = W.label("", FS_SMALL, C["accent_text"], bold=True)
+        row.addWidget(self.role_label)
+        lst = GroupStrip(self.model)
+        lst.inserted.connect(self._insert_group)
+        lst.reordered.connect(lambda: self._order_sync(lst))
         row.addWidget(lst, 1)
-
-        for text, slot in (("↑", lambda _c=False, l=lst: self._order_move(l, -1)),
-                           ("↓", lambda _c=False, l=lst: self._order_move(l, 1)),
-                           ("×", lambda _c=False, l=lst: self._order_remove(l)),
-                           ("＋", lambda _c=False, l=lst: self._order_add(l))):
-            btn = QPushButton(text)
-            btn.setProperty("class", "mini")
-            btn.setFixedSize(28, 26)
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.clicked.connect(slot)
-            row.addWidget(btn)
-
+        remove = QPushButton("×")
+        remove.setToolTip("从循环移除选中组")
+        remove.setFixedSize(34, 32)
+        remove.clicked.connect(lambda: self._order_remove(lst))
+        row.addWidget(remove)
+        self.add_button = QPushButton("＋")
+        self.add_button.setCheckable(True)
+        self.add_button.setToolTip("选择技能组")
+        self.add_button.setFixedSize(36, 32)
+        self.add_button.setStyleSheet("""
+            QPushButton {color:#00845e;background:#e1f8ee;border:1px solid #98dfc3;
+                         border-radius:7px;font-weight:bold;font-size:17px;padding:0;}
+            QPushButton:hover, QPushButton:checked {color:white;background:#00a875;}
+        """)
+        lst.addRequested.connect(lambda: self.add_button.setChecked(True))
+        row.addWidget(self.add_button)
+        self.toggle_rules = QPushButton()
+        self.toggle_rules.setIcon(rules_icon())
+        self.toggle_rules.setFixedSize(40, 30)
+        self.toggle_rules.setCheckable(True)
+        self.toggle_rules.setToolTip("释放条件 · 开局技能 · 优先级")
+        self.toggle_rules.setAccessibleName("释放条件")
+        row.addWidget(self.toggle_rules)
         parent_lay.addLayout(row)
         return lst
 
@@ -1310,61 +1303,12 @@ class SkillOrderEditor(_ModelView):
             btn.setProperty("class", "mini")
             btn.setFixedSize(28, 26)
             btn.setToolTip(tip)
+            btn.setToolTip("从循环移除" if text == "×" else "添加技能组")
             btn.setCursor(Qt.PointingHandCursor)
             btn.clicked.connect(slot)
             row.addWidget(btn)
 
         parent_lay.addLayout(row)
-
-    def _build_stuck_card(self) -> QWidget:
-        """撞墙检测：**写死常开**，不给开关。
-
-        2026-12-11 用户：阈值/窗口/确认次数全收进代码默认值（`poc/stuck_detect.py`）。
-        2026-12-12 用户：**「不开不开不行」** —— 卡墙了不换向就会一直怼墙，
-        所以开关也去掉，运行时永远启用。想看实际读数就勾波动门里的「打印卡墙读数」。
-        """
-        card = QFrame()
-        card.setObjectName("SideCard")
-        lay = QVBoxLayout(card)
-        lay.setContentsMargins(14, 10, 14, 12)
-        lay.setSpacing(6)
-
-        head = QHBoxLayout()
-        head.setSpacing(8)
-        head.addWidget(W.label("撞墙检测", FS_BASE, bold=True))
-        head.addStretch(1)
-        head.addWidget(W.label("始终启用", FS_SMALL, C["text_muted"]))
-        lay.addLayout(head)
-
-        hint = W.label(
-            "卡住了会自动换个方向继续跑。判断方式是「画面变化是不是明显比最近几轮慢」——"
-            "会自动适应当前的画质和场景，不用调参数。想看实际数值就在波动门里勾"
-            "「打印卡墙读数」。",
-            FS_SMALL, C["text_muted"])
-        hint.setWordWrap(True)
-        lay.addWidget(hint)
-        return card
-
-    def _build_bottom(self) -> QHBoxLayout:
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.lbl_status = W.label("", FS_SMALL, C["text_muted"])
-        row.addWidget(self.lbl_status)
-        row.addStretch(1)
-
-        btn_reload = QPushButton("重新载入")
-        btn_reload.setProperty("class", "ghost")
-        btn_reload.clicked.connect(self._confirm_reload)
-        row.addWidget(btn_reload)
-
-        self.btn_save = QPushButton("保存技能组")
-        self.btn_save.setProperty("class", "primary")
-        self.btn_save.setFixedHeight(36)
-        self.btn_save.setMinimumWidth(120)
-        self.btn_save.clicked.connect(self.save)
-        row.addWidget(self.btn_save)
-        self._update_status()
-        return row
 
     # ------------------------------------------------------------ 读
 
@@ -1382,8 +1326,12 @@ class SkillOrderEditor(_ModelView):
 
     def _refresh_orders(self) -> None:
         loop = self.cfg.setdefault("loop", {})
+        self.role_label.setText(self.model.path.stem)
+        self.attack_list.setToolTip(f"{self.model.path.stem} · 拖动调整顺序，可重复添加同一个组")
         self._fill_order(self.attack_list, loop.get("attack_cycle", []) or [])
-        self.sp_group_gap.setValue(float(loop.get("group_gap", 0.0) or 0.0))
+        if self.add_button.isChecked():
+            self.chooser.search.clear()
+            self._populate_chooser()
         self._refresh_triggers()
         self._refresh_priority()
         self._refresh_buff()
@@ -1449,9 +1397,9 @@ class SkillOrderEditor(_ModelView):
         """进图后要不要自动释放。缺字段一律按「要」处理（老配置不会因为这个不放了）。"""
         sec = self.cfg.get("open_buff")
         if isinstance(sec, dict):
-            return bool(sec.get("enabled", True))
+            return bool(sec.get("enabled", True)) and bool(sec.get("group") or self._open_buff_name() in self.model.group_names())
         name = self._open_buff_name()      # 连 open_buff 段都没有的老配置
-        return bool(self.cfg[name].get("enabled", True)) if name else True
+        return bool(self.cfg[name].get("enabled", True)) if name else False
 
     def _buff_target(self) -> str | None:
         """下拉当前该选哪个组。
@@ -1483,8 +1431,7 @@ class SkillOrderEditor(_ModelView):
                 self.cb_buff.setCurrentIndex(max(0, self.cb_buff.findData(target)))
             self.chk_buff.setEnabled(bool(names))
             self.chk_buff.setChecked(on)
-            # 开关关着就别让人改「放哪个组」了（用户明确要求的联动）
-            self.cb_buff.setEnabled(on)
+            self.cb_buff.setEnabled(bool(names))
             self.lbl_buff_group.setText("" if names else "（没有技能组）")
         finally:
             self._suspend = prev_suspend
@@ -1493,7 +1440,8 @@ class SkillOrderEditor(_ModelView):
         if self._suspend:
             return
         self._buff_section()["enabled"] = bool(value)
-        self.cb_buff.setEnabled(bool(value) and self.cb_buff.count() > 0)
+        if value and self.cb_buff.currentData():
+            self._buff_section()["group"] = self.cb_buff.currentData()
         self.model.mark_dirty()
         self.model.notify_structure()      # 组列表里那个「（已关）」要跟着变
         self._update_status()
@@ -1505,7 +1453,9 @@ class SkillOrderEditor(_ModelView):
         name = self.cb_buff.currentData()
         if not isinstance(name, str) or not name:
             return
-        self._buff_section()["group"] = name
+        section = self._buff_section()
+        section["enabled"] = self.chk_buff.isChecked()
+        section["group"] = name
         self.model.mark_dirty()
         self._update_status()
 
@@ -1524,28 +1474,20 @@ class SkillOrderEditor(_ModelView):
         """（保留占位）开关已移除，撞墙检测恒开。"""
         return
 
-    # ---- 组间间隔
-
-    def _on_group_gap(self, value) -> None:
-        if self._suspend:
-            return
-        loop = self.cfg.setdefault("loop", {})
-        loop["group_gap"] = round(float(value), 3)
-        self.model.mark_dirty()
-        self._update_status()
-
-    def _commit_order(self) -> None:
-        if self._suspend:
-            return
-        loop = self.cfg.setdefault("loop", {})
-        loop["group_gap"] = round(float(self.sp_group_gap.value()), 3)
-
     # ---- 输出循环
+
+    def _update_icon(self, name, icon):
+        if self.add_button.isChecked():
+            self._populate_chooser()
+        for row in range(self.attack_list.count()):
+            item = self.attack_list.item(row)
+            if item.data(Qt.UserRole) == name:
+                item.setIcon(icon)
 
     def _fill_order(self, lst: QListWidget, names) -> None:
         lst.clear()
         for n in names:
-            item = QListWidgetItem(n)
+            item = QListWidgetItem(self.model.group_icon(n), n)
             item.setData(Qt.UserRole, n)
             lst.addItem(item)
 
@@ -1555,42 +1497,45 @@ class SkillOrderEditor(_ModelView):
         self.model.mark_dirty()
         self._update_status()
 
-    def _order_add(self, lst: QListWidget) -> None:
-        used = {lst.item(i).data(Qt.UserRole) for i in range(lst.count())}
-        menu = QMenu(self)
-        added = False
+    def _populate_chooser(self):
+        images = icons(CLASS_BY_NAME.get(self.model.path.stem, ""))
+        entries = []
         for name in sorted(self.model.group_names(), key=sort_key):
-            if name in used:
-                continue
-            act = menu.addAction(name)
-            act.setToolTip(role_of(name))
-            act.triggered.connect(lambda _c=False, n=name: self._order_append(lst, n))
-            added = True
-        if not added:
-            menu.addAction("所有组都已经在列表里了").setEnabled(False)
-        menu.exec(self.mapToGlobal(self.rect().center()))
+            preview = []
+            for step in _steps(self.cfg[name]):
+                key = step["key"]
+                preview.append(tile(key, images.get(key), None, size=28,
+                                    direction=step.get("dir"), casts=presets.casts(self.cfg, key)).icon())
+            entries.append((name, preview))
+        self.chooser.populate(entries)
+
+    def _show_chooser(self, show):
+        if show:
+            self.chooser.search.clear()
+            self._populate_chooser()
+        self.chooser.setVisible(show)
+
+    def _insert_group(self, name, index):
+        if name not in self.model.group_names() or not _steps(self.cfg[name]):
+            return
+        item = QListWidgetItem(self.model.group_icon(name), name)
+        item.setData(Qt.UserRole, name)
+        self.attack_list.insertItem(index, item)
+        self.attack_list.setCurrentItem(item)
+        self.attack_list.scrollToItem(item)
+        self._order_sync(self.attack_list)
+
+    def _append_group(self, name):
+        self._insert_group(name, self.attack_list.count())
 
     def _order_append(self, lst: QListWidget, name: str) -> None:
-        item = QListWidgetItem(name)
-        item.setData(Qt.UserRole, name)
-        lst.addItem(item)
-        self._order_sync(lst)
+        self._insert_group(name, lst.count())
 
     def _order_remove(self, lst: QListWidget) -> None:
         row = lst.currentRow()
         if row < 0:
             return
         lst.takeItem(row)
-        self._order_sync(lst)
-
-    def _order_move(self, lst: QListWidget, delta: int) -> None:
-        row = lst.currentRow()
-        j = row + delta
-        if row < 0 or not (0 <= j < lst.count()):
-            return
-        item = lst.takeItem(row)
-        lst.insertItem(j, item)
-        lst.setCurrentRow(j)
         self._order_sync(lst)
 
     # ------------------------------------------------------------ 条件触发

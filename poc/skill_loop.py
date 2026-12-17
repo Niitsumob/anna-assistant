@@ -80,20 +80,6 @@ VERIFY_DELAY = 0.3
 PRESS_GAP = 0.25
 #: 认出格子数比初始少这么多就重校准（进出副本/换角色会让栏变化）
 RELEARN_DROP = 4
-#: 有二段的技能：第一段放完后格子保持亮着（二段窗口），固定多按几次。
-#: 2026-12-14 用户说明：这几个技能放完一段后还能再按一次放二段，
-#: 期间格子不显示 CD 遮罩 —— 不是「没进 CD」，而是二段可用。
-MULTI_CAST_SKILLS = {
-    "伊西斯的行进",
-    "凯布利的荣誉",
-    "联合机：红心女王：C-紧急投入",
-    "阿波菲斯的羁绊",
-    "阿图姆的记忆",
-    "梅杰德的视线",
-}
-#: 二段技能额外按几次（写死）
-MULTI_CAST_EXTRA = 2
-
 #: 「未见 CD」的技能（格子不显示 CD 遮罩，亮度判不出）改按时间记忆。
 #: 实测（2026-12-14）：D/A/C 按下后亮度完全不变；S/SPACE 的遮罩约 2s 就恢复。
 #: 所以这类格子统一按 2 秒冷却处理，到点再放。
@@ -336,13 +322,7 @@ def run_live(ctrl, seconds: float = 60.0, class_code: str = SR.CLASS_CODE,
         st.presses += 1
         st.per_skill[name] = st.per_skill.get(name, 0) + 1
         recently_used[name] = now
-        # 二段技能：第一段放完格子还亮着（二段窗口），固定再按 2 次把二段放掉，
-        # 否则会误判成「没进 CD」，下一轮还会重复选它。
-        if press and name in MULTI_CAST_SKILLS:
-            for _ in range(MULTI_CAST_EXTRA):
-                time.sleep(VERIFY_DELAY)
-                _press(key)
-                st.presses += 1
+        # 实验脚本只验证单次释放。正式连按由 GroupRunner 按角色预设执行。
         time.sleep(VERIFY_DELAY)
         after = _resize(ctrl.post_screencap().wait().get())
         b = SR.slot_brightness(after, col, top)

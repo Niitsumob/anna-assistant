@@ -32,7 +32,7 @@ COLOR_DIRS = {"蓝门": "blue", "绿门": "green", "黄门": "yellow",
               "橙门": "red", "紫门": "purple", "彩门": "rainbow"}
 
 #: 文件名 `01_原始芯片箱x10.png` / `03_普通D重铸零件_时装x1.png`
-NAME_RE = re.compile(r"^\d+_(?P<name>.+?)\s*[xX×]\s*(?P<qty>\d+)$")
+NAME_RE = re.compile(r"^\d+_(?P<name>.+?)(?:\s*[xX×]\s*(?P<qty>\d+))?$")
 
 SIZE = 64
 PAD = 10
@@ -96,7 +96,8 @@ def normalize_package(src: Path = RAW_DIR, dst: Path = CLEAN_DIR) -> int:
             if not m:
                 continue
             name = m.group("name").replace("_", "：")
-            target = dst / f"{color}_{name}.png"
+            tier = "yellow" if name == "灿烂超能纤维" and m.group("qty") == "30" else color
+            target = dst / f"{tier}_{name}.png"
             shutil.copyfile(f, target)
             n += 1
     return n
@@ -125,6 +126,10 @@ class CatalogMatcher:
             if img is None or img.size == 0:
                 continue
             color, _, name = p.stem.partition("_")
+            # 增量更新可能残留旧橙门模板，不能再作为橙门候选。
+            if color == "red" and name == "灿烂超能纤维":
+                continue
+            name = name.removesuffix("(Lv.95-100)")
             # 图标包是干净的，不需要去边框
             self.templates.append(CatalogTmpl(name, color, gnorm(img)))
 

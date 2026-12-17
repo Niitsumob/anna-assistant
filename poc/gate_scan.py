@@ -92,7 +92,7 @@ MIN_NODES = 3
 COLORS = ("blue", "green", "yellow", "red", "purple", "rainbow")
 COLOR_LABELS = {
     "blue": "蓝", "green": "绿", "yellow": "黄",
-    "red": "红", "purple": "紫", "rainbow": "彩",
+    "red": "橙", "purple": "紫", "rainbow": "彩",
 }
 
 #: OpenCV 的 H 是 0..180。红跨 0 度，所以分两段

@@ -25,11 +25,11 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QEvent, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QRectF, Qt, Signal, QSize, QMimeData
 from PySide6.QtGui import (QColor, QIcon, QImage, QLinearGradient, QPainter,
-                           QPen, QPixmap)
+                           QPen, QPixmap, QDrag)
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout,
-                               QHBoxLayout, QPushButton, QSpinBox,
+                               QHBoxLayout, QPushButton, QSpinBox, QLineEdit, QHeaderView,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
@@ -73,7 +73,7 @@ try:
                              load_config, normalize, save_config)
 except Exception:  # noqa: BLE001  单独打开编辑器时兜底
     COLORS = ("blue", "green", "yellow", "red", "purple", "rainbow")
-    COLOR_LABELS = {"blue": "蓝", "green": "绿", "yellow": "黄", "red": "红",
+    COLOR_LABELS = {"blue": "蓝", "green": "绿", "yellow": "黄", "red": "橙",
                     "purple": "紫", "rainbow": "彩"}
     MAX_REFRESH_LIMIT = 50
 
@@ -220,6 +220,8 @@ def catalog_pixmap(color: str, name: str, size: int = 26) -> QPixmap | None:
     if key in _ICONS:
         return _ICONS[key]
     path = CATALOG_ICON_DIR / f"{color}_{name}.png"
+    if not path.is_file():
+        path = CATALOG_ICON_DIR / f"{color}_{name}(Lv.95-100).png"
     img = _read_bgr(path)
     if img is None or img.size == 0:
         _ICONS[key] = None
@@ -237,52 +239,96 @@ def catalog_pixmap(color: str, name: str, size: int = 26) -> QPixmap | None:
 
 
 class RewardTree(QTreeWidget):
-    """奖励树：只允许**同一门内排序**，禁止「拖成别的奖励的子项」和跨门。
-
-    2026-12-13 用户实测：想调蓝门里的顺序，结果「原始芯片箱」直接变成
-    「Union装备品级润滑剂」的子选项 —— QTreeWidget 的内部移动在拖到某一项
-    正中央时默认「设为它的子项」，而且走的是 insert/remove，不触发 rowsMoved
-    （所以之前的事后校验根本收不到信号）。
-    这里在 dragMoveEvent 里同步算出落点，只放行「同门内、落在项的上下边缘」，
-    并把非法落点设为 IgnoreAction（光标显示禁止），drop 时再核一次。
-    """
+    """用独立拖动和显式插入替代树控件默认的父子节点移动。"""
 
     dropped = Signal()
+    _dragged = None
+    _line = None
 
-    def dragMoveEvent(self, event):  # noqa: N802
-        ok = self._check(event)
-        if not ok:
-            event.setDropAction(Qt.IgnoreAction)
-        super().dragMoveEvent(event)
-        if not ok:
-            event.setDropAction(Qt.IgnoreAction)
+    def startDrag(self, actions):
+        item = self.currentItem()
+        if not item or not item.parent():
+            return
+        self._dragged = item
+        drag = QDrag(self)
+        data = QMimeData()
+        data.setData("application/x-anna-reward", b"1")
+        drag.setMimeData(data)
+        drag.setPixmap(self.viewport().grab(self.visualItemRect(item)))
+        try:
+            drag.exec(Qt.MoveAction)
+        finally:
+            self._dragged = None
+            self._indicator(None)
 
-    def dropEvent(self, event):  # noqa: N802
-        if not self._check(event):
+    def _indicator(self, y):
+        self._line = y
+        self.viewport().update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self._line is not None:
+            painter = QPainter(self.viewport())
+            painter.setPen(QPen(QColor(C["accent"]), 3))
+            painter.drawLine(20, self._line, self.viewport().width()-5, self._line)
+            painter.end()
+
+    def dragEnterEvent(self, event):
+        if event.source() is self and self._dragged is not None:
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def _destination(self, pos):
+        item = self._dragged
+        # 整行包括图标、文字、优先级列和两侧留白均可落下。
+        target = self.itemAt(pos)
+        if item is None or target is None or not item.parent() or target.parent() is not item.parent():
+            return None
+        rect = self.visualItemRect(target)
+        below = pos.y() >= rect.center().y()
+        return (item.parent().indexOfChild(target) + int(below),
+                rect.bottom() if below else rect.top())
+
+    def dragMoveEvent(self, event):
+        pos = event.position().toPoint()
+        if event.source() is self:
+            bar = self.verticalScrollBar()
+            if pos.y() < 18 or pos.y() > self.viewport().height()-18:
+                bar.setValue(bar.value() + (-1 if pos.y() < 18 else 1))
+            target = self._destination(pos)
+            if target:
+                self._indicator(target[1])
+                event.acceptProposedAction()
+                return
+        self._indicator(None)
+        event.ignore()
+
+    def dragLeaveEvent(self, event):
+        self._indicator(None)
+        event.accept()
+
+    def dropEvent(self, event):
+        self._indicator(None)
+        target = self._destination(event.position().toPoint()) if event.source() is self else None
+        if target is None:
             event.ignore()
             return
-        super().dropEvent(event)
-        self.dropped.emit()
+        item = self._dragged
+        parent = item.parent()
+        old = parent.indexOfChild(item)
+        dest = target[0] - int(target[0] > old)
+        if old != dest:
+            parent.takeChild(old)
+            parent.insertChild(dest, item)
+            self.setCurrentItem(item)
+            self.dropped.emit()
+        event.acceptProposedAction()
 
-    def _check(self, event) -> bool:
-        """拖放是否合法：同门内、落在奖励项的上下边缘（纯排序）。"""
-        drag = self.currentItem()
-        if drag is None or drag.parent() is None:
-            return False                            # 门节点不许拖
-        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
-        target = self.itemAt(pos)
-        if target is None or target.parent() is None:
-            return False                            # 空白/门行 = 变顶层或加入门
-        if target.parent() is not drag.parent():
-            return False                            # 跨门
-        rect = self.visualItemRect(target)
-        if not rect.contains(pos):
-            return False
-        # 上半 = AboveItem，下半 = BelowItem；中间带（含首尾 20%）算 OnItem = 变子项
-        top_band = rect.top() + rect.height() * 0.2
-        bot_band = rect.bottom() - rect.height() * 0.2
-        return pos.y() <= top_band or pos.y() >= bot_band
 
+def gate_icon(color):
+    """从玩家提供的六色门截图提取的透明图标。"""
+    return QIcon(str(WORKSPACE / "poc" / "assets" / "ui" / f"gate_{color}.png"))
 
 
 class ColorChip(QWidget):
@@ -361,7 +407,7 @@ class GateFilterPanel(QWidget):
         self.cfg_path = Path(cfg_path) if cfg_path else CFG_PATH
         self._names = reward_names()
         self._groups: dict[str, QTreeWidgetItem] = {}
-        self._items: dict[str, QTreeWidgetItem] = {}
+        self._items: dict[tuple[str, str], QTreeWidgetItem] = {}
         self._color_rows: dict[str, ColorRow] = {}
         self._suspend = False
         self._dirty = False
@@ -400,29 +446,30 @@ class GateFilterPanel(QWidget):
 
     def _build_refresh_card(self) -> QWidget:
         card, lay = self._card("刷新策略")
-
         row = QHBoxLayout()
-        row.setSpacing(8)
-        row.addWidget(W.label("最多刷新次数", FS_SMALL, C["text_2"]))
-        self.sp_max_refresh = W.SpinBox()   # 用 W.SpinBox：滚轮不聚焦时不会误改
+        row.addWidget(W.label("最多刷新", FS_SMALL, C["text_2"]))
+        self.sp_max_refresh = W.SpinBox()
         self.sp_max_refresh.setRange(0, MAX_REFRESH_LIMIT)
-        self.sp_max_refresh.setFixedWidth(92)
+        self.sp_max_refresh.setSuffix(" 次")
+        self.sp_max_refresh.setFixedWidth(85)
         self.sp_max_refresh.valueChanged.connect(self._touch)
         row.addWidget(self.sp_max_refresh)
-        row.addStretch(1)
-        lay.addLayout(row)
-
-        # 领奖次数：每天恢复 3、上限 6。次数还没降到 3 时换号会亏次数，
-        # 所以给一个「刷不到满意的就随便打几把把次数耗到 3」的开关。
+        row.addStretch()
         self.chk_burn = W.RoundCheck(False)
-        self.chk_burn.toggled.connect(lambda _v: self._touch())
-        burn_row = QHBoxLayout()
-        burn_row.setSpacing(8)
-        burn_row.addWidget(self.chk_burn)
-        burn_row.addWidget(W.label("刷不到满意的：随便打几把，把领奖次数降到 3 再换号",
-                                   FS_SMALL, C["text_2"]))
-        burn_row.addStretch(1)
-        lay.addLayout(burn_row)
+        self.sp_target = W.SpinBox()
+        self.sp_target.setRange(0, 6)
+        self.sp_target.setSuffix(" 次")
+        self.sp_target.setFixedWidth(76)
+        self.sp_target.valueChanged.connect(self._touch)
+        self.chk_burn.toggled.connect(self.sp_target.setEnabled)
+        self.chk_burn.toggled.connect(self._touch)
+        row.addWidget(self.chk_burn)
+        row.addWidget(W.label("未命中时打到剩", FS_SMALL, C["text_2"]))
+        row.addWidget(self.sp_target)
+        hint = "刷新用尽仍未命中时，改打任意副本，剩余奖励次数达到目标就换号。关闭则直接换号。"
+        self.chk_burn.setToolTip(hint)
+        self.sp_target.setToolTip(hint)
+        lay.addLayout(row)
         return card
 
     def _build_color_card(self) -> QWidget:
@@ -461,23 +508,50 @@ class GateFilterPanel(QWidget):
 
     def _build_reward_card(self) -> QWidget:
         """奖励筛选：按颜色分组，勾选即接受，**拖动排序 = 优先级**（越上面越优先）。"""
-        card, lay = self._card("奖励筛选", "勾上 = 接；拖着排 = 优先级，越上面越优先")
+        card, lay = self._card("奖励优先级", "先看门色 · 同色内拖动排序")
+        bar = QHBoxLayout()
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("搜索奖励或门色")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self._apply_search)
+        bar.addWidget(self.search, 1)
+        self.only_checked = QPushButton("已选")
+        self.only_checked.setCheckable(True)
+        self.only_checked.setStyleSheet("QPushButton:checked {background:#ddf6ec;color:#007951;}")
+        self.only_checked.toggled.connect(lambda _: self._apply_search(self.search.text()))
+        bar.addWidget(self.only_checked)
+        for text, tip, fn in (("↑","提高优先级",lambda: self._move_selected(-1)),
+                              ("↓","降低优先级",lambda: self._move_selected(1)),
+                              ("×","清空奖励限制，保留门色",self._clear_rewards)):
+            btn = QPushButton(text)
+            btn.setFixedSize(34, 28)
+            btn.setToolTip(tip)
+            btn.clicked.connect(fn)
+            bar.addWidget(btn)
+        lay.addLayout(bar)
 
         self.tree = RewardTree()
         self.tree.setHeaderHidden(True)
-        self.tree.setColumnCount(1)
-        self.tree.setFixedHeight(320)
+        self.tree.setColumnCount(2)
+        self.tree.header().setStretchLastSection(False)
+        self.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.tree.header().setSectionResizeMode(1, QHeaderView.Fixed)
+        self.tree.setColumnWidth(1, 74)
+        self.tree.setIconSize(QSize(26, 26))
+        self.tree.setIndentation(17)
+        self.tree.setAlternatingRowColors(True)
+        self.tree.setFixedHeight(234)
         self.tree.setSelectionMode(QAbstractItemView.SingleSelection)
         # 拖动排序：**只在同一颜色门内、且只能落在同门奖励之间**。
         # 2026-12-13 用户实测「拖动后原始芯片箱变成了润滑剂的子选项」——
         # 根因是 QTreeWidget 默认把「拖到某一项上」当成设为子项，
         # 且内部移动不发 rowsMoved，事后校验收不到。现在由 RewardTree.dropEvent
         # 在模型改动**之前**拒绝不合法的落点。
-        self.tree.setDragDropMode(QAbstractItemView.InternalMove)
+        self.tree.setDragDropMode(QAbstractItemView.DragDrop)
         self.tree.setDefaultDropAction(Qt.MoveAction)
         self.tree.setDragEnabled(True)
         self.tree.setAcceptDrops(True)
-        self.tree.setDropIndicatorShown(True)
+        self.tree.setDropIndicatorShown(False)
         self.tree.setStyleSheet(
             f"QTreeWidget {{ background: {C['bg_sub']}; border: 1px solid {C['border']}; "
             f"border-radius: 8px; padding: 2px; }}"
@@ -490,7 +564,41 @@ class GateFilterPanel(QWidget):
         self._build_tree()
         self._layout_before = self._layout_state()
         lay.addWidget(self.tree)
+        self.lbl_reward_count = W.label("", FS_SMALL, C["text_muted"])
+        lay.addWidget(self.lbl_reward_count)
         return card
+
+    def _move_selected(self, delta):
+        item = self.tree.currentItem()
+        if not item or not item.parent():
+            return
+        parent = item.parent()
+        old = parent.indexOfChild(item)
+        dest = old + delta
+        while 0 <= dest < parent.childCount() and parent.child(dest).isHidden():
+            dest += delta
+        if 0 <= dest < parent.childCount():
+            parent.takeChild(old)
+            parent.insertChild(dest, item)
+            self.tree.setCurrentItem(item)
+            self._on_tree_moved()
+
+    def _ranks(self):
+        blocked = self.tree.blockSignals(True)
+        try:
+            for color, parent in self._groups.items():
+                index = 0
+                for j in range(parent.childCount()):
+                    item = parent.child(j)
+                    on = item.checkState(0) == Qt.Checked
+                    index += int(on)
+                    item.setText(1, f"#{index:02}" if on else "")
+                    item.setForeground(1, QColor(C["accent_text"]))
+                parent.setText(1, f"{index} / {parent.childCount()}" if parent.checkState(0) == Qt.Checked else "已跳过")
+                parent.setForeground(1, QColor(C["text_muted"]))
+        finally:
+            self.tree.blockSignals(blocked)
+
 
     def _layout_state(self) -> dict:
         """当前树的「骨架」：每行属于哪个门、门顺序。
@@ -532,6 +640,7 @@ class GateFilterPanel(QWidget):
             self._touch()
             return
         self._layout_before = now
+        self._ranks()
         self._touch()
 
     def _rebuild_from_snapshot(self, snap: dict) -> None:
@@ -572,6 +681,7 @@ class GateFilterPanel(QWidget):
         finally:
             self._suspend = False
         self._layout_before = self._layout_state()
+        self._ranks()
 
     def _build_footer(self) -> QHBoxLayout:
         row = QHBoxLayout()
@@ -582,7 +692,8 @@ class GateFilterPanel(QWidget):
                 ("重新载入", self._on_reload, "ghost"),
                 ("恢复默认", self._on_reset, "ghost"),
                 ("保存筛选", self.save, "primary")):
-            btn = QPushButton(text)
+            btn = QPushButton({"重新载入":"↻","恢复默认":"↺","保存筛选":"保存"}[text])
+            btn.setToolTip(text)
             btn.setProperty("class", cls)
             if cls == "primary":
                 btn.setFixedHeight(30)
@@ -613,7 +724,8 @@ class GateFilterPanel(QWidget):
             items = tiers.get(color) or []
             parent = QTreeWidgetItem(self.tree)
             label = COLOR_LABELS.get(color, color)
-            parent.setText(0, f"{label}　{len(items)} 种" if items
+            parent.setIcon(0, gate_icon(color))
+            parent.setText(0, f"{label}门" if items
                            else f"{label}　（没样本，只按颜色接）")
             font = parent.font(0)
             font.setBold(True)
@@ -639,7 +751,8 @@ class GateFilterPanel(QWidget):
                     continue
                 qty = it.get("qty")
                 child = QTreeWidgetItem(parent)
-                child.setText(0, f"{name}　×{qty}" if qty else name)
+                display = name + (" (Lv.95-100)" if name in ("欧米伽重铸均衡器", "灿烂重铸零件") else "")
+                child.setText(0, f"{display}　×{qty}" if qty else display)
                 child.setForeground(0, QColor(C["text"]))
                 # 图标优先用**人工扣的图标包**（干净、全），没有再退回游戏内截图
                 pix = catalog_pixmap(color, name, 26)
@@ -649,9 +762,9 @@ class GateFilterPanel(QWidget):
                     child.setIcon(0, QIcon(pix))
                 child.setToolTip(0, f"{name}　出现 {it.get('count', 0)} 次")
                 child.setData(0, Qt.UserRole, name)
-                child.setFlags(child.flags() | Qt.ItemIsUserCheckable)
+                child.setFlags((child.flags() | Qt.ItemIsUserCheckable) & ~Qt.ItemIsDropEnabled)
                 child.setCheckState(0, Qt.Unchecked)
-                self._items[name] = child
+                self._items[color, name] = child
         self.tree.blockSignals(False)
 
     def _apply_search(self, text: str) -> None:
@@ -662,10 +775,13 @@ class GateFilterPanel(QWidget):
                 child = parent.child(i)
                 name = child.data(0, Qt.UserRole) or ""
                 match = (not text) or (text in str(name).lower()) or (text in group.lower())
+                match = match or text in COLOR_LABELS.get(group, "")
+                if self.only_checked.isChecked():
+                    match = match and child.checkState(0) == Qt.Checked
                 child.setHidden(not match)
                 visible += int(match)
             parent.setHidden(visible == 0)
-            if text and visible:
+            if (text or self.only_checked.isChecked()) and visible:
                 parent.setExpanded(True)
 
     def _on_item_changed(self, item: QTreeWidgetItem, _col: int) -> None:
@@ -687,7 +803,7 @@ class GateFilterPanel(QWidget):
 
     def _item_icon(self, name: str):
         """从奖励树里拿这个名字对应的图标。"""
-        node = self._items.get(name)
+        node = next((it for (_, n), it in self._items.items() if n == name), None)
         return None if node is None else node.icon(0)
 
     def _reward_label(self, name: str) -> str:
@@ -728,6 +844,9 @@ class GateFilterPanel(QWidget):
         self._suspend = True
         self.sp_max_refresh.setValue(int(cfg.get("max_refresh", 10)))
         self.chk_burn.setChecked(bool(cfg.get("burn_to_three")))
+        self.sp_target.setValue(cfg.get("burn_target", 3))
+        self.sp_target.setEnabled(self.chk_burn.isChecked())
+        self._reject = cfg.get("reject_rewards", [])
 
         accepted = set(cfg.get("accept_colors") or [])
         # 颜色档的勾选在树的顶层节点上（2026-12-12 把独立的颜色卡片并进来了）
@@ -735,8 +854,10 @@ class GateFilterPanel(QWidget):
             parent.setCheckState(0, Qt.Checked if color in accepted else Qt.Unchecked)
 
         wanted = set(cfg.get("accept_rewards") or [])
-        for name, item in self._items.items():
-            item.setCheckState(0, Qt.Checked if name in wanted else Qt.Unchecked)
+        self._by_color = cfg.get("rewards_by_color", {})
+        for (color, name), item in self._items.items():
+            allowed = self._by_color.get(color, wanted)
+            item.setCheckState(0, Qt.Checked if name in allowed else Qt.Unchecked)
 
         # 顺序 = 优先级：按配置里的 color_priority / reward_priority 把树重排一遍
         self._apply_priority_order(cfg.get("color_priority") or list(COLORS),
@@ -746,16 +867,23 @@ class GateFilterPanel(QWidget):
 
         self._refresh_color_count()
         self._refresh_reward_count()
+        first = next((c for c in self._color_priority() if c in accepted), None)
+        if first and not self.search.text() and not self.only_checked.isChecked():
+            self._groups[first].setExpanded(True)
 
     def config(self) -> dict:
-        checked = [n for n, it in self._items.items()
-                   if it.checkState(0) == Qt.Checked]
+        selected = {}
+        for color, group in self._groups.items():
+            selected[color] = [group.child(i).data(0, Qt.UserRole) for i in range(group.childCount())
+                               if group.child(i).checkState(0) == Qt.Checked]
         return normalize({
             "max_refresh": int(self.sp_max_refresh.value()),
             "accept_colors": [c for c in COLORS
                               if c in self._groups
                               and self._groups[c].checkState(0) == Qt.Checked],
-            "accept_rewards": checked,
+            "rewards_by_color": selected,
+            "reject_rewards": self._reject,
+            "burn_target": self.sp_target.value(),
             "color_priority": self._color_priority(),
             "reward_priority": self._reward_priority(),
             "burn_to_three": bool(self.chk_burn.isChecked()),
@@ -799,8 +927,8 @@ class GateFilterPanel(QWidget):
             if cur != idx and 0 <= idx <= self.tree.topLevelItemCount():
                 self.tree.takeTopLevelItem(cur)
                 self.tree.insertTopLevelItem(idx, parent)
-        rorder = [str(r) for r in rewards]
         for color in COLORS:
+            rorder = self._by_color.get(color, rewards)
             parent = self._groups.get(color)
             if parent is None or parent.childCount() == 0:
                 continue
@@ -908,12 +1036,14 @@ class GateFilterPanel(QWidget):
             f'font-family: "{FONT}"; font-size: {FS_SMALL}px; color: {color};')
 
     def _refresh_reward_count(self) -> None:
+        self._ranks()
+        self._apply_search(self.search.text())
         n = sum(1 for it in self._items.values() if it.checkState(0) == Qt.Checked)
         lbl = getattr(self, "lbl_reward_count", None)
         if lbl is None:       # 那个小标签在 2026-12-12 的精简里删掉了
             return
         if n:
-            text = f"勾了 {n} 个奖励（必须命中其中之一）"
+            text = f"已选 {n} 项 · 只接勾选门色中命中的奖励"
             color = C["text_2"]
         else:
             text = f"未勾奖励 = 不筛奖励（共 {len(self._items)} 个可选）"

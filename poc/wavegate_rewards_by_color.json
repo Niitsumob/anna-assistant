@@ -125,10 +125,28 @@
       "icon": "yellow_普通强化燃料.png"
     },
     {
+      "name": "铂金驱动器",
+      "count": 0,
+      "qty": 1,
+      "icon": ""
+    },
+    {
+      "name": "高级PNA成长激活剂",
+      "count": 0,
+      "qty": 100,
+      "icon": ""
+    },
+    {
       "name": "常见超能纤维",
       "count": 3,
       "qty": 200,
       "icon": "yellow_常见超能纤维.png"
+    },
+    {
+      "name": "灿烂超能纤维",
+      "count": 0,
+      "qty": 30,
+      "icon": ""
     }
   ],
   "red": [
@@ -161,12 +179,6 @@
       "count": 6,
       "qty": 1,
       "icon": "red_强化槽类型变更工具.png"
-    },
-    {
-      "name": "灿烂超能纤维",
-      "count": 0,
-      "qty": 30,
-      "icon": ""
     },
     {
       "name": "灿烂之时装重铸零件",

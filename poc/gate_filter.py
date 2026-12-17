@@ -40,7 +40,7 @@ CONFIG_PATH = POC_DIR / "wavegate_filter.json"
 COLORS = ("blue", "green", "yellow", "red", "purple", "rainbow")
 COLOR_LABELS = {
     "blue": "蓝", "green": "绿", "yellow": "黄",
-    "red": "红", "purple": "紫", "rainbow": "彩", "?": "?",
+    "red": "橙", "purple": "紫", "rainbow": "彩", "?": "?",
 }
 
 DEFAULT_CFG: dict = {
@@ -85,9 +85,12 @@ def normalize(cfg: dict | None) -> dict:
     else:
         out["reject_rewards"] = list(DEFAULT_CFG["reject_rewards"])
 
-    # 领奖次数：每天恢复 3、上限 6。次数还没降到 3 就换号会亏次数，
-    # 所以给一个「刷不到满意的就随便打几把把次数耗到 3」的开关。
+    # 旧版开关沿用，剩余次数单独配置。
     out["burn_to_three"] = bool(cfg.get("burn_to_three", False))
+    try:
+        out["burn_target"] = max(0, min(6, int(cfg.get("burn_target", 3))))
+    except (TypeError, ValueError, OverflowError):
+        out["burn_target"] = 3
 
     prio = cfg.get("color_priority")
     if not isinstance(prio, (list, tuple)):
@@ -104,6 +107,16 @@ def normalize(cfg: dict | None) -> dict:
     out["color_priority"] = seen
 
     out["reward_priority"] = _str_list(cfg.get("reward_priority"))
+    by_color = cfg.get("rewards_by_color")
+    if isinstance(by_color, dict):
+        out["rewards_by_color"] = {c: _str_list(by_color.get(c)) for c in COLORS}
+        # 旧分色预设保留纤维的勾选状态，跟随奖励迁移到黄门。
+        tiers = out["rewards_by_color"]
+        if "灿烂超能纤维" in tiers["red"]:
+            tiers["red"].remove("灿烂超能纤维")
+            if "灿烂超能纤维" not in tiers["yellow"]:
+                tiers["yellow"].append("灿烂超能纤维")
+        out["accept_rewards"] = _str_list([n for c in seen for n in out["rewards_by_color"][c]])
     return out
 
 
@@ -210,7 +223,8 @@ def filter_nodes(nodes, cfg: dict) -> tuple[list[dict], list[tuple[dict, str]]]:
                 # 认不出就不打会白白缺资源）。未知只记一笔，不影响进本。
                 kept.append(nd)
                 continue
-            hits = [r for r in accept_rewards if r in rewards]
+            allowed = cfg.get("rewards_by_color", {}).get(color, accept_rewards)
+            hits = [r for r in allowed if r in rewards]
             if not hits:
                 dropped.append((nd, "奖励不在勾选范围内"))
                 continue
@@ -224,7 +238,7 @@ def rank(nodes, cfg: dict) -> list[dict]:
     reward_priority = cfg.get("reward_priority") or []
     return sorted(nodes, key=lambda nd: (
         _color_rank(nd.get("color", "?"), priority),
-        _reward_rank(nd, reward_priority),
+        _reward_rank(nd, cfg.get("rewards_by_color", {}).get(nd.get("color"), reward_priority)),
     ))
 
 
@@ -256,11 +270,11 @@ def choose(nodes, cfg: dict | None = None, refreshes_used: int = 0) -> dict:
         prio = cfg.get("color_priority") or []
         reasons.append(f"颜色优先级第 {_color_rank(best.get('color'), prio) + 1}"
                        f"（{COLOR_LABELS.get(best.get('color'), best.get('color'))}）")
-        if cfg.get("reward_priority"):
-            rk = _reward_rank(best, cfg["reward_priority"])
-            if rk < len(cfg["reward_priority"]):
-                reasons.append(f"命中奖励优先级第 {rk + 1}（"
-                               f"{cfg['reward_priority'][rk]}）")
+        rewards = cfg.get("rewards_by_color", {}).get(best["color"], cfg.get("reward_priority", []))
+        if rewards:
+            rk = _reward_rank(best, rewards)
+            if rk < len(rewards):
+                reasons.append(f"命中奖励优先级第 {rk + 1}（{rewards[rk]}）")
         return {
             "action": "enter",
             "node": best,
@@ -278,7 +292,7 @@ def choose(nodes, cfg: dict | None = None, refreshes_used: int = 0) -> dict:
         return {"action": "refresh", "node": None,
                 "reason": f"{why}，刷新 {used + 1}/{max_refresh}",
                 "ranked": [], "dropped": dropped}
-    return {"action": "stop", "node": None,
+    return {"action": "stop", "node": None, "exhausted": True,
             "reason": f"{why}，刷新次数已用完（{used}/{max_refresh}）",
             "ranked": [], "dropped": dropped}
 
@@ -385,7 +399,7 @@ def filter_gate(ctrl, cfg: dict | None = None, verbose: bool = True,
                 counter["used"] = used
             continue
 
-        info.update(reason=dec["reason"], refreshes=used,
+        info.update(reason=dec["reason"], refreshes=used, exhausted=dec.get("exhausted", False),
                     elapsed=round(time.time() - t0, 2))
         return False, None, info
 

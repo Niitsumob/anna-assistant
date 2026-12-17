@@ -32,7 +32,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-# 默认参数（界面里都能改，存在 skill_groups.json 的 loop.stuck）
+# 默认参数（界面里都能改，存在 当前角色配置 的 loop.stuck）
 DEFAULTS = {
     "enabled": True,
     "metric": "median",   # 数值标度标记；不带这个字段的老配置直接忽略重来

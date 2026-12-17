@@ -1,6 +1,6 @@
 """技能组可视化编辑器。
 
-双击打开就能用，改完点「保存」直接写回 `poc/skill_groups.json`，
+双击打开就能用，改完点「保存」直接写回 `poc/skills/<角色名>.json`，
 机器人下次跑就是新配置。
 
 能改的东西：
@@ -23,10 +23,11 @@ from pathlib import Path
 from tkinter import messagebox, ttk
 
 ROOT = Path(__file__).resolve().parent.parent
-CONFIG = ROOT / "poc" / "skill_groups.json"
+CONFIG = ROOT / "poc" / "skills" / "塞特.json"
 
 sys.path.insert(0, str(ROOT / "poc"))
 try:
+    import skill_presets
     from skill_groups import DIR_KEYS, VK, validate  # noqa: E402
 except ImportError:  # 编辑器单独跑时兜底
     VK = {}
@@ -225,7 +226,7 @@ class Editor(tk.Tk):
             messagebox.showerror("找不到文件", str(path))
             return
         try:
-            self.cfg = json.loads(path.read_text(encoding="utf-8"))
+            self.cfg = skill_presets.unpack(json.loads(path.read_text(encoding="utf-8")))
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror("读取失败", str(exc))
             return
@@ -275,7 +276,7 @@ class Editor(tk.Tk):
                 return
 
         path = Path(self.path_var.get())
-        path.write_text(json.dumps(self.cfg, ensure_ascii=False, indent=4),
+        path.write_text(json.dumps(skill_presets.pack(self.cfg), ensure_ascii=False, indent=4),
                         encoding="utf-8")
         self.dirty = False
         self.status.config(text=f"已保存到 {path.name}")

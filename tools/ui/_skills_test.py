@@ -24,33 +24,34 @@ from tools.ui import skills as S  # noqa: E402
 def main() -> int:
     app = QApplication(sys.argv)
     tmp = Path(sys.argv[1])
-    shutil.copy(S.CONFIG, tmp)
+    tmp.write_text(json.dumps({
+        "damage": {"steps": ["Q", "W"], "gap": 0.25},
+        "open_buff": {"enabled": True, "steps": ["A"]},
+        "loop": {"attack_cycle": ["damage"]},
+    }), encoding="utf-8")
 
     model = S.SkillModel(tmp)
     groups = S.SkillGroupEditor(model)
     order = S.SkillOrderEditor(model)
     app.processEvents()
     print(f"组数={groups.group_list.count()}  当前={groups.current}")
-    assert groups.group_list.count() == 8, "应该载入 8 个组"
+    assert groups.group_list.count() == 2
     assert groups.cfg is order.cfg is model.cfg, "两个视图必须共用同一份 cfg"
 
     # 1) 选中一个组，参数应跟着变
     groups._select("damage")
     app.processEvents()
-    print(f"damage: gap={groups.sp_gap.value()} cd={groups.sp_cd.value()} "
-          f"hold={groups.chk_hold.isChecked()} 步数={groups.step_list.count()}")
     assert groups.current == "damage"
-    assert groups.step_list.count() == 9
+    assert groups.step_list.count() == 2
 
-    # 2) 组内间隔在组列、组间间隔在释放顺序 —— 改完都进同一份 cfg，且都是脏的
-    groups.sp_gap.setValue(0.25)
-    order.sp_group_gap.setValue(0.15)
+    # 2) 组间间隔改动不覆盖已有组内间隔
+    groups.speed.spins[1].setValue(0.15)
     app.processEvents()
     print(f"dirty={model.dirty}  gap={model.cfg['damage']['gap']} "
-          f"group_gap={model.cfg['loop']['group_gap']}")
+          f"standard={model.cfg['_seconds'][1]}")
     assert model.dirty
     assert abs(model.cfg["damage"]["gap"] - 0.25) < 1e-9
-    assert abs(model.cfg["loop"]["group_gap"] - 0.15) < 1e-9
+    assert abs(model.cfg["_seconds"][1] - 0.15) < 1e-9
 
     # 3) 按键顺序：上移 / 下移
     groups.step_list.setCurrentRow(0)
@@ -75,12 +76,12 @@ def main() -> int:
     # 5) 保存并回读：两份改动（组内的 gap、组间的 group_gap）一起落盘
     ok = model.save()
     print(f"保存={ok}")
-    cfg = json.loads(tmp.read_text(encoding="utf-8"))
-    print(f"damage.gap={cfg['damage']['gap']} group_gap={cfg['loop']['group_gap']} "
+    cfg = S.presets.unpack(json.loads(tmp.read_text(encoding="utf-8")))
+    print(f"damage.gap={cfg['damage']['gap']} standard={cfg['_seconds'][1]} "
           f"attack_cycle={cfg['loop']['attack_cycle']}")
     assert ok
     assert abs(cfg["damage"]["gap"] - 0.25) < 1e-9
-    assert abs(cfg["loop"]["group_gap"] - 0.15) < 1e-9
+    assert abs(cfg["_seconds"][1] - 0.15) < 1e-9
     assert "burst" in cfg["loop"]["attack_cycle"]
     assert not model.dirty
 
@@ -92,35 +93,37 @@ def main() -> int:
     problems = SG.validate(tmp)
     print(f"校验问题={problems}")
     cfg2 = SG.load_config(tmp)
-    print(f"group_gap={cfg2['loop']['group_gap']} "
+    print(f"standard={cfg2['_seconds'][1]} "
           f"enabled={cfg2['open_buff'].get('enabled')}")
 
     class FakeCtrl:  # GroupRunner 只要有个 ctrl 占位，group_gap 不碰键
         pass
 
     r = SG.GroupRunner(FakeCtrl(), cfg2)
-    print(f"runner.group_gap={r.group_gap}  open_buff={r.open_buff_name()}")
-    assert abs(r.group_gap - 0.15) < 1e-6
+    print(f"runner.standard={r.cfg['_seconds'][1]}  open_buff={r.open_buff_name()}")
+    assert abs(r.cfg['_seconds'][1] - 0.15) < 1e-6
     assert r.open_buff_name() == "open_buff"
     assert not problems, problems
 
-    # 7) 每角色技能组：切到「不存在的角色文件」→ 从通用那份复制、但不落盘、也不算脏
+    # 7) 每角色技能组：切到「不存在的角色文件」→ 空配置、不落盘、也不算脏
     char_dir = tmp.parent / "closers_skill_test_char"
     if char_dir.exists():
         shutil.rmtree(char_dir, ignore_errors=True)
     char_dir.mkdir(parents=True, exist_ok=True)
     target = char_dir / "某角色.json"
-    ok = model.switch_to(target, ask=False, seed_from=tmp)
+    ok = model.switch_to(target, ask=False)
     print(f"切到角色配置={ok} 路径={model.path.name} seeded={model.seeded} "
           f"dirty={model.dirty} 文件存在={target.exists()}")
     assert ok and model.path == target and model.seeded
     assert not model.dirty, "只是切过去看一眼，不能算未保存改动"
     assert not target.exists(), "还没保存就不该凭空建文件"
-    # 内容应该就是从通用那份复制的
-    assert model.cfg["damage"]["gap"] == cfg["damage"]["gap"]
+    assert not model.group_names()
+    assert not groups.step_list.count() and not order.attack_list.count()
 
-    # 8) 改一点再保存 → 文件才被建出来，目录不存在也会自动建
-    model.cfg["damage"]["gap"] = 0.31
+    # 8) 首次为该角色建组并保存
+    model.cfg["damage"] = {"steps": ["R"], "gap": 0.31}
+    model.cfg["loop"]["attack_cycle"] = ["damage"]
+    model.reloaded.emit()
     model.mark_dirty()
     saved = model.save()
     print(f"保存到角色配置={saved} 文件存在={target.exists()}")
@@ -129,7 +132,7 @@ def main() -> int:
     assert abs(again["damage"]["gap"] - 0.31) < 1e-9
     assert not model.seeded and not model.dirty
 
-    # 9) 有脏改动 + 不确认 → 切不走（保护改动）；清掉后能切回通用
+    # 9) 有脏改动 + 不确认 → 切不走（保护改动）；清掉后能切回原角色
     model.mark_dirty()
     blocked = not model.switch_to(tmp, ask=False)
     assert blocked, "有未保存改动时不应该悄悄切走"

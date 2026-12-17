@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout,
                                QProgressDialog, QPushButton, QSizeGrip,
                                QVBoxLayout, QWidget)
 
+from PySide6.QtWidgets import QStyle
 from . import characters as CHAR
 from . import self_update
 from . import tasks as T
@@ -56,11 +57,11 @@ HERE = Path(__file__).resolve().parent
 # 源码版：仍然放在 tools/ui/ 下（跟原来一致）
 CONFIG_PATH = (HERE / "ui_config.json") if not getattr(sys, "frozen", False) \
     else (USER_ROOT / "poc" / "ui_config.json")
-SKILL_CFG = USER_ROOT / "poc" / "skill_groups.json"
+SKILL_CFG = per_char_path(next(iter(CHAR.all_names()), "塞特"))
 OUT_DIR = USER_ROOT / "poc" / "out"
 
 APP_NAME = "安娜小助手"
-APP_VERSION = "v1.2.9"
+APP_VERSION = "v1.3.1"
 LOGO_ICO = WORKSPACE / "poc" / "assets" / "ui" / "logo.ico"
 #: 更新源仓库（"owner/repo"）。发布时填上，用户启动就会收到新版本提示。
 APP_REPO = UPDATE_REPO
@@ -354,7 +355,7 @@ class MainWindow(QWidget):
         self._park.hide()
         self._reward_open = False
         self._chars_open = False         # 角色折叠头默认收起（列表太长）
-        self._order_open = False         # 释放顺序也默认收起（2026-12-12）
+        self._order_open = True
         self._gate_open = False          # 波动门筛选也默认收起
         self._t0 = 0.0
         self.hotkey: GlobalHotkey | None = None
@@ -467,7 +468,7 @@ class MainWindow(QWidget):
         self._manual_check = False
         if hasattr(self, "btn_check_update"):
             self.btn_check_update.setEnabled(True)
-            self.btn_check_update.setText("检查更新")
+            self.btn_check_update.setText("")
         status = getattr(result, "status", "error")
         if manual:
             if status == "latest":
@@ -508,7 +509,7 @@ class MainWindow(QWidget):
         # 手动检查时按钮已恢复，这里不要再弹一次「检查中」
         if hasattr(self, "btn_check_update"):
             self.btn_check_update.setEnabled(True)
-            self.btn_check_update.setText("检查更新")
+            self.btn_check_update.setText("")
         self.log.append_line(f"[更新] 有新版本 {version}（当前 {APP_VERSION}）")
         if not zip_url:
             # 发布没传 zip：只能打开下载页
@@ -662,7 +663,7 @@ class MainWindow(QWidget):
     # ------------------------------------------------------------ 配置文件监听
 
     def _skill_cfg_mtime(self) -> float:
-        """看的是**当前正在编辑的那个文件**（通用或某个角色），不是写死的通用那份。"""
+        """只检查正在编辑的角色配置。"""
         try:
             return self.skill_model.path.stat().st_mtime
         except OSError:
@@ -748,13 +749,15 @@ class MainWindow(QWidget):
         self.chk_all.toggled.connect(self._toggle_all)
         hb.addWidget(self.chk_all)
 
-        self.btn_expand = QPushButton("⇕  全部展开")
+        self.btn_expand = QPushButton("⇕")
+        self.btn_expand.setToolTip("全部展开")
         self.btn_expand.setProperty("class", "ghost")
         self.btn_expand.setCursor(Qt.PointingHandCursor)
         self.btn_expand.clicked.connect(self._toggle_expand_all)
         hb.addWidget(self.btn_expand)
 
-        self.btn_add = QPushButton("＋  添加任务")
+        self.btn_add = QPushButton("＋")
+        self.btn_add.setToolTip("添加任务")
         self.btn_add.setProperty("class", "ghost")
         self.btn_add.setCursor(Qt.PointingHandCursor)
         self.btn_add.clicked.connect(self._show_add_menu)
@@ -792,8 +795,7 @@ class MainWindow(QWidget):
     def _build_skill_column(self) -> QWidget:
         """「技能组」列：整列独立滚动，只放「组」相关的编辑。
 
-        顶部是「编辑对象」下拉：通用（`poc/skill_groups.json`）+ 16 个角色
-        （`poc/skills/<角色名>.json`）。换对象走 `SkillModel.switch_to()`，
+        选择角色时通过 SkillModel.switch_to() 切换独立配置。
         两个视图（这一列 + 波动门卡片里的释放顺序）会一起重新渲染。
         """
         host = QWidget()
@@ -806,13 +808,10 @@ class MainWindow(QWidget):
         bl = QHBoxLayout(bar)
         bl.setContentsMargins(12, 6, 12, 0)
         bl.setSpacing(8)
-        bl.addWidget(W.label("编辑对象", FS_SMALL, C["text_muted"]))
+        bl.addWidget(W.label("角色技能库", FS_BASE, bold=True))
         self.combo_skill = W.ComboBox()
         self.combo_skill.setFixedHeight(30)
-        self.combo_skill.setToolTip(
-            "通用 = poc/skill_groups.json（所有角色共用）\n"
-            "角色 = poc/skills/<角色名>.json（这个角色单独用，没建过就沿用通用那份）")
-        self.combo_skill.addItem("通用（所有角色共用）", str(SKILL_CFG))
+        self.combo_skill.setToolTip("每个角色独立保存技能组和释放顺序")
         for name in CHAR.all_names():
             self.combo_skill.addItem(name, str(per_char_path(name)))
         bl.addWidget(self.combo_skill, 1)
@@ -828,15 +827,14 @@ class MainWindow(QWidget):
 
         # 技能栏标定（键位全局一份，和角色无关）
         # 2026-12-14 用户要求：列里太窄放不下完整技能栏，改成「一个按钮 → 弹窗」。
-        cal_row = QHBoxLayout()
-        cal_row.setContentsMargins(12, 0, 12, 0)
-        self.btn_skillbar = QPushButton("技能栏标定…")
-        self.btn_skillbar.setFixedHeight(32)
+        self.btn_skillbar = QPushButton("⌨")
+        self.btn_skillbar.setFixedSize(42, 30)
         self.btn_skillbar.setToolTip(
             "打开技能栏标定窗口：把每一个格子绑定到什么键（所有角色通用，只需标一次）")
         self.btn_skillbar.clicked.connect(self._open_skillbar_dialog)
-        cal_row.addWidget(self.btn_skillbar, 1)
-        v.addLayout(cal_row)
+        bl.addWidget(self.btn_skillbar)
+        self.lbl_skill_target.hide()
+        self.combo_skill.setToolTip(self.lbl_skill_target.text())
 
         self.skill_scroll = W.ScrollList()
         self.skill_scroll.add(self.skills)
@@ -853,7 +851,7 @@ class MainWindow(QWidget):
         if idx != 0:
             self.skill_model.switch_to(
                 per_char_path(self.combo_skill.itemText(idx)),
-                ask=False, seed_from=SKILL_CFG, parent=self)
+                ask=False, parent=self)
         self.combo_skill.currentIndexChanged.connect(self._on_skill_target_changed)
         self.skill_model.dirtyChanged.connect(lambda _d: self._refresh_skill_dirty())
         self._refresh_skill_target()
@@ -871,10 +869,9 @@ class MainWindow(QWidget):
         if self.skill_model.seeded:
             self.lbl_skill_target.setText(
                 f"还没有这个角色的配置，保存后生成 {rel}")
-        elif name == SKILL_CFG.stem:
-            self.lbl_skill_target.setText(f"通用配置：{rel}")
         else:
             self.lbl_skill_target.setText(f"角色配置：{rel}")
+        self.combo_skill.setToolTip(self.lbl_skill_target.text())
         self._refresh_skill_dirty()
 
     def _refresh_skill_dirty(self) -> None:
@@ -895,7 +892,7 @@ class MainWindow(QWidget):
         if not data:
             return
         ok = self.skill_model.switch_to(
-            data, ask=True, seed_from=SKILL_CFG, parent=self)
+            data, ask=True, parent=self)
         if not ok:
             # 用户取消：把下拉拨回原来那项，别让界面显示的和实际编辑的不一致
             self.combo_skill.blockSignals(True)
@@ -1011,7 +1008,10 @@ class MainWindow(QWidget):
         self.btn_play.setCursor(Qt.PointingHandCursor)
         self.btn_play.clicked.connect(self._toggle_preview)
         row.addWidget(self.btn_play)
-        self.btn_save = QPushButton("保存截图")
+        self.btn_save = QPushButton()
+        self.btn_save.setAccessibleName("保存截图")
+        self.btn_save.setToolTip("保存截图")
+        self.btn_save.setIcon(self.style().standardIcon(QStyle.SP_DialogSaveButton))
         self.btn_save.setFixedHeight(28)
         self.btn_save.setCursor(Qt.PointingHandCursor)
         self.btn_save.clicked.connect(self._save_shot)
@@ -1029,19 +1029,28 @@ class MainWindow(QWidget):
 
         row = QHBoxLayout()
         row.setSpacing(6)
-        btn_clear = QPushButton("清空")
+        btn_clear = QPushButton()
+        btn_clear.setAccessibleName("清空")
+        btn_clear.setToolTip("清空")
+        btn_clear.setIcon(self.style().standardIcon(QStyle.SP_TrashIcon))
         btn_clear.setToolTip("清空窗口内容，保留输出目录中的任务日志")
         btn_clear.setProperty("class", "ghost")
         btn_clear.clicked.connect(self.log.clear)
         row.addWidget(btn_clear)
-        btn_open = QPushButton("打开输出目录")
-        btn_open.setToolTip("运行日志.log 保存带时间的任务记录，较早内容在 .1 和 .2 中")
+        btn_open = QPushButton()
+        btn_open.setAccessibleName("打开输出目录")
+        btn_open.setToolTip("打开输出目录")
+        btn_open.setIcon(self.style().standardIcon(QStyle.SP_DirOpenIcon))
+        btn_open.setToolTip("打开输出目录 · 运行日志.log 保存带时间的任务记录，较早内容在 .1 和 .2 中")
         btn_open.setProperty("class", "ghost")
         btn_open.clicked.connect(self._open_out_dir)
         row.addWidget(btn_open)
-        btn_update = QPushButton("检查更新")
+        btn_update = QPushButton()
+        btn_update.setAccessibleName("检查更新")
+        btn_update.setToolTip("检查更新")
+        btn_update.setIcon(self.style().standardIcon(QStyle.SP_BrowserReload))
         btn_update.setProperty("class", "ghost")
-        btn_update.setToolTip(f"当前版本 {APP_VERSION}")
+        btn_update.setToolTip(f"检查更新 · 当前版本 {APP_VERSION}")
         btn_update.clicked.connect(lambda: self._check_update_bg(manual=True))
         self.btn_check_update = btn_update
         row.addWidget(btn_update)
@@ -1099,6 +1108,7 @@ class MainWindow(QWidget):
                 lambda pos, k=key, c=card: self._card_menu(c, k, pos))
             if key in T.SKILL_EDITOR_TASKS:
                 card.add_extra(self._build_farm_extras(opts))
+                card.setExpanded(True)
             self.list.add(card)
             self.cards[key] = card
         self._sync_all_check()
@@ -1120,7 +1130,7 @@ class MainWindow(QWidget):
         # 1) 角色：勾上的 = 不进副本。全自动流程里唯一需要用户设置的东西。
         self.char_picker = self._build_char_picker(opts)
         self._fold_chars = W.Collapsible(
-            "角色", "勾上 = 不进副本（默认全部可进入）",
+            "角色筛选", "勾选跳过",
             expanded=self._chars_open)
         self._fold_chars.set_content(self.char_picker)
         self.char_picker.show()
@@ -1135,9 +1145,9 @@ class MainWindow(QWidget):
         host.optionsChanged = self.char_picker.optionsChanged
 
         # 2) 释放顺序 / 循环：也收进折叠头（2026-12-12 用户要求，卡片太长了）。
-        #    它和技能组列共用同一个 model，保存按钮也在这一块。
+        #    技能库统一保存角色预设和副本规则。
         self._fold_order = W.Collapsible(
-            "释放顺序 / 循环", "什么时候放、放哪个组、条件触发",
+            "技能组释放顺序", "拖入右侧技能组或点 ＋",
             expanded=self._order_open)
         self._fold_order.set_content(self.skill_order)
         self.skill_order.show()
@@ -1150,7 +1160,7 @@ class MainWindow(QWidget):
         #    配置在 poc/wavegate_filter.json，由面板自己读写，卡片不参与持久化。
         self.gate_filter = GateFilterPanel()
         self._fold_gate = W.Collapsible(
-            "波动门筛选", "按颜色/奖励挑副本，不满意自动刷新",
+            "奖励筛选", "优先级与刷新策略",
             expanded=self._gate_open)
         self._fold_gate.set_content(self.gate_filter)
         self.gate_filter.show()
@@ -1258,7 +1268,7 @@ class MainWindow(QWidget):
         target = not all(c.isExpanded() for c in cards) if cards else False
         for card in cards:
             card.setExpanded(target)
-        self.btn_expand.setText("⇕  全部收起" if target else "⇕  全部展开")
+        self.btn_expand.setToolTip("全部收起" if target else "全部展开")
 
     def _build_add_menu(self) -> QMenu:
         """「＋ 添加任务」的菜单：列出当前列表里还没有的任务。"""
@@ -1684,7 +1694,7 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
         check("技能组列里的编辑器可见", sk.isVisible())
         check("技能组编辑器有高度", sk.height() > 300, f"h={sk.height()}")
         from .skills import SkillPicker
-        picker = SkillPicker()
+        picker = SkillPicker(character=win.skill_model.path.stem)
         icons = picker.findChildren(QPushButton)
         names = {btn.toolTip() for btn in icons}
         check("技能选择器每个技能只显示一个图标",
@@ -1692,8 +1702,8 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
               f"按钮 {len(icons)}，技能 {len(names)}")
         picker.deleteLater()
 
-        # 通用配置可能**故意是空的或只有开局 BUFF**（用户 2026-12-13：每个角色单独配）。
-        # 这时先往通用配置里塞一个临时组，验证完还原 —— 自检不该依赖用户的配置内容。
+        # 当前角色配置可能**故意是空的或只有开局 BUFF**（用户 2026-12-13：每个角色单独配）。
+        # 这时先往当前角色配置里塞一个临时组，验证完还原 —— 自检不该依赖用户的配置内容。
         had_groups = bool(group_names(win.skill_model.cfg))
         tmp_group = "自检组"
         if not had_groups:
@@ -1737,25 +1747,19 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
                   win.skill_model.is_dirty(), "dirty=False")
         check("技能组列显示未保存标记", "未保存" in sk.lbl_status.text(),
               sk.lbl_status.text())
-        check("释放顺序那边也显示未保存标记",
-              "未保存" in win.skill_order.lbl_status.text(),
-              win.skill_order.lbl_status.text())
         check("顶部的未保存标记也亮（列内容长时不会被滚出视野）",
               "未保存" in win.lbl_skill_dirty.text(),
               win.lbl_skill_dirty.text())
 
-        # ---------------- 同一份配置：组内间隔（技能组列）+ 组间间隔（释放顺序）
-        win.skill_order.sp_group_gap.setValue(0.37)
+        win.skills.speed.spins[1].setValue(0.37)
         _pump(app)
-        check("组间间隔也写进了同一份配置",
-              abs(float((win.skill_model.cfg.get("loop") or {}).get("group_gap", 0)) - 0.37) < 1e-6,
-              str((win.skill_model.cfg.get("loop") or {}).get("group_gap")))
+        check("标准档速度写入角色配置", win.skill_model.cfg["_seconds"][1] == 0.37)
         check("两个视图共用同一个 model",
               win.skills.model is win.skill_order.model
               and win.skills.cfg is win.skill_order.cfg)
 
         # 保存时两份改动一起落盘。这里把路径临时指到系统临时目录，
-        # 不碰真的 poc/skill_groups.json。
+        # 在临时目录保留原角色文件名，以便按职业校验图标。
         save_ok, save_detail = False, ""
         # 先把两个视图的控件值都回写进 cfg，再校验 —— 否则 _problems() 看的是
         # 控件之外那份旧 cfg（自检自己塞的临时组会在切换编辑对象时被换掉）。
@@ -1765,7 +1769,7 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
             save_detail = "；".join(problems[:3])
         else:
             import tempfile
-            tmp = Path(tempfile.gettempdir()) / "closers_selfcheck_skill_groups.json"
+            tmp = Path(tempfile.mkdtemp()) / win.skill_model.path.name
             old_path = win.skill_model.path
             try:
                 win.skill_model.path = tmp
@@ -1774,35 +1778,37 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
                 # 组内间隔界面上不再可调，这里只验证它原样落盘（合法区间）
                 gap_saved = (0.01 <= float(data[gap_name].get("gap", 0)) <= 1.0
                              if gap_name else False)
-                order_saved = abs(float(data["loop"].get("group_gap", 0)) - 0.37) < 1e-6
+                order_saved = abs(float(data["_seconds"][1]) - 0.37) < 1e-6
                 save_ok = bool(save_ok) and gap_saved and order_saved
-                save_detail = f"组内={gap_saved} 组间={order_saved}"
+                save_detail = f"组内={gap_saved} 标准档={order_saved}"
             except Exception as exc:  # noqa: BLE001
                 save_ok, save_detail = False, f"{type(exc).__name__}: {exc}"
             finally:
                 win.skill_model.path = old_path
+                win.skill_model.load(silent=True)
+                win._refresh_skill_target()
                 try:
                     tmp.unlink()
+                    tmp.parent.rmdir()
                 except OSError:
                     pass
         check("保存时两份改动一起落盘", save_ok, save_detail)
 
         # ---------------- 每角色技能组：编辑对象下拉
-        check("编辑对象下拉有「通用 + 16 个角色」",
-              win.combo_skill.count() == 1 + len(CHAR.all_names()),
+        check("编辑对象下拉有「全部角色」",
+              win.combo_skill.count() == len(CHAR.all_names()),
               f"count={win.combo_skill.count()}")
-        check("下拉第一项是通用配置",
+        check("下拉第一项是首个角色配置",
               Path(str(win.combo_skill.itemData(0))) == SKILL_CFG,
               str(win.combo_skill.itemData(0)))
 
         # 上面几步改过配置，先清掉脏标记，免得切换时弹「要不要保存」
-        # 找一个**还没有专属配置**的角色来验「复制通用那份」的行为
-        # （2026-12-12：塞特已经有 poc/skills/塞特.json 了，写死它必然失败）
+        # 找一个**还没有专属配置**的角色来验「创建空配置」的行为
         win.skill_model.dirty = False
         probe_name = next((n for n in CHAR.all_names()
-                           if not per_char_path(n).exists()), None)
+                           if not per_char_path(n).exists() and per_char_path(n) != win.skill_model.path), None)
         if probe_name is None:
-            check("（跳过）所有角色都已有专属配置，无法验证「从通用复制」", True)
+            check("（跳过）所有角色都已有专属配置，无法验证「创建空配置」", True)
         else:
             idx_char = win.combo_skill.findData(str(per_char_path(probe_name)))
             win.combo_skill.setCurrentIndex(idx_char)
@@ -1810,7 +1816,7 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
             check(f"切到「{probe_name}」后编辑的是它自己的配置文件",
                   win.skill_model.path == per_char_path(probe_name),
                   str(win.skill_model.path))
-            check("该角色还没有配置文件时，内容是从通用那份复制的（还不落盘）",
+            check("该角色还没有配置文件时，使用空配置（还不落盘）",
                   win.skill_model.seeded and not per_char_path(probe_name).exists(),
                   f"seeded={win.skill_model.seeded} "
                   f"文件存在={per_char_path(probe_name).exists()}")
@@ -1824,15 +1830,20 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
         win.skill_model.dirty = False
         win.combo_skill.setCurrentIndex(0)
         _pump(app, 4)
-        check("切回「通用」后路径回到 skill_groups.json",
+        check("切回首个角色后恢复对应路径",
               win.skill_model.path == SKILL_CFG, str(win.skill_model.path))
-        check("切回通用后 seeded 标记清掉", not win.skill_model.seeded)
+        check("首个角色的新建标记符合文件状态", win.skill_model.seeded == (not SKILL_CFG.exists()))
+        if not win.skill_model.group_names():
+            # 空白安装切回角色后没有默认组，临时创建一组验证后续控件。
+            win.skill_model.cfg[tmp_group] = {"steps": [{"key": "A"}]}
+            win.skill_model.notify_structure()
+        n_groups = len(win.skill_model.group_names())
 
         # 有未保存改动、又不确认时，必须切不走（否则改动就悄悄丢了）
         win.skill_model.dirty = True
         blocked = not win.skill_model.switch_to(per_char_path("尤莉"), ask=False)
         check("有未保存改动且不确认时切不走", blocked)
-        check("被拒绝后仍在编辑通用配置", win.skill_model.path == SKILL_CFG,
+        check("被拒绝后仍在编辑首个角色", win.skill_model.path == SKILL_CFG,
               str(win.skill_model.path))
         win.skill_model.dirty = False
         win.skill_model.dirtyChanged.emit(False)
@@ -1855,7 +1866,9 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
             tmp_model = SkillModel(common)
             # 故意放进一个还不存在的子目录：模拟第一次给角色存配置时 poc/skills/ 还没建
             target = tdir / "新目录" / "某角色.json"
-            sw = tmp_model.switch_to(target, ask=False, seed_from=common)
+            sw = tmp_model.switch_to(target, ask=False)
+            assert sw and "g1" not in tmp_model.cfg
+            tmp_model.cfg = json.loads(common.read_text(encoding="utf-8"))
             probs = tmp_model._problems()
             saved = False
             if not probs:
@@ -1877,15 +1890,20 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
         check("卡片能展开", card.isExpanded())
         fold_order = getattr(win, "_fold_order", None)
         check("释放顺序收在折叠头里", fold_order is not None)
-        check("释放顺序默认是收起的（卡片别太长）",
-              fold_order is not None and not fold_order.is_expanded())
+        check("释放顺序默认展开",
+              fold_order is not None and fold_order.is_expanded())
         if fold_order is not None:
             fold_order.set_expanded(True)
         _pump(app, 6)
         check("展开后释放顺序面板可见", win.skill_order.isVisible())
-        check("释放顺序面板有高度", win.skill_order.height() > 200,
+        check("释放顺序面板有高度", win.skill_order.height() >= 46,
               f"h={win.skill_order.height()}")
-        check("保存按钮在释放顺序面板底部", win.skill_order.btn_save.isVisible())
+        check("技能库统一保存", win.skills.btn_save.isVisible())
+        check("释放条件默认收起", win.skill_order.rules.isHidden())
+        win.skill_order.toggle_rules.click()
+        _pump(app)
+        check("调节按钮展开释放条件", win.skill_order.rules.isVisible())
+        win.skill_order.toggle_rules.click()
 
         # 「刷新奖励机制」占位折叠头 2026-12-12 删掉了，改测波动门筛选那个折叠区
         fold = getattr(win, "_fold_gate", None)
@@ -1942,7 +1960,7 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
         _pump(app)
         card = win.cards.get("farm")
         card.setExpanded(True)
-        # 释放顺序默认收在折叠头里，重建后要把新的那个折叠头展开再量
+        # 重建后展开面板再检查尺寸
         fold_order2 = getattr(win, "_fold_order", None)
         if fold_order2 is not None:
             fold_order2.set_expanded(True)
@@ -1951,7 +1969,7 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
               win.skills.isVisible() and win.skills.height() > 300,
               f"h={win.skills.height()}")
         check("重建卡片后释放顺序面板还在",
-              win.skill_order.isVisible() and win.skill_order.height() > 200,
+              win.skill_order.isVisible() and win.skill_order.height() >= 46,
               f"h={win.skill_order.height()}")
         check("重建后组列表还在", win.skills.group_list.count() == n_groups,
               f"count={win.skills.group_list.count()}")
@@ -1970,6 +1988,7 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
               and bool(prio.get("group")),
               str(prio))
 
+        sk.chk_buff.setChecked(True)
         sk.chk_buff.setChecked(False)
         _pump(app)
         check("开局 BUFF 开关能关掉",
@@ -1992,10 +2011,10 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
               f"有开关={hasattr(sk, 'chk_stuck')}")
 
         # ---------------- 滚轮不能误改数值（没点选时）
-        # 2026-12-14：组内间隔控件删掉了，改用「释放顺序」里的组间间隔来验同一个行为。
+        # 用标准档验证滚轮行为。
         from PySide6.QtCore import QPoint, QPointF
         from PySide6.QtGui import QWheelEvent
-        sp = win.skill_order.sp_group_gap
+        sp = win.skills.speed.spins[1]
         before = sp.value()
         wheel = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, 120),
                             Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
@@ -2009,7 +2028,7 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
         # 构造时抛 AttributeError 被 Qt 吞掉，表现是「＋ 按钮点了没反应」。
         try:
             from .skills import StepDialog, TriggerDialog
-            d_step = StepDialog(win, {"key": "A"})
+            d_step = StepDialog(win, {"key": "A"}, character=win.skill_model.path.stem)
             d_trig = TriggerDialog(win, None, sorted(sk._group_names()), win._grab_frame)
             dlg_ok, dlg_detail = True, ""
             d_step.deleteLater()
@@ -2182,7 +2201,7 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
                   f"win.hwnd={win.hwnd} 实际={hwnd}")
 
         # ---------------- 技能组配置可读
-        check("技能组配置能解析", bool(win.skill_model.cfg.get("loop")),
+        check("技能组配置能解析", isinstance(win.skill_model.cfg.get("loop"), dict),
               f"组数={len(win.skill_model.group_names())}")
 
         # ---------------- 技能栏标定（键位全局一份）
@@ -2208,7 +2227,7 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
     finally:
         globals()["save_config"] = real_save
         win.cfg = backup
-        # 自检往通用配置里塞的临时组，跑完从内存里清掉（不落盘）
+        # 自检往当前角色配置里塞的临时组，跑完从内存里清掉（不落盘）
         if not had_groups:
             win.skill_model.cfg.pop(tmp_group, None)
             loop = win.skill_model.cfg.get("loop") or {}
@@ -2273,7 +2292,17 @@ def main() -> int:
     app.setFont(font)
     app.setStyleSheet(QSS)
 
+    # 在编辑器读取角色配置前清除旧连招。新文件带格式版本，后续更新保持不变。
+    from .skills import CLASS_BY_NAME, presets
+    try:
+        removed = presets.reset_old_skills(USER_ROOT / "poc", CLASS_BY_NAME)
+    except OSError as exc:
+        QMessageBox.critical(None, "无法重置旧技能组", str(exc))
+        return 1
+
     win = MainWindow()
+    if removed:
+        win.log.append_line(f"[技能库] 已清除 {len(removed)} 份旧配置，请新建或导入技能组并设置释放顺序。")
     win.show()
 
     if "--selfcheck" in argv:
@@ -2314,11 +2343,11 @@ def main() -> int:
         if i + 1 < len(argv) and not argv[i + 1].startswith("--"):
             win.skills._select(argv[i + 1])
 
-    # --skill-target <角色名|通用>：切换「编辑对象」下拉（截图 / 调试用）
+    # --skill-target <角色名>：切换「编辑对象」下拉（截图 / 调试用）
     for i, arg in enumerate(argv):
         if arg == "--skill-target" and i + 1 < len(argv):
             want = argv[i + 1]
-            data = str(SKILL_CFG) if want in ("通用", "common") else str(per_char_path(want))
+            data = str(per_char_path(want))
             idx = win.combo_skill.findData(data)
             if idx >= 0:
                 win.combo_skill.setCurrentIndex(idx)
@@ -2333,6 +2362,8 @@ def main() -> int:
                     250, lambda c=target: win.list.ensureWidgetVisible(c, 0, 0))
 
     if shot_path:
+        if "--speed" in argv:
+            win.skills.tabs.setCurrentIndex(1)
         if "--scroll-bottom" in argv:
             QTimer.singleShot(400, lambda: win.list.verticalScrollBar().setValue(
                 win.list.verticalScrollBar().maximum()))

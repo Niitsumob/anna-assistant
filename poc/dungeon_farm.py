@@ -403,7 +403,7 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True) -> FarmResult:
     # escape_every / dodge_every / mana_every 已经废弃：不再有任何「按轮数自动放」的行为
     running_dir: str | None = None
 
-    # 卡墙检测参数（界面上可调，存在 skill_groups.json 的 loop.stuck）
+    # 卡墙检测参数（界面上可调，存在 角色配置 的 loop.stuck）
     stuck_cfg = runner.stuck_config()
     stuck_enabled = bool(stuck_cfg.get("enabled", True))
     stuck_floor = float(stuck_cfg.get("floor", 5.0))
@@ -609,7 +609,7 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True) -> FarmResult:
             # ---- 输出：一组一组放，每放完一组就采一帧查卡墙 ----
             # 2026-12-11 改成轮内采样：一整轮才查一次的话，反应被一轮（约 7 秒）卡死。
             cleared = False
-            for name in list(runner.loop_cfg.get("attack_cycle") or ["damage"]):
+            for name in list(runner.loop_cfg.get("attack_cycle") or []):
                 res.keys += runner.run(name, direction=move_key)
 
                 shot = ctrl.post_screencap().wait().get()
@@ -735,8 +735,10 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
         ok, node, info = GF.filter_gate(ctrl, filter_cfg, verbose=verbose,
                                         counter=refresh_counter)
         if not ok:
-            res.notes.append("筛选没找到满意的（刷新次数用完）")
-            res.filter_failed = True
+            res.notes.append(info.get("reason") or "副本筛选失败")
+            res.filter_failed = bool(info.get("exhausted"))
+            if not res.filter_failed:
+                res.stop_reason = "filter_error"
             return res
         if verbose:
             print(f"  [filter] {GF.describe(node) if node else ''}", flush=True)
@@ -944,12 +946,18 @@ def start_battle_wait(ctrl, timeout: float = 90.0, verbose=True) -> bool:
 
 def main():
     ap = argparse.ArgumentParser()
+    import skill_groups as SG
+    ap.add_argument("--character", required=True, choices=list(SG.CLASS_BY_NAME))
     ap.add_argument("--runs", type=int, default=1)
     ap.add_argument("--fight-seconds", type=float, default=180)
     ap.add_argument("--test", action="store_true", help="只测战斗循环，不动进本流程")
     ap.add_argument("--stuck-debug", action="store_true",
                     help="每轮打印卡墙判据的读数，用来调阈值")
     args = ap.parse_args()
+    SG.CONFIG = Path(__file__).resolve().parent / "skills" / f"{args.character}.json"
+    if not load_config().get("loop", {}).get("attack_cycle"):
+        print(f"{args.character} 未配置输出循环，请先在技能组中设置")
+        return 1
 
     win = H.find_game()
     if not win:

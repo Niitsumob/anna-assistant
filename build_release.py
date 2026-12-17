@@ -15,8 +15,8 @@
   - `poc/*.py` 脚本
   - 识别模板：`assets/*.png`、`characters/`、`characters_hd/`、`catalog_icons/`、
     `reward_icons/`、`ui/`、`extracted/rewards/`（77 MB 的奖励图标池）
-  - 配置文件：`skill_groups.json`、`wavegate_filter.json`、
-    `wavegate_rewards_by_color.json`、`reward_catalog.json`、`skills/`
+  - 配置文件：`wavegate_filter.json`、
+    `wavegate_rewards_by_color.json`、`reward_catalog.json`
 不打包 `all_icons`（2.2 GB，只有技能栏识别实验用；真要做时再单独放）。
 """
 
@@ -50,14 +50,13 @@ POC_DIRS = [
     # **不再带 skillbar_extra**（2026-12-15 核实）：那 4 个实机截图模板
     # （APOPHIS/ISIS/MEDJED/BASTET）和 skillbar_named 里的中文名版本是
     # 同一图形，64×64 的命名版质量更好；实测去掉后 23 格识别结果逐格相同。
-    "assets/skillbar_named",
-    "skills",
+    "assets/skillbar_named", "assets/skillbar_classes",
 ]
 #: 根目录级资源（poc/assets/*.png 模板等）
 POC_ASSETS_GLOBS = ["*.png", "*.PNG"]
 #: 配置 / 数据文件
 POC_FILES = [
-    "skill_groups.json", "wavegate_filter.json",
+    "wavegate_filter.json",
     "wavegate_rewards_by_color.json", "reward_catalog.json",
     "panel_map.json",
 ]
@@ -175,6 +174,7 @@ def _log(msg: str) -> None:
 def _copy_poc(dst_poc: Path) -> None:
     """把运行必需的 poc 内容拷到发布目录（白名单）。"""
     dst_poc.mkdir(parents=True, exist_ok=True)
+    (dst_poc / "skills").mkdir(exist_ok=True)  # 用户预设仅在本地生成
     n = 0
     for py in sorted((ROOT / "poc").glob("*.py")):
         shutil.copy2(py, dst_poc / py.name)
@@ -276,7 +276,7 @@ def build() -> int:
 
     if UI_CONFIG_SRC.exists():
         cfg = json.loads(UI_CONFIG_SRC.read_text(encoding="utf-8"))
-        # 不把开发机的绝对路径带进发布包（技能组编辑对象要回到默认「通用」）
+        # 不把开发机的绝对路径带进发布包（默认显示首个角色）
         cfg.pop("skill_target", None)
         (exe_dir / "poc" / "ui_config.json").write_text(
             json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -310,7 +310,7 @@ def build() -> int:
         # 大目录（extracted 79M / characters_hd 1.8M）留给完整包。
         # 2026-12-15 修：以前 assets/ 整个排除，导致增量更新后技能模板丢了，
         # 用户端技能识别会全失效。
-        SMALL_ASSET_DIRS = {"skillbar_named", "skillbar_extra", "characters",
+        SMALL_ASSET_DIRS = {"skillbar_named", "skillbar_classes", "characters",
                             "catalog_icons", "catalog_icons_new",
                             "reward_icons", "ui"}
         for f in (exe_dir / "poc").rglob("*"):
@@ -318,6 +318,8 @@ def build() -> int:
                 continue
             rel = f.relative_to(exe_dir)
             parts = rel.parts
+            if parts[:2] == ("poc", "skills") or parts == ("poc", "wavegate_filter.json"):
+                continue  # 增量更新保留本地角色配置与筛选偏好
             if "assets" in parts:
                 idx = parts.index("assets")
                 if idx + 1 >= len(parts):

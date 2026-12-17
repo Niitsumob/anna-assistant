@@ -1,4 +1,4 @@
-"""技能组执行器：读 `skill_groups.json`，按配置好的键序列出招。
+"""技能组执行器：读 `skills/<角色名>.json`，按配置好的键序列出招。
 
 设计（用户 2026-12-08 的提议）：
   技能编排交给游戏里的预设，机器人只负责「照着一串键按下去」。
@@ -17,8 +17,8 @@
 （方向由调用方传进来，通常是「前进」标识判出来的 left/right）。
 
 用法：
-    from skill_groups import GroupRunner
-    g = GroupRunner(ctrl)
+    from skill_groups import GroupRunner, load_config
+    g = GroupRunner(ctrl, load_config(path), skillbar_provider=capture_frame)
     g.run("form")
     g.run("move", direction="RIGHT")
     g.run("damage", direction="RIGHT")
@@ -31,8 +31,10 @@ import time
 from pathlib import Path
 
 import keys as KB
+import skill_presets as presets
+from role_skills import CLASS_BY_NAME, icons
 
-CONFIG = Path(__file__).resolve().parent / "skill_groups.json"
+CONFIG: Path | None = None
 
 # 键名统一走 keys.py 的表（那边带扫描码）
 VK = KB.VK
@@ -56,14 +58,18 @@ OPEN_BUFF_ALIASES = ("open_buff", "form")
 MIN_KEY_GAP = 0.03
 
 
-def load_config(path: Path | None = None) -> dict:
+def load_config(path: Path | None = None, *, dungeon="wavegate") -> dict:
     """读配置。
 
     `path` 传 None 时用**模块级 CONFIG**（每次调用才查，不是默认参数绑定死）——
     这样 `farm_rotate` 可以在运行时把 CONFIG 指到「当前角色的技能组文件」。
     """
     p = Path(path) if path else CONFIG
-    return json.loads(p.read_text(encoding="utf-8"))
+    if p is None or not p.is_file():
+        return {}
+    cfg = presets.unpack(json.loads(p.read_text(encoding="utf-8")), dungeon)
+    cfg["_class_code"] = CLASS_BY_NAME.get(p.stem, "")
+    return cfg
 
 
 def _is_group(name: str, v) -> bool:
@@ -105,7 +111,7 @@ class GroupRunner:
     def __init__(self, ctrl, config: dict | None = None, verbose: bool = False,
                  skillbar_provider=None):
         self.ctrl = ctrl
-        self.cfg = config or load_config()
+        self.cfg = config if config is not None else load_config()
         self.verbose = verbose
         #: 返回当前帧的函数（numpy BGR）。给了就能按**技能名**找格子、
         #: 再读用户标定的键（`poc/skillbar.json`）。不给则退回旧的按键直发。
@@ -343,7 +349,7 @@ class GroupRunner:
         f = frame
         if f.shape[:2] != (720, 1280):
             f = cv2.resize(f, (1280, 720), interpolation=cv2.INTER_AREA)
-        bar = SR.recognize_bar(f)
+        bar = SR.recognize_bar(f, class_code=self.cfg["_class_code"])
         self._bar_cache.update(t=now, bar=bar, frame=f)
         return bar, f
 
@@ -352,22 +358,24 @@ class GroupRunner:
 
         - 步骤里写的就是 **已识别的技能名**（如「伊西斯的行进」）：
           实时在技能栏里找那一格，再读用户标定的按键（`poc/skillbar.json`）。
-        - 找不到 / 不是在识别列表里的中文：原样返回，按普通键处理。
+        - 旧按键直接使用，图标未匹配时跳过。
         """
-        if not step_key:
+        if step_key in VK:
+            return step_key
+        if not step_key or not self.cfg.get("_class_code"):
             return None
         bar, _f = self._current_bar()
         if bar is None:
-            return step_key
+            return None
         import skill_recognizer as SR
         item = SR.find_skill(bar, step_key)
         if item is None:
-            return step_key
+            return None
         top = any(x is item for x in bar["top"])
         bound = SR.slot_key(item["col"], top)
-        return bound or step_key
+        return bound or None
 
-    def _press(self, key: str, gap: float) -> bool:
+    def _press(self, key: str, gap: float) -> int:
         # 组内已经解析过同一个名字就直接复用 —— 一个组里同一个技能经常出现两次，
         # 每次重新识别整条技能栏要 ~0.5s，一轮下来能省好几秒。
         resolved = self._resolved.get(key)
@@ -375,16 +383,13 @@ class GroupRunner:
             resolved = self.resolve_key(key)
             if resolved is not None:
                 self._resolved[key] = resolved
-        if resolved is None:
-            return False
-        vk = VK.get(resolved)
-        if vk is None:
-            if self.verbose:
-                print(f"    [skip] 未知键 {resolved}（来自 {key}）", flush=True)
-            return False
-        KB.tap(resolved)
-        time.sleep(gap)
-        return True
+        if resolved is None or resolved not in VK:
+            return 0
+        count = presets.casts(self.cfg, key)
+        for _ in range(count):
+            KB.tap(resolved)
+            time.sleep(gap)
+        return count
 
     # ------------------------------------------------------------ 执行
 
@@ -408,7 +413,7 @@ class GroupRunner:
         steps = _steps(g)
         if not steps:
             return 0
-        gap = max(MIN_KEY_GAP, float(g.get("gap", 0.16)))
+        legacy_gap = max(MIN_KEY_GAP, float(g.get("gap", 0.16)))
         repeat = max(1, int(g.get("repeat", 1)))
         base_dir = None
         if g.get("hold_dir") and direction in DIR_KEYS:
@@ -427,6 +432,8 @@ class GroupRunner:
             try:
                 for st in steps:
                     key = st["key"]
+                    gap = (max(MIN_KEY_GAP, presets.delay(self.cfg, st))
+                           if "_seconds" in self.cfg else legacy_gap)
                     step_dir = st.get("dir")
                     if step_dir in DIR_KEYS and step_dir != dir_held:
                         if own_key:
@@ -434,18 +441,16 @@ class GroupRunner:
                         KB.down(step_dir)
                         time.sleep(0.03)
                         try:
-                            if self._press(key, gap):
-                                pressed += 1
+                            pressed += self._press(key, gap)
                         finally:
                             KB.up(step_dir)
                             if own_key:
                                 KB.down(dir_held)
                                 time.sleep(0.03)
                     else:
-                        if self._press(key, gap):
-                            pressed += 1
+                        pressed += self._press(key, gap)
                     # 「按完后等」也夹到物理下限，免得配了 0 秒导致下一个键被吃掉
-                    extra = max(0.0, float(st.get("after", 0.0)))
+                    extra = 0 if "_seconds" in self.cfg else max(0.0, float(st.get("after", 0.0)))
                     if extra:
                         time.sleep(max(MIN_KEY_GAP, extra))
             finally:
@@ -528,7 +533,7 @@ class GroupRunner:
 
     def attack_cycle(self, direction: str | None = None,
                      include_escape: bool = False) -> int:
-        seq = list(self.loop_cfg.get("attack_cycle") or ["damage"])
+        seq = list(self.loop_cfg.get("attack_cycle") or [])
         if include_escape and self.has("escape"):
             seq.append("escape")
         return self.run_sequence(seq, direction=direction)
@@ -554,13 +559,14 @@ class GroupRunner:
         return "\n".join(lines)
 
 
-def validate(path: Path = CONFIG) -> list[str]:
+def validate(path: Path | None = None) -> list[str]:
     problems = []
     cfg = load_config(path)
+    valid = icons(cfg.get("_class_code", ""))
     groups = {k: v for k, v in cfg.items() if _is_group(k, v)}
     for name, g in groups.items():
         for st in _steps(g):
-            if KB.normalize_key(st["key"]) is None:
+            if st["key"] not in valid and KB.normalize_key(st["key"]) is None:
                 problems.append(f"{name}: 未知键 {st['key']}")
             if st.get("dir") and st["dir"] not in DIR_KEYS:
                 problems.append(f"{name}: 未知方向 {st['dir']}")
@@ -600,6 +606,13 @@ def validate(path: Path = CONFIG) -> list[str]:
 if __name__ == "__main__":
     import sys
 
+    import argparse
+
+    parser = argparse.ArgumentParser(description="校验指定角色的技能组")
+    parser.add_argument("character", choices=list(CLASS_BY_NAME))
+    CONFIG = Path(__file__).resolve().parent / "skills" / f"{parser.parse_args().character}.json"
+    if not CONFIG.is_file():
+        parser.error(f"没有角色配置 {CONFIG.name}")
     probs = validate()
     if probs:
         print("配置有问题：")

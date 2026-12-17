@@ -1,47 +1,25 @@
 """技能栏识别：从一张 1280×720 游戏截图读出「每个技能格是什么技能」。
 
-## 已验证（2026-12-14，塞特实机 1282×722 截图）
-
-- 格子几何固定：上排 y=612..652、下排 y=659..699，格 40×40，x0=570，格距 45；
-- 每格左上角有键位字母、底部有「Lv. N」文字，匹配前必须屏蔽；
-- 用「屏蔽 UI → 灰度归一相关」对 `HQ_ICON_SKILL_<职业>_*.PNG` 匹配：
-  高分（≥0.55）的格子肉眼核对全部正确（D=HYPER_SLASH 0.85、SPACE=QUAKE_EX 0.77…）；
-- 1/2/3/4 四格（阿波菲斯的羁绊/伊西斯的行进/梅杰德的视线/巴斯特的慈悲）
-  在解包图标里暂时没有对应素材，识别结果为 None —— 等重新解包补上。
-
-## 用法
+技能图标只在当前职业内匹配，结果的 name 是步骤标识，可以是资源代号或中文名。
+匹配时屏蔽键位文字和等级标记，位置按 1280×720 基准计算。
 
     from skill_recognizer import recognize_bar
-    result = recognize_bar(frame)          # frame: BGR ndarray 1280×720
-    result["top"]["Q"]        # {"name": "CLASS_2_ONE_INCH", "score": 0.76} 或 None
-    result["bottom"]["D"]     # ...
+    result = recognize_bar(frame, class_code="GATEKEEPER")
+    first = result["top"][0]  # col、key、name、score
 
 识别只依赖模板目录，不需要游戏窗口；战斗循环里直接对截图调用即可。
 """
 
 from __future__ import annotations
 
-import glob
 import json
-import os
 from pathlib import Path
 
 import cv2
 import numpy as np
 
 WORKSPACE = Path(__file__).resolve().parent.parent
-ICON_DIR = WORKSPACE / "poc" / "assets" / "extracted" / "all_icons"
-#: 从实机截图裁出的补充模板。**已废弃**（2026-12-15）：
-#: 里面 4 张（APOPHIS/ISIS/MEDJED/BASTET）和 `skillbar_named/` 的中文名版本
-#: 是同一图形，命名版 64×64 质量更好；实测去掉后识别结果逐格相同。
-#: 目录保留只为兼容老安装包，新打包不再带它。
-EXTRA_DIR = WORKSPACE / "poc" / "assets" / "skillbar_extra"
-#: **用户命名**的技能图标（文件名 = 技能中文名）。这是首选来源：
-#: 文件名本身就是返回的技能名，识别结果就能直接用在「按名字释放」里。
-#: 2026-12-14 起用 `poc/assets/skillbar_named/`（用户从解包/游戏面板整理）。
-NAMED_DIR = WORKSPACE / "poc" / "assets" / "skillbar_named"
-
-#: 塞特（BEAST）第一版只做这个职业；其他职业等验证后再加
+# 离线演示的默认职业。战斗时由当前角色配置显式传入。
 CLASS_CODE = "BEAST"
 
 #: 格子几何（1280×720 基准）。**两排各自独立起点**。
@@ -195,40 +173,17 @@ def _feat(img: np.ndarray, size: int = 64, mask_ui: bool = False):
 
 
 def _load_templates(class_code: str):
-    """加载某个职业的全部技能图标（带缓存）。
-
-    除了解包全量图标，还加载 `poc/assets/skillbar_extra/` 里从实机截图
-    裁出来的补充模板（阿波菲斯/伊西斯/梅杰德/巴斯特 4 个技能在客户端
-    资源里不存在，2026-12-14 全量重扫 12.2 万个 CMF 确认——只能用截图当模板）。
-    """
+    """每次只匹配当前职业的图标，切号时替换缓存。"""
+    from role_skills import icons
     if _CACHE["templates"] is not None and _CACHE["class_code"] == class_code:
         return _CACHE["templates"]
     out = []
-    # ① 用户命名模板（文件名 = 技能名）—— 优先级最高
-    if NAMED_DIR.exists():
-        for f in sorted(glob.glob(str(NAMED_DIR / "*.PNG")) + glob.glob(str(NAMED_DIR / "*.png"))):
-            im = _to_bgr(_imread(f))
-            if im is None:
-                continue
-            name = os.path.splitext(os.path.basename(f))[0]
-            if any(t[0] == name for t in out):
-                continue
-            q, m = _feat(im, mask_ui=True)
-            out.append((name, q, m, _hist(im), _gray(im)))
-    # ② 解包资源名模板（没被命名模板覆盖时兜底）
-    prefixes = (str(ICON_DIR), str(EXTRA_DIR))
-    for base in prefixes:
-        pat = os.path.join(base, f"HQ_ICON_SKILL_SI_{class_code}_*.PNG")
-        for f in sorted(glob.glob(pat)):
-            im = _to_bgr(_imread(f))
-            if im is None:
-                continue
-            name = os.path.basename(f)[:-4].replace(
-                f"HQ_ICON_SKILL_SI_{class_code}_", "")
-            if any(t[0] == name for t in out):
-                continue          # 命名模板/补充模板不覆盖解包模板
-            q, m = _feat(im, mask_ui=True)
-            out.append((name, q, m, _hist(im), _gray(im)))
+    for name, path in icons(class_code).items():
+        im = _to_bgr(_imread(str(path)))
+        if im is None:
+            continue
+        q, m = _feat(im, mask_ui=True)
+        out.append((name, q, m, _hist(im), _gray(im)))
     _CACHE["templates"] = out
     _CACHE["class_code"] = class_code
     return out

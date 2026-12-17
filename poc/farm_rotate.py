@@ -22,7 +22,7 @@
     副本状态面板**只能在城镇打开**（选图界面上点那个图标没反应，实测）。
 
 每个角色的技能组放 `poc/skills/<角色名>.json`；
-没有这个文件就退回 `poc/skill_groups.json`（单角色老配置）。
+未配置角色不借用其他角色的技能。
 """
 
 from __future__ import annotations
@@ -46,7 +46,6 @@ import skill_groups as SG  # noqa: E402
 
 WORKSPACE = Path(__file__).resolve().parent.parent
 SKILLS_DIR = WORKSPACE / "poc" / "skills"
-DEFAULT_SKILLS = WORKSPACE / "poc" / "skill_groups.json"
 
 #: 界面按 ANSI 颜色显示；控制台（Windows PowerShell）默认也认这几个 90~97 码
 _COLOR_ANSI = {
@@ -54,7 +53,7 @@ _COLOR_ANSI = {
     "red": "91", "purple": "95", "rainbow": "96",
 }
 _COLOR_NAMES = {"blue": "蓝", "green": "绿", "yellow": "黄",
-                "red": "红", "purple": "紫", "rainbow": "彩"}
+                "red": "橙", "purple": "紫", "rainbow": "彩"}
 RESET = "\x1b[0m"
 
 
@@ -116,27 +115,13 @@ def pick_allowed(name: str | None, only: list[str], skip: list[str]) -> bool:
 
 
 def use_skills_for(name: str | None, verbose: bool = True) -> str:
-    """切到某个角色的技能组配置，返回实际用的文件名。
-
-    通用配置现在**故意是空的**（用户 2026-12-13：每个角色单独配），
-    所以没专属配置的角色会「进本不放技能」—— 这里明确警告一句，
-    免得下次看到「进本后不动」以为是程序坏了。
-    """
-    if name:
-        path = SKILLS_DIR / f"{name}.json"
-        if path.exists():
-            SG.CONFIG = path
-            if verbose:
-                print(f"  技能组：{path.name}（角色 {name}）", flush=True)
-            return path.name
-    SG.CONFIG = DEFAULT_SKILLS
-    cfg = SG.load_config(DEFAULT_SKILLS)
-    empty = not (cfg.get("loop") or {}).get("attack_cycle")
+    """未识别或未配置时也清掉上一个角色的选择。"""
+    path = SKILLS_DIR / f"{name}.json" if name in SG.CLASS_BY_NAME else None
+    SG.CONFIG = path
+    filename = path.name if path and path.is_file() else ""
     if verbose:
-        extra = "（通用配置没有输出循环，这个角色不会放技能！）" if empty else ""
-        print(f"  技能组：{DEFAULT_SKILLS.name}（默认，角色 {name or '未识别'}）"
-              f"{extra}", flush=True)
-    return DEFAULT_SKILLS.name
+        print(f"  技能组：{name or '未识别'} → {filename or '未配置'}", flush=True)
+    return filename
 
 
 def back_to_town(ctrl, tries: int = 6, verbose: bool = True) -> bool:
@@ -186,13 +171,19 @@ def burn_attempts(c, target: int = 3, fight_seconds: float = 200.0,
     返回打了几把。
     """
     runs = 0
+    previous = None
     for _ in range(max_runs):
         frame = c.post_screencap().wait().get()
         cur, _mx = GS.read_attempts(frame)
-        if cur is None:
+        if cur is None or _mx != 6 or not 0 <= cur <= _mx:
             if verbose:
                 print("  读不到奖励次数，放弃消耗", flush=True)
             return runs
+        if previous is not None and cur >= previous:
+            if verbose:
+                print("  奖励次数没有下降，停止额外消耗", flush=True)
+            return runs
+        previous = cur
         if cur <= target:
             if verbose:
                 print(f"  奖励次数已降到 {cur}，不用再打了", flush=True)
@@ -282,7 +273,7 @@ def main() -> int:
         fcfg = GF.load_config()
         print(f"  波动门筛选：接受 {len(fcfg.get('accept_colors') or [])} 档颜色，"
               f"最多刷新 {fcfg.get('max_refresh')} 次，"
-              f"耗次数开关 {'开' if fcfg.get('burn_to_three') else '关'}", flush=True)
+              f"保留奖励次数 {fcfg['burn_target'] if fcfg.get('burn_to_three') else '关闭'}", flush=True)
 
         abort_reason = ""
         while done_chars < args.characters:
@@ -339,7 +330,8 @@ def main() -> int:
                 done_chars += 1
                 used.add((nxt.get("page", 1), nxt["row"], nxt["name"]))
                 refresh_counter["used"] = 0        # 换角色 → 刷新额度重置
-                use_skills_for(nxt["name"])
+                cur_name = nxt["name"]
+                use_skills_for(cur_name)
                 continue
 
             # 还有次数：刷一趟
@@ -348,6 +340,10 @@ def main() -> int:
                   flush=True)
             if args.dry_run:
                 print("  [dry-run] 这里本该刷一趟", flush=True)
+                break
+            if not SG.load_config().get("loop", {}).get("attack_cycle"):
+                abort_reason = f"{cur_name or '未识别角色'} 未配置输出循环，请先在技能组中设置"
+                print(f"[中止] {abort_reason}", flush=True)
                 break
             r = F.run_once(c, args.fight_seconds, filter_cfg=fcfg,
                            run_no=run_no, char_name=cur_name or "",
@@ -368,11 +364,14 @@ def main() -> int:
                 abort_reason = "宝箱仍未领取，请检查选图界面和领奖日志"
                 break
 
+            if r.stop_reason == "filter_error":
+                abort_reason = "无法确认筛选结果，未额外消耗奖励次数"
+                break
             if r.filter_failed:
                 # 筛选把刷新次数用完了也没挑到满意的：
-                # 开了「耗次数」就把次数打到 3 再换号，否则直接换号
+                # 开了「耗次数」就打到指定剩余次数再换号，否则直接换号
                 if fcfg.get("burn_to_three"):
-                    burn_attempts(c, target=3, fight_seconds=args.fight_seconds,
+                    burn_attempts(c, target=fcfg["burn_target"], fight_seconds=args.fight_seconds,
                                   verbose=True)
                 print("\n筛选用尽，准备换角色", flush=True)
                 if not back_to_town(c):
@@ -404,7 +403,8 @@ def main() -> int:
                 done_chars += 1
                 used.add((nxt.get("page", 1), nxt["row"], nxt["name"]))
                 refresh_counter["used"] = 0        # 换角色 → 刷新额度重置
-                use_skills_for(nxt["name"])
+                cur_name = nxt["name"]
+                use_skills_for(cur_name)
                 continue
 
             total_ok += 1 if r.ok else 0

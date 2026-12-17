@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .paths import app_root
+from .characters import all_names
 
 WORKSPACE = app_root()
 
@@ -64,6 +65,8 @@ def _muted(text: str) -> str:
 def _farm_args(v: dict) -> list[str]:
     args = ["--runs", str(v.get("runs", 1)),
             "--fight-seconds", str(v.get("fight_seconds", 200))]
+    if v.get("character"):
+        args.extend(["--character", v["character"]])
     if v.get("test"):
         args.append("--test")
     if v.get("stuck_debug"):
@@ -165,10 +168,7 @@ _add(TaskSpec(
     label="波动门",
     emoji="⚔️",
     script="poc/farm_rotate.py",
-    description="全自动轮换刷波动门：程序自行打开副本状态面板识别当前角色、"
-                "载入该角色的技能组配置、进入波动门作战；本局结束后自动切换下一个角色，"
-                "达到设定角色数或无可切换角色时停止。"
-                "「角色」区中勾选的条目将被排除在外，其余无需干预。",
+    description="自动识别并切换角色，勾选的角色将跳过。",
     options=[
         Opt("characters", "轮换角色数", "int", 2, 1, 30, 1, "个",
             hint="达到该数量后停止轮换"),
@@ -190,6 +190,8 @@ _add(TaskSpec(
     script="poc/dungeon_farm.py",
     description="单角色刷图，保留「只测战斗循环」等调试开关。日常刷图请用「波动门」。",
     options=[
+        Opt("character", "当前角色", "choice", "",
+            choices=[("", "请选择当前角色")] + [(n, n) for n in all_names()]),
         Opt("runs", "刷图趟数", "int", 1, 1, 30, 1, "趟",
             hint="次数用尽后自动停止"),
         Opt("fight_seconds", "单局时长上限", "int", 200, 30, 900, 10, "秒",

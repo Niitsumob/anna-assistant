@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QImage, QPixmap
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton,
+from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
 
 from . import widgets as W
@@ -168,7 +168,7 @@ def avatar_pixmap(name: str) -> QPixmap | None:
 # ---------------------------------------------------------------- 一行
 
 
-class CharRow(QWidget):
+class CharRow(QFrame):
     """头像 + 名字 + 勾选框。整行可点。
 
     2026-12-12 去掉了名字下面那行「P1R6」——那是「第几页第几行」，
@@ -183,12 +183,13 @@ class CharRow(QWidget):
     def __init__(self, name: str, checked: bool, rows: dict | None = None,
                  parent: QWidget | None = None):
         super().__init__(parent)
+        self.setObjectName("roleTile")
         self.name = name
         self.static_rows = rows_text(name, rows)   # 只留作 tooltip 用
         self.setCursor(Qt.PointingHandCursor)
 
         row = QHBoxLayout(self)
-        row.setContentsMargins(4, 3, 6, 3)
+        row.setContentsMargins(5, 4, 8, 4)
         row.setSpacing(8)
 
         self.avatar = QLabel()
@@ -209,20 +210,32 @@ class CharRow(QWidget):
         row.addWidget(self.lbl_name, 1)
 
         self.check = W.RoundCheck(checked)
-        self.check.toggled.connect(lambda _v: self.toggled.emit())
+        self.check.toggled.connect(self._changed)
         row.addWidget(self.check)
+        self._style()
+
+    def _style(self):
+        skip = self.isChecked()
+        fill, border = ("#fff2ef", "#f2b8a9") if skip else ("#ffffff", "#dde5ef")
+        self.setStyleSheet(f"QFrame#roleTile {{ background:{fill}; border:1px solid {border};"
+                           "border-radius:9px; } QFrame#roleTile:hover {border-color:#44b592;}")
+        self.setToolTip(f"{self.name} · {'跳过' if skip else '参与'} · 点击头像编辑技能")
+        self.check.setToolTip("勾选后跳过该角色")
+
+    def _changed(self, checked):
+        self._style()
+        self.toggled.emit()
 
     def isChecked(self) -> bool:  # noqa: N802
         return self.check.isChecked()
 
     def setChecked(self, value: bool) -> None:  # noqa: N802
         self.check.setChecked(value, emit=False)
+        self._style()
 
     def mouseReleaseEvent(self, event):  # noqa: N802
-        # 点整行都能勾，别只让用户去点那个小方块
+        # 头像和名字只切换技能库，勾选框专管跳过。
         if event.button() == Qt.LeftButton:
-            self.check.setChecked(not self.check.isChecked())
-            self.toggled.emit()
             self.clicked.emit(self.name)
             event.accept()
             return
@@ -264,7 +277,7 @@ class CharacterPicker(QWidget):
 
         head = QHBoxLayout()
         head.setSpacing(8)
-        head.addWidget(W.label("角色", FS_SMALL, C["text_2"], bold=True))
+        head.addWidget(W.label("点击头像编辑技能", FS_SMALL, C["text_2"], bold=True))
         self.lbl_count = W.label("", FS_SMALL, C["text_muted"])
         head.addWidget(self.lbl_count)
 
@@ -275,6 +288,7 @@ class CharacterPicker(QWidget):
             btn = QPushButton(text)
             btn.setProperty("class", "mini")
             btn.setFixedHeight(26)
+            btn.setMinimumWidth(76 if text == "全部可进" else 50)
             btn.setToolTip(tip)
             btn.setCursor(Qt.PointingHandCursor)
             btn.clicked.connect(slot)
@@ -291,25 +305,19 @@ class CharacterPicker(QWidget):
             f"border: 1px solid {C['border']}; border-radius: 8px; }}")
 
         host = QWidget()
-        lay = QVBoxLayout(host)
+        lay = QGridLayout(host)
         lay.setContentsMargins(4, 4, 4, 4)
-        lay.setSpacing(0)
-        for name in self._names:
+        lay.setSpacing(6)
+        for i, name in enumerate(self._names):
             # 勾上 = 这个角色不进副本（默认全都不勾 = 都能刷）
             row = CharRow(name, False, self._rows_map)
             row.toggled.connect(self._on_row_toggled)
             row.clicked.connect(self.focusRequested.emit)
-            lay.addWidget(row)
+            lay.addWidget(row, i // 3, i % 3)
             self._rows[name] = row
-        lay.addStretch(1)
         self.scroll.setWidget(host)
         root.addWidget(self.scroll)
 
-        hint = W.label("勾上 = 这个角色**不进副本**（默认全不勾 = 都能刷）。"
-                       "读面板、挑角色、切技能组都由程序在跑的时候自己做，不用手动操作。",
-                       11, C["text_muted"])
-        hint.setWordWrap(True)
-        root.addWidget(hint)
         self._refresh_count()
 
     # ---- 读写（值 = 「不进副本」的角色名列表）
