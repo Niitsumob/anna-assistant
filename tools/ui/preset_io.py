@@ -3,7 +3,8 @@ from copy import deepcopy
 import json
 import math
 
-FORMAT = "role-skill-preset/1"
+FORMAT = "role-skill-preset/2"
+LEGACY_FORMAT = "role-skill-preset/1"
 LIMIT = 1024 * 1024
 
 
@@ -27,7 +28,7 @@ def export_data(model):
                         ("steps", "cooldown", "repeat", "hold_dir", "note") if k in g}
     return {"format": FORMAT, "character": model.path.stem, "groups": groups,
             "seconds": cfg["_seconds"], "speeds": cfg.get("_speeds", {}),
-            "casts": cfg.get("_casts", {}), "custom": cfg.get("_custom_delays", {})}
+            "custom": cfg.get("_custom_delays", {})}
 
 
 def read_file(path):
@@ -37,7 +38,9 @@ def read_file(path):
 
 def merge(model, data, keys, directions):
     """构造独立候选配置，只有用户确认后才替换编辑中的配置。"""
-    require(isinstance(data, dict) and data.get("format") == FORMAT, "无法识别此预设版本")
+    from skill_presets import MAX_CASTS
+
+    require(isinstance(data, dict) and data.get("format") in (FORMAT, LEGACY_FORMAT), "无法识别此预设版本")
     role = data.get("character")
     require(role == model.path.stem, f"请先切换到预设对应的角色「{role}」")
     groups = data.get("groups")
@@ -47,7 +50,7 @@ def merge(model, data, keys, directions):
     require(isinstance(seconds, list) and len(seconds) == 5, "需要五档释放速度")
     cfg["_seconds"] = [number(v, 0.03, 10) for v in seconds]
     for field, target, low, high in (("speeds", "_speeds", 0, 4),
-                                     ("casts", "_casts", 1, 3),
+                                     ("casts", "_casts", 1, MAX_CASTS),
                                      ("custom", "_custom_delays", 0.03, 30)):
         settings = data.get(field, {})
         require(isinstance(settings, dict), "技能参数格式不正确")
@@ -56,6 +59,7 @@ def merge(model, data, keys, directions):
             require(field == "custom" or type(v) is int, "连按次数和档位必须为整数")
             number(v, low, high)
         cfg[target] = dict(settings)
+    shared = cfg.pop("_casts", {})
     for name, g in groups.items():
         require(0 < len(name.strip()) <= 80 and not name.startswith("_")
                 and name not in ("loop", "triggers") and name.isprintable(), "技能组名称无效")
@@ -68,6 +72,10 @@ def merge(model, data, keys, directions):
             require(isinstance(step, dict) and isinstance(step.get("key"), str)
                     and step["key"] in keys, f"{name} 含未识别的技能或按键")
             entry = {"key": step["key"]}
+            count = step.get("casts", shared.get(step["key"], 1))
+            require(type(count) is int and 1 <= count <= MAX_CASTS, "步骤连按次数无效")
+            if count > 1:
+                entry["casts"] = count
             if "dir" in step:
                 require(step["dir"] in directions, "技能方向无效")
                 entry["dir"] = step["dir"]

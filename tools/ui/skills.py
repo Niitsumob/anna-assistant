@@ -23,9 +23,10 @@ from .paths import app_root, user_root
 WORKSPACE = app_root()
 sys.path.insert(0, str(WORKSPACE / "poc"))
 import skill_presets as presets
-from .skill_tiles import Tiles, SpeedBoard, tile, rules_icon
-from PySide6.QtWidgets import QTabWidget
-from role_skills import CLASS_BY_NAME, icons  # noqa: E402
+from .skill_tiles import Tiles, SpeedBoard, tile
+from PySide6.QtWidgets import QTabWidget, QButtonGroup
+from .skill_tiles import LABELS, CAST_LABELS, CHOICE_STYLE
+from role_skills import CLASS_BY_NAME, icons, usable_icons, COMMON, PETS, POTIONS  # noqa: E402
 
 SKILLS_DIR = user_root() / "poc" / "skills"
 
@@ -170,7 +171,7 @@ def problems_of(cfg: dict, character: str) -> list[str]:
     """
     problems: list[str] = []
     names = group_names(cfg)
-    valid_names = icons(CLASS_BY_NAME.get(character, ""))
+    valid_names = usable_icons(CLASS_BY_NAME.get(character, ""))
     for name in names:
         if name == "open_buff" and not _steps(cfg[name]):
             continue        # 开局 BUFF 可以故意留空（进图不放）
@@ -340,7 +341,7 @@ class SkillModel(QObject):
 
     def group_icon(self, name, images=None):
         if images is None:
-            images = icons(CLASS_BY_NAME.get(self.path.stem, ""))
+            images = usable_icons(CLASS_BY_NAME.get(self.path.stem, ""))
         steps = _steps(self.cfg.get(name, {}))
         if steps:
             key = steps[0]["key"]
@@ -409,76 +410,88 @@ class SkillPicker(QWidget):
 
 
 class StepDialog(QDialog):
-    """添加 / 修改一个按键步骤。"""
+    """次数和方向只作用于当前步骤，速度按角色共享。"""
 
-    def __init__(self, parent: QWidget | None, step: dict | None = None, *, character: str):
+    def __init__(self, parent, step, *, character, cfg):
         super().__init__(parent)
-        self.setWindowTitle("按键步骤")
-        self.setModal(True)
-        self.setMinimumWidth(340)
-        self.result_step: dict | None = None
+        self.setWindowTitle("技能属性")
+        self.setMinimumWidth(344)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(9)
+        key = step["key"]
+        header = QHBoxLayout()
+        pic = QLabel()
+        path = usable_icons(CLASS_BY_NAME.get(character, "")).get(key)
+        pic.setPixmap(tile(key, path, None).icon().pixmap(38, 43))
+        header.addWidget(pic)
+        header.addWidget(W.label(key, FS_BASE, C["text"], bold=True), 1)
+        layout.addLayout(header)
 
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 14, 16, 12)
-        lay.setSpacing(10)
+        def choices(title, labels, current):
+            layout.addWidget(W.label(title, FS_SMALL, C["text_2"], bold=True))
+            group = QButtonGroup(self)
+            row = QHBoxLayout()
+            row.setSpacing(5)
+            for index, label in enumerate(labels):
+                button = QPushButton(label)
+                button.setAutoDefault(False)
+                button.setCheckable(True)
+                button.setStyleSheet(CHOICE_STYLE)
+                group.addButton(button, index)
+                button.setChecked(index == current)
+                row.addWidget(button, 1)
+            layout.addLayout(row)
+            return group
 
-        # ---- 技能图标网格（主用法）
-        lay.addWidget(W.label("按图标选择技能，换键后也能找到",
-                              FS_SMALL, C["text_muted"]))
-        self.picker = SkillPicker(character=character)
-        lay.addWidget(self.picker)
-
-        # 回填：选中已有步骤的技能图标（老配置里的纯按键步骤也能显示出来）
-        if step and step.get("key"):
-            k = str(step["key"])
-            if k in self.picker._buttons:
-                self.picker.select(k)
-            elif k in VK:
-                self._legacy_key = k
-
-        form = QFormLayout()
-        form.setSpacing(9)
-
-        self.cb_dir = W.ComboBox()
-        self.cb_dir.addItem("不按方向", "")
-        for d in DIR_KEYS:
-            self.cb_dir.addItem(f"按住 {d}", d)
-        if step and step.get("dir"):
-            idx = self.cb_dir.findData(step["dir"])
-            self.cb_dir.setCurrentIndex(max(0, idx))
-        form.addRow("按住方向", self.cb_dir)
-
-        lay.addLayout(form)
-
-        hint = W.label("有形态差异的技能才需要按住方向，例如 ↓G 就选 DOWN + G。",
-                       FS_SMALL, C["text_muted"])
-        hint.setWordWrap(True)
-        lay.addWidget(hint)
-
+        count = presets.casts(step)
+        self.casts = choices("连按次数 · 仅本步骤", CAST_LABELS, min(count, 3) - 1)
+        self.custom_count = W.SpinBox()
+        self.custom_count.setRange(3, presets.MAX_CASTS)
+        self.custom_count.setSuffix(" 次")
+        self.custom_count.setAccessibleName("自定义连按次数")
+        self.custom_count.setValue(max(3, count))
+        self.custom_count.setVisible(count >= 3)
+        self.casts.button(2).toggled.connect(self.custom_count.setVisible)
+        self.casts.button(2).clicked.connect(lambda: self.custom_count.setFocus(Qt.MouseFocusReason))
+        self.casts.button(2).clicked.connect(self.custom_count.selectAll)
+        layout.addWidget(self.custom_count)
+        self.speed = None
+        if key in COMMON:
+            layout.addWidget(W.label("释放速度 · 固定快速档", FS_SMALL, C["text_muted"]))
+        else:
+            custom = "_legacy_delay" in step or key in cfg.get("_custom_delays", {})
+            self.speed = choices("释放速度 · 该角色所有组共享", LABELS if custom else LABELS[:-1],
+                                 5 if custom else presets.speed_index(cfg, key))
+            for i, seconds in enumerate(cfg.get("_seconds", presets.SPEEDS)):
+                self.speed.button(i).setToolTip(f"{seconds:g} 秒")
+        self.directions = ("", "UP", "DOWN", "LEFT", "RIGHT")
+        direction = step.get("dir", "")
+        self.direction = choices("按住方向 · 仅本步骤", ("无", "↑", "↓", "←", "→"),
+                                 self.directions.index(direction) if direction in self.directions else 0)
+        layout.addSpacing(4)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Ok).setText("确定")
         buttons.button(QDialogButtonBox.Cancel).setText("取消")
-        buttons.accepted.connect(self._accept)
+        buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        lay.addWidget(buttons)
+        layout.addWidget(buttons)
 
-    def _accept(self) -> None:
-        key = self.picker.current or getattr(self, "_legacy_key", "")
-        if not key:
-            from PySide6.QtWidgets import QMessageBox
-            QMessageBox.warning(
-                self, "还没选技能",
-                "请先在图标网格里点选一个技能。")
-            return
-        step = {"key": key}
-        d = self.cb_dir.currentData()
-        if d:
-            step["dir"] = d
-        self.result_step = step
-        self.accept()
-
-
-# ---------------------------------------------------------------- 条件触发对话框
+    def apply(self, model, step):
+        key = step["key"]
+        count = self.custom_count.value() if self.casts.checkedId() == 2 else self.casts.checkedId() + 1
+        if count == 1:
+            step.pop("casts", None)
+        else:
+            step["casts"] = count
+        speed = self.speed.checkedId() if self.speed else -1
+        if 0 <= speed < len(presets.SPEEDS):
+            presets.assign(model.cfg, model.group_names(), [key], speed)
+        direction = self.directions[self.direction.checkedId()]
+        if direction:
+            step["dir"] = direction
+        else:
+            step.pop("dir", None)
 
 
 class TriggerDialog(QDialog):
@@ -521,7 +534,7 @@ class TriggerDialog(QDialog):
         self.sp_threshold.setRange(0.0, 1.0)
         self.sp_threshold.setSingleStep(0.05)
         self.sp_threshold.setDecimals(2)
-        self.sp_threshold.setValue(float(rule.get("threshold", 0.5) or 0.5))
+        self.sp_threshold.setValue(float(rule.get("threshold", 0.5)))
         form.addRow("阈值", self.sp_threshold)
 
         self.sp_cooldown = W.DoubleSpinBox()
@@ -766,7 +779,7 @@ class SkillGroupEditor(_ModelView):
         self._update_status()
 
     def _candidate(self, data):
-        keys = set(icons(CLASS_BY_NAME.get(self.model.path.stem, ""))) | set(VK)
+        keys = set(usable_icons(CLASS_BY_NAME.get(self.model.path.stem, ""))) | set(VK)
         return preset_io.merge(self.model, data, keys, DIR_KEYS)
 
     def _export_preset(self):
@@ -807,7 +820,7 @@ class SkillGroupEditor(_ModelView):
         msg.setTextFormat(Qt.PlainText)
         msg.setText(f"{self.model.path.stem} · 导入 {len(groups)} 组，替换 {len(overlap)} 个同名组")
         msg.setInformativeText(
-            "将替换该角色的速度与连按设置。其他组和副本规则保留。点击保存后才写入文件。"
+            "将替换该角色的速度及同名组的步骤设置。其他组和副本规则保留。点击保存后才写入文件。"
             + ("\n同名组 " + "、".join(overlap[:8]) if overlap else "")
             + ("\n含直接按键 " + "、".join(raw) if raw else ""))
         msg.setDetailedText("、".join(groups))
@@ -871,7 +884,7 @@ class SkillGroupEditor(_ModelView):
         head.addStretch(1)
         lay.addLayout(head)
 
-        head.addWidget(W.label("拖动排序 · 右键修改方向或删除", FS_SMALL, C["text_muted"]))
+        head.addWidget(W.label("双击设置 · 拖动排序 · 右键更多", FS_SMALL, C["text_muted"]))
         self.step_list = Tiles("steps")
         self.step_list.setFixedHeight(121)
         self.step_list.moved.connect(self._reorder)
@@ -879,11 +892,34 @@ class SkillGroupEditor(_ModelView):
         self.step_list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.step_list.customContextMenuRequested.connect(self._step_menu)
         lay.addWidget(self.step_list)
-        lay.addWidget(W.label("可用技能   ·   点击追加", FS_SMALL, C["text_muted"]))
+        self.catalog = QTabWidget()
+        self.catalog.setFixedHeight(248)
+        self.catalog.setStyleSheet("""
+            QTabWidget::pane {border:0; padding-top:4px;}
+            QTabBar::tab {padding:5px 14px; color:#677d98; border-bottom:2px solid transparent;}
+            QTabBar::tab:selected {color:#007d53; border-bottom:2px solid #00ad7e; font-weight:bold;}
+        """)
         self.library = Tiles("library")
-        self.library.setFixedHeight(236)
-        self.library.itemClicked.connect(lambda item: self._append(item.data(Qt.UserRole)))
-        lay.addWidget(self.library)
+        self.catalog.addTab(self.library, "角色技能")
+        common = QWidget()
+        rows = QVBoxLayout(common)
+        rows.setContentsMargins(0, 4, 0, 0)
+        rows.setSpacing(4)
+        self.pets = Tiles("library", 48)
+        self.potions = Tiles("library", 48)
+        for label, grid in (("宠物技能", self.pets), ("药水", self.potions)):
+            rows.addWidget(W.label(label, FS_SMALL, C["text_2"], bold=True))
+            grid.setFixedHeight(74)
+            rows.addWidget(grid)
+        rows.addWidget(W.label("固定快速档 · 按游戏技能栏中的键位释放", FS_SMALL, C["text_muted"]))
+        rows.addStretch()
+        self.catalog.addTab(common, "宠物与药水")
+        self.step_list.sources = (self.library, self.pets, self.potions)
+        self.step_list.placed.connect(self._place_skill)
+        for grid in self.step_list.sources:
+            grid.itemClicked.connect(lambda item: self._append(item.data(Qt.UserRole)))
+        lay.addWidget(self.catalog)
+        lay.addWidget(W.label("点击追加 · 拖到中央替换、边缘插入", FS_SMALL, C["text_muted"]))
         return card
 
     # ------------------------------------------------------------ 读
@@ -909,7 +945,7 @@ class SkillGroupEditor(_ModelView):
         self.lbl_name.setToolTip("")
         self.group_list.clear()
         names = sorted(self.model.group_names(), key=sort_key)
-        images = icons(CLASS_BY_NAME.get(self.model.path.stem, ""))
+        images = usable_icons(CLASS_BY_NAME.get(self.model.path.stem, ""))
         for name in names:
             g = self.cfg[name]
             # 用户 2026-12-12：列表里统一只显示组名本身（不再拼「位移 · move1」），
@@ -973,15 +1009,17 @@ class SkillGroupEditor(_ModelView):
 
     def _refresh_steps(self) -> None:
         self.step_list.clear()
-        self.library.clear()
-        images = icons(CLASS_BY_NAME.get(self.model.path.stem, ""))
-        self.library.setEnabled(bool(self.current))
+        for grid in self.step_list.sources:
+            grid.clear()
+        images = usable_icons(CLASS_BY_NAME.get(self.model.path.stem, ""))
+        self.catalog.setEnabled(bool(self.current))
         for key, path in images.items():
             i = presets.speed_index(self.cfg, key)
             if key in self.cfg.get("_custom_delays", {}):
                 i = 5
             seconds = presets.delay(self.cfg, {"key": key})
-            self.library.addItem(tile(key, path, i, f"{seconds:g}s", casts=presets.casts(self.cfg, key)))
+            grid = self.pets if key in PETS else self.potions if key in POTIONS else self.library
+            grid.addItem(tile(key, path, i, f"{seconds:g}s", size=grid.iconSize().width()))
         if not self.current:
             return
         group_icon = self.model.group_icon(self.current, images)
@@ -993,19 +1031,36 @@ class SkillGroupEditor(_ModelView):
             i = (5 if "_legacy_delay" in step or key in self.cfg.get("_custom_delays", {})
                  else presets.speed_index(self.cfg, key))
             item = tile(key, images.get(key), i, f"{presets.delay(self.cfg, step):g}s", direction=step.get("dir"),
-                        casts=presets.casts(self.cfg, key))
+                        casts=presets.casts(step))
             item.setData(Qt.UserRole, step)
             self.step_list.addItem(item)
 
     def _append(self, key):
         if not self.current:
             return
+        self._place_skill(key, self.step_list.count(), False)
+
+    def _place_skill(self, key, row, replace):
+        if not self.current:
+            return
         group = self.cfg[self.current]
-        group["steps"] = _steps(group) + [{"key": key}]
+        steps = _steps(group)
+        if not 0 <= row <= len(steps) - int(replace):
+            return
+        if replace:
+            if steps[row]["key"] == key:
+                return
+            steps[row] = {**steps[row], "key": key}
+            steps[row].pop("_legacy_delay", None)
+            steps[row].pop("casts", None)
+        else:
+            steps.insert(row, {"key": key})
+        group["steps"] = steps
         group.pop("keys", None)
         self.model.mark_dirty()
         self._refresh_steps()
-        self.step_list.scrollToBottom()
+        self.step_list.setCurrentRow(row)
+        self.step_list.scrollToItem(self.step_list.item(row))
 
     def _reorder(self, _, dest):
         row = self.step_list.currentRow()
@@ -1018,6 +1073,8 @@ class SkillGroupEditor(_ModelView):
             return
         self.step_list.setCurrentItem(item)
         menu = QMenu(self)
+        menu.addAction("技能属性", self._edit_step)
+        menu.addSeparator()
         for key, title in [("", "默认方向"), ("UP","↑"), ("DOWN","↓"), ("LEFT","←"), ("RIGHT","→")]:
             if not key or key in DIR_KEYS:
                 menu.addAction(title).triggered.connect(lambda checked=False, k=key: self._direction(k))
@@ -1090,13 +1147,12 @@ class SkillGroupEditor(_ModelView):
         if row < 0:
             return
         steps = _steps(self.cfg[self.current])
-        dlg = StepDialog(self, steps[row], character=self.model.path.stem)
-        if dlg.exec() != QDialog.Accepted or dlg.result_step is None:
+        dlg = StepDialog(self, steps[row], character=self.model.path.stem, cfg=self.cfg)
+        if dlg.exec() != QDialog.Accepted:
             return
-        if steps[row]["key"] == dlg.result_step["key"] and "_legacy_delay" in steps[row]:
-            dlg.result_step["_legacy_delay"] = steps[row]["_legacy_delay"]
-        steps[row] = dlg.result_step
         self.cfg[self.current]["steps"] = steps
+        dlg.apply(self.model, steps[row])
+        self.speed.refresh()
         self.model.mark_dirty()
         self._refresh_steps()
         self.step_list.setCurrentRow(row)
@@ -1174,21 +1230,27 @@ class SkillOrderEditor(_ModelView):
         self.chooser.close_btn.clicked.connect(lambda: self.add_button.setChecked(False))
         self.add_button.toggled.connect(self._show_chooser)
         root.addWidget(self.chooser)
-        self.rules = QWidget()
+        self.rules = QFrame()
+        self.rules.setObjectName("combatRules")
+        self.rules.setStyleSheet("""
+            QFrame#combatRules {background:#f6f9fc; border:1px solid #dce5ef; border-radius:10px;}
+            QFrame#combatRules QListWidget {background:white; border:1px solid #dce5ef; border-radius:6px;}
+            QFrame#combatRules QListWidget::item {padding:5px; color:#243c58;}
+            QFrame#combatRules QListWidget::item:selected {background:#d8f6ea; color:#00634c;}
+        """)
         rules = QVBoxLayout(self.rules)
-        rules.setContentsMargins(0, 4, 0, 4)
+        rules.setContentsMargins(12, 10, 12, 10)
+        rules.setSpacing(8)
+        self._build_buff_row(rules)
         self._build_priority_rows(rules)
         self._build_trigger_row(rules)
-        self._build_buff_row(rules)
-        self.rules.hide()
-        root.addWidget(self.rules)
-        self.toggle_rules.toggled.connect(self.rules.setVisible)
+        root.insertWidget(0, self.rules)
 
     def _build_priority_rows(self, parent_lay) -> None:
         row = QHBoxLayout()
         row.setSpacing(6)
         name = W.label("最高优先级", FS_SMALL, C["text_muted"])
-        name.setFixedWidth(64)
+        name.setFixedWidth(76)
         row.addWidget(name)
 
         self.cb_priority = W.ComboBox()
@@ -1196,42 +1258,38 @@ class SkillOrderEditor(_ModelView):
         self.cb_priority.setMinimumWidth(130)
         self.cb_priority.currentIndexChanged.connect(self._on_priority_changed)
         row.addWidget(self.cb_priority, 1)
-        parent_lay.addLayout(row)
-
-        row2 = QHBoxLayout()
-        row2.setSpacing(6)
-        spacer = W.label("", FS_SMALL, C["text_muted"])
-        spacer.setFixedWidth(64)
-        row2.addWidget(spacer)
-        row2.addWidget(W.label("每", FS_SMALL, C["text_muted"]))
+        self.priority_mode = W.ComboBox()
+        self.priority_mode.addItem("技能就绪", "ready")
+        self.priority_mode.addItem("固定间隔", "timer")
+        self.priority_mode.setFixedSize(105, 28)
+        self.priority_mode.currentIndexChanged.connect(self._on_priority_changed)
+        row.addWidget(self.priority_mode)
         self.sp_priority = W.DoubleSpinBox()
         self.sp_priority.setRange(0.2, 120.0)
         self.sp_priority.setSingleStep(0.1)
         self.sp_priority.setDecimals(1)
         self.sp_priority.setSuffix(" 秒")
         self.sp_priority.setFixedWidth(92)
-        self.sp_priority.setToolTip("按位移技能的 CD 来设，到点就放")
+        self.sp_priority.setToolTip("上次发键结束后，至少间隔这么久再检查")
         self.sp_priority.valueChanged.connect(self._on_priority_changed)
-        row2.addWidget(self.sp_priority)
+        row.addWidget(self.sp_priority)
 
         self.chk_priority = QCheckBox("启用")
-        self.chk_priority.setToolTip("勾上后这一组会抢在一切之前，按上面的间隔释放")
+        self.chk_priority.setToolTip("组间优先检查，跳过冷却中的技能")
         self.chk_priority.toggled.connect(self._on_priority_changed)
-        row2.addWidget(self.chk_priority)
-        row2.addStretch(1)
-        parent_lay.addLayout(row2)
+        row.addWidget(self.chk_priority)
+        parent_lay.addLayout(row)
 
     def _build_buff_row(self, parent_lay) -> None:
         row = QHBoxLayout()
         row.setSpacing(6)
         name = W.label("开局 BUFF", FS_SMALL, C["text_muted"])
-        name.setFixedWidth(64)
+        name.setFixedWidth(76)
         row.addWidget(name)
 
-        self.chk_buff = QCheckBox("进图后自动释放一次")
+        self.chk_buff = QCheckBox("启用")
         self.chk_buff.setToolTip("取消勾选后进副本不会自动放这个组")
         self.chk_buff.toggled.connect(self._on_buff_toggled)
-        row.addWidget(self.chk_buff)
 
         # 2026-12-12 用户要求：进图后放哪个组要能自己挑，不再写死 open_buff。
         # 「万一有用户进图不想释放这个 buff、想放别的技能呢」——
@@ -1242,6 +1300,8 @@ class SkillOrderEditor(_ModelView):
         self.cb_buff.setToolTip("可提前选组，勾选后才会在进图时释放")
         self.cb_buff.currentIndexChanged.connect(self._on_buff_group_changed)
         row.addWidget(self.cb_buff, 1)
+        row.addWidget(W.label("进图释放一次", FS_SMALL, C["text_muted"]))
+        row.addWidget(self.chk_buff)
 
         self.lbl_buff_group = W.label("", FS_SMALL, C["text_muted"])
         row.addWidget(self.lbl_buff_group)
@@ -1254,6 +1314,7 @@ class SkillOrderEditor(_ModelView):
         row.addWidget(self.role_label)
         lst = GroupStrip(self.model)
         lst.inserted.connect(self._insert_group)
+        lst.removeRequested.connect(lambda: self._order_remove(lst))
         lst.reordered.connect(lambda: self._order_sync(lst))
         row.addWidget(lst, 1)
         remove = QPushButton("×")
@@ -1272,13 +1333,6 @@ class SkillOrderEditor(_ModelView):
         """)
         lst.addRequested.connect(lambda: self.add_button.setChecked(True))
         row.addWidget(self.add_button)
-        self.toggle_rules = QPushButton()
-        self.toggle_rules.setIcon(rules_icon())
-        self.toggle_rules.setFixedSize(40, 30)
-        self.toggle_rules.setCheckable(True)
-        self.toggle_rules.setToolTip("释放条件 · 开局技能 · 优先级")
-        self.toggle_rules.setAccessibleName("释放条件")
-        row.addWidget(self.toggle_rules)
         parent_lay.addLayout(row)
         return lst
 
@@ -1286,29 +1340,36 @@ class SkillOrderEditor(_ModelView):
         row = QHBoxLayout()
         row.setSpacing(6)
         name = W.label("条件触发", FS_SMALL, C["text_muted"])
-        name.setFixedWidth(64)
+        name.setFixedWidth(76)
         row.addWidget(name)
 
         self.trigger_list = QListWidget()
-        self.trigger_list.setFixedHeight(72)
-        self.trigger_list.setSelectionMode(QAbstractItemView.SingleSelection)
         self.trigger_list.itemDoubleClicked.connect(lambda _i: self._edit_trigger())
+        self.trigger_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.trigger_list.customContextMenuRequested.connect(self._trigger_menu)
+        self.trigger_list.setToolTip("双击编辑 · 右键添加或删除")
         row.addWidget(self.trigger_list, 1)
-
-        for text, slot, tip in (
-                ("＋", self._add_trigger, "新建一条触发规则"),
-                ("改", self._edit_trigger, "编辑选中的规则"),
-                ("×", self._del_trigger, "删除选中的规则")):
-            btn = QPushButton(text)
-            btn.setProperty("class", "mini")
-            btn.setFixedSize(28, 26)
-            btn.setToolTip(tip)
-            btn.setToolTip("从循环移除" if text == "×" else "添加技能组")
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.clicked.connect(slot)
-            row.addWidget(btn)
-
+        self.empty_rule = QPushButton("＋  添加血量或蓝量条件")
+        self.empty_rule.setProperty("class", "mini")
+        self.empty_rule.clicked.connect(self._add_trigger)
+        row.addWidget(self.empty_rule, 1)
+        self.add_rule = QPushButton("＋")
+        self.add_rule.setFixedSize(32, 28)
+        self.add_rule.setToolTip("新增条件")
+        self.add_rule.clicked.connect(self._add_trigger)
+        row.addWidget(self.add_rule)
         parent_lay.addLayout(row)
+
+    def _trigger_menu(self, pos):
+        menu = QMenu(self)
+        item = self.trigger_list.itemAt(pos)
+        if item:
+            self.trigger_list.setCurrentItem(item)
+            menu.addAction("编辑条件", self._edit_trigger)
+            menu.addAction("删除条件", self._del_trigger)
+            menu.addSeparator()
+        menu.addAction("添加条件", self._add_trigger)
+        menu.exec(self.trigger_list.viewport().mapToGlobal(pos))
 
     # ------------------------------------------------------------ 读
 
@@ -1348,13 +1409,16 @@ class SkillOrderEditor(_ModelView):
         self.cb_priority.addItem("（不设）", "")
         for g in sorted(self.model.group_names(), key=sort_key):
             # 只显示组名；userData 保留组名，_on_priority_changed 靠 currentData() 取值
-            self.cb_priority.addItem(g, g)
+            self.cb_priority.addItem(self.model.group_icon(g), g, g)
         idx = self.cb_priority.findData(prio.get("group", "") or "")
         self.cb_priority.setCurrentIndex(max(0, idx))
         try:
             interval = float(prio.get("interval", 2.0) or 2.0)
         except (TypeError, ValueError):
             interval = 2.0
+        timer = bool(prio) and prio.get("mode") != "ready"
+        self.priority_mode.setCurrentIndex(int(timer))
+        self.sp_priority.setVisible(timer)
         self.sp_priority.setValue(max(0.2, interval))
         self.chk_priority.setChecked(bool(prio.get("enabled", False)))
         self._suspend = prev_suspend
@@ -1363,7 +1427,9 @@ class SkillOrderEditor(_ModelView):
         if self._suspend:
             return
         loop = self.cfg.setdefault("loop", {})
+        self.sp_priority.setVisible(self.priority_mode.currentData() == "timer")
         loop["priority"] = {
+            "mode": self.priority_mode.currentData(),
             "group": self.cb_priority.currentData() or "",
             "interval": round(float(self.sp_priority.value()), 2),
             "enabled": bool(self.chk_priority.isChecked()),
@@ -1426,7 +1492,7 @@ class SkillOrderEditor(_ModelView):
         try:
             self.cb_buff.clear()
             for n in names:
-                self.cb_buff.addItem(n, n)
+                self.cb_buff.addItem(self.model.group_icon(n), n, n)
             if target:
                 self.cb_buff.setCurrentIndex(max(0, self.cb_buff.findData(target)))
             self.chk_buff.setEnabled(bool(names))
@@ -1477,6 +1543,10 @@ class SkillOrderEditor(_ModelView):
     # ---- 输出循环
 
     def _update_icon(self, name, icon):
+        for combo in (self.cb_buff, self.cb_priority):
+            index = combo.findData(name)
+            if index >= 0:
+                combo.setItemIcon(index, icon)
         if self.add_button.isChecked():
             self._populate_chooser()
         for row in range(self.attack_list.count()):
@@ -1498,14 +1568,14 @@ class SkillOrderEditor(_ModelView):
         self._update_status()
 
     def _populate_chooser(self):
-        images = icons(CLASS_BY_NAME.get(self.model.path.stem, ""))
+        images = usable_icons(CLASS_BY_NAME.get(self.model.path.stem, ""))
         entries = []
         for name in sorted(self.model.group_names(), key=sort_key):
             preview = []
             for step in _steps(self.cfg[name]):
                 key = step["key"]
                 preview.append(tile(key, images.get(key), None, size=28,
-                                    direction=step.get("dir"), casts=presets.casts(self.cfg, key)).icon())
+                                    direction=step.get("dir"), casts=presets.casts(step)).icon())
             entries.append((name, preview))
         self.chooser.populate(entries)
 
@@ -1550,13 +1620,19 @@ class SkillOrderEditor(_ModelView):
             body = f"{TRIGGER_LABEL[kind]} {float(rule.get('threshold', 0.5)) * 100:.0f}% → {group}"
         else:
             body = f"{kind} → {group}"
-        return f"{index:02d}.  {body}{mark}"
+        cd = float(rule.get("cooldown", 0))
+        return f"{body}    ·    间隔 {cd:g} 秒{mark}"
 
     def _refresh_triggers(self) -> None:
         if not hasattr(self, "trigger_list"):
             return
         prev = self._suspend
         self._suspend = True
+        count = len(self.model.triggers())
+        self.trigger_list.setFixedHeight(6 + 32 * min(3, count))
+        self.trigger_list.setVisible(bool(count))
+        self.empty_rule.setVisible(not count)
+        self.add_rule.setVisible(bool(count))
         self.trigger_list.clear()
         for i, rule in enumerate(self.model.triggers(), 1):
             item = QListWidgetItem(self._trigger_line(i, rule))

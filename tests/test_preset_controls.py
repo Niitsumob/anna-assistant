@@ -39,7 +39,7 @@ class PresetControls(unittest.TestCase):
     def test_share_roundtrip_and_cancel(self):
         model = skills.SkillModel(self.path)
         editor = skills.SkillGroupEditor(model)
-        editor.speed.set_casts(["A", "Q"], 3)
+        model.cfg["burst"]["steps"][0]["casts"] = 10
         editor.speed.assign(["A"], 1)
         editor.speed.spins[1].setValue(0.45)
         out = self.root / "share.json"
@@ -63,13 +63,15 @@ class PresetControls(unittest.TestCase):
         self.assertTrue(model.save())
         cfg = sg.load_config(self.path)
         self.assertEqual(cfg["loop"]["attack_cycle"], ["local"])
-        self.assertEqual(cfg["_casts"], {"A": 3, "Q": 3})
+        self.assertEqual(cfg["burst"]["steps"][0]["casts"], 10)
+        self.assertNotIn("casts", cfg["burst"]["steps"][1])
         self.assertEqual(cfg["_seconds"][1], 0.45)
 
     def test_reject_invalid_preset(self):
         model = skills.SkillModel(self.path)
         editor = skills.SkillGroupEditor(model)
-        for field, bad in (("character", "莫娅"), ("casts", {"A": 4}),
+        for field, bad in (("character", "莫娅"), ("casts", {"A": 100}),
+                           ("casts", {"A": 0}), ("casts", {"A": 3.5}),
                            ("speeds", {"A": -1}), ("seconds", [float("nan")]*5),
                            ("groups", {"loop": {"steps": []}}),
                            ("groups", {"bad": {"steps": [{"key": "unknown"}]}})):
@@ -79,10 +81,25 @@ class PresetControls(unittest.TestCase):
                 editor._candidate(data)
         self.assertFalse(model.dirty)
 
+    def test_import_shared_casts_only_for_incoming_steps(self):
+        model = skills.SkillModel(self.path)
+        editor = skills.SkillGroupEditor(model)
+        data = preset_io.export_data(model)
+        data["format"] = "role-skill-preset/1"
+        data["casts"] = {"A": 3}
+        model.cfg["local"] = {"steps": [{"key": "A", "casts": 8}]}
+        incoming = editor._candidate(data)
+        self.assertEqual(incoming["local"]["steps"][0]["casts"], 8)
+        self.assertEqual(incoming["burst"]["steps"][0]["casts"], 3)
+        self.assertNotIn("_casts", incoming)
+        data["groups"]["burst"]["steps"][0]["casts"] = 100
+        with self.assertRaises(ValueError):
+            editor._candidate(data)
+
     def test_multiple_casts(self):
         cfg = sg.load_config(self.path)
-        for count in (1, 2, 3):
-            cfg["_casts"] = {"A": count}
+        for count in (1, 2, 3, 10, 99):
+            cfg["burst"]["steps"][0] = {"key":"A", "casts":count}
             with patch.object(sg.KB, "tap") as tap, patch.object(sg.time, "sleep") as sleep:
                 self.assertEqual(sg.GroupRunner(None, cfg).run("burst"), count + 1)
                 self.assertEqual([c.args[0] for c in tap.call_args_list], ["A"]*count + ["Q"])

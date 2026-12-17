@@ -114,7 +114,7 @@ def _check(kind: str, threshold: float, frame: np.ndarray) -> bool:
 
 def evaluate(trigger: dict, frame: np.ndarray) -> bool:
     """判断一条触发规则成不成立。"""
-    thr = float(trigger.get("threshold", 0.5) or 0.5)
+    thr = float(trigger.get("threshold", 0.5))
     return _check(trigger.get("when", ""), thr, frame)
 
 

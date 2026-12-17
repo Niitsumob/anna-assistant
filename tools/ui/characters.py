@@ -1,19 +1,4 @@
-"""角色选区：**勾上 = 这个角色不进副本**（收在「波动门」卡片的折叠头里）。
-
-为什么放在任务卡片里、而不是全局一列（用户 2026-12-11 明确）：
-以后不止波动门一个副本，不同副本要进去的角色不一样。角色选择必须跟着
-副本任务走，所以勾选结果存进**这个任务自己的选项**
-（`ui_config.json` 的 `options.farm.skip`），由 app 的
-`_on_options_changed` 统一持久化，不写全局配置文件。
-
-头像读 `poc/assets/characters/<角色名>.png`（16 个模板）。
-**必须用 char_detect._imread（cv2.imdecode）**：`cv2.imread` 在 Windows 上
-遇到中文路径会静默返回 None。读出来是 BGR，转 QImage 前要 BGR→RGB。
-
-副本状态面板里的行号来自 `poc/panel_map.json`（{"角色名": [[页,行],...]}），
-显示成 `P3R1 P3R3 P3R7` 的小灰字。
-"""
-
+"""角色勾选表示参与副本，配置和命令行继续使用跳过名单。"""
 from __future__ import annotations
 
 import json
@@ -69,7 +54,7 @@ def all_names() -> list[str]:
     **只列「有识别模板」的角色**（`poc/assets/characters/*.png`）。
     2026-12-12 讨论过：解包立绘还有 6 个角色（米斯丁/李世赫/J/纳塔/哈比/特莉丝），
     但识别模板必须从**副本状态面板截图**裁，而立绘不是同一张图（实测只能匹配到 0.6），
-    所以列出来也没用 —— 程序在面板里认不出它们，勾了「不进副本」也不会生效。
+    所以列出来也没用 —— 程序在面板里认不出它们，设置跳过也不会生效。
     等哪天有账号拥有那些角色、能提供面板截图，再用 `build_from_pages.py` 加进模板即可，
     届时它们会自动出现在这里（`characters_hd/` 里已经有清晰头像了）。
     """
@@ -88,7 +73,7 @@ def normalize(names) -> list[str]:
     """把存下来的勾选列表收敛成「当前真实存在的角色名」，顺序跟界面一致。
 
     不是列表（老配置 / 没存过）→ 默认全选。
-    注意：现在角色区是「勾上 = 不进副本」，默认应该是**一个都不跳**，
+    注意：现在角色区是「勾上 = 参与副本」，默认应该是**一个都不跳**，
     所以要用 `skip_list()`，别用这个。
     """
     every = all_names()
@@ -177,7 +162,7 @@ class CharRow(QFrame):
     """
 
     toggled = Signal()
-    #: 点了这一行（不管勾没勾上）——app 拿它做「编辑这个角色的技能组」联动
+    #: 点了头像（不管勾没勾上）——app 拿它做「编辑这个角色的技能组」联动
     clicked = Signal(str)
 
     def __init__(self, name: str, checked: bool, rows: dict | None = None,
@@ -202,11 +187,15 @@ class CharRow(QFrame):
             self.avatar.setPixmap(pix)
         else:
             self.avatar.setText("?")
+        self.avatar.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self._portrait = pix
+        self._gray = QPixmap.fromImage(pix.toImage().convertToFormat(QImage.Format_Grayscale8)) if pix else None
         row.addWidget(self.avatar)
 
         self.lbl_name = W.label(name, FS_SMALL, C["text"], bold=True)
         if self.static_rows:
             self.lbl_name.setToolTip(f"{name}（上次见它在面板 {self.static_rows}，位置不固定）")
+        self.lbl_name.setAttribute(Qt.WA_TransparentForMouseEvents)
         row.addWidget(self.lbl_name, 1)
 
         self.check = W.RoundCheck(checked)
@@ -215,12 +204,14 @@ class CharRow(QFrame):
         self._style()
 
     def _style(self):
-        skip = self.isChecked()
-        fill, border = ("#fff2ef", "#f2b8a9") if skip else ("#ffffff", "#dde5ef")
+        skip = not self.isChecked()
+        if self._portrait:
+            self.avatar.setPixmap(self._gray if skip else self._portrait)
+        fill, border = ("#f7f8fa", "#dde5ef") if skip else ("#effbf6", "#afe3ce")
         self.setStyleSheet(f"QFrame#roleTile {{ background:{fill}; border:1px solid {border};"
                            "border-radius:9px; } QFrame#roleTile:hover {border-color:#44b592;}")
         self.setToolTip(f"{self.name} · {'跳过' if skip else '参与'} · 点击头像编辑技能")
-        self.check.setToolTip("勾选后跳过该角色")
+        self.check.setToolTip("勾选后参与副本")
 
     def _changed(self, checked):
         self._style()
@@ -234,9 +225,11 @@ class CharRow(QFrame):
         self._style()
 
     def mouseReleaseEvent(self, event):  # noqa: N802
-        # 头像和名字只切换技能库，勾选框专管跳过。
         if event.button() == Qt.LeftButton:
-            self.clicked.emit(self.name)
+            if self.avatar.geometry().contains(event.position().toPoint()):
+                self.clicked.emit(self.name)
+            else:
+                self.check.setChecked(not self.isChecked())
             event.accept()
             return
         super().mouseReleaseEvent(event)
@@ -246,15 +239,7 @@ class CharRow(QFrame):
 
 
 class CharacterPicker(QWidget):
-    """16 行角色勾选：**勾上 = 这个角色不进副本**。
-
-    用户 2026-12-11 明确：这里是全自动刷图的唯一用户输入 ——
-    「用户只要设定哪个角色不进副本就可以」，剩下的（读面板、挑角色、
-    切到对应角色的技能组、进波动门）都由 `poc/farm_rotate.py` 自己完成。
-
-    作为 TaskCard 的自定义区块挂上去；`extra_options()` 返回
-    `{"skip": [...]}`，由卡片合进 options，走 app 现有的持久化通道。
-    """
+    """按任务保存未勾选的角色，兼容旧版 skip。"""
 
     optionsChanged = Signal()
     #: 点了某个角色那一行 —— app 把技能组的「编辑对象」切到这个角色
@@ -283,12 +268,13 @@ class CharacterPicker(QWidget):
 
         head.addStretch(1)
         for text, slot, tip in (
-                ("全部可进", lambda: self._set_all(False), "一个都不跳过"),
-                ("反选", self._invert, "跳过的和能进的对调")):
+                ("全选", lambda: self._set_all(True), "所有角色参与"),
+                ("反选", self._invert, "跳过的和能进的对调"),
+                ("清空", lambda: self._set_all(False), "取消所有勾选")):
             btn = QPushButton(text)
             btn.setProperty("class", "mini")
             btn.setFixedHeight(26)
-            btn.setMinimumWidth(76 if text == "全部可进" else 50)
+            btn.setMinimumWidth(50)
             btn.setToolTip(tip)
             btn.setCursor(Qt.PointingHandCursor)
             btn.clicked.connect(slot)
@@ -309,8 +295,7 @@ class CharacterPicker(QWidget):
         lay.setContentsMargins(4, 4, 4, 4)
         lay.setSpacing(6)
         for i, name in enumerate(self._names):
-            # 勾上 = 这个角色不进副本（默认全都不勾 = 都能刷）
-            row = CharRow(name, False, self._rows_map)
+            row = CharRow(name, True, self._rows_map)
             row.toggled.connect(self._on_row_toggled)
             row.clicked.connect(self.focusRequested.emit)
             lay.addWidget(row, i // 3, i % 3)
@@ -325,21 +310,21 @@ class CharacterPicker(QWidget):
     def set_value(self, value) -> None:
         skip = set(skip_list(value))
         for name, row in self._rows.items():
-            row.setChecked(name in skip)
+            row.setChecked(name not in skip)
         self._refresh_count()
 
     def value(self) -> list[str]:
-        """要跳过的角色（勾上的那些）。"""
-        return [name for name in self._names if self._rows[name].isChecked()]
+        """要跳过的角色（未勾选）。"""
+        return [name for name in self._names if not self._rows[name].isChecked()]
 
     def extra_options(self) -> dict:
         return {"skip": self.value()}
 
     def count_text(self) -> str:
-        skipped = len(self.value())
-        if not skipped:
-            return f"全部可进副本（{len(self._names)} 个）"
-        return f"跳过 {skipped} 个 / {len(self._names)}"
+        return f"已选择 {len(self._names) - len(self.value())} / {len(self._names)}"
+
+    def has_selection(self):
+        return any(row.isChecked() for row in self._rows.values())
 
     # ---- 交互
 

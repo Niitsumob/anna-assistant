@@ -61,7 +61,7 @@ SKILL_CFG = per_char_path(next(iter(CHAR.all_names()), "塞特"))
 OUT_DIR = USER_ROOT / "poc" / "out"
 
 APP_NAME = "安娜小助手"
-APP_VERSION = "v1.3.1"
+APP_VERSION = "v2.0.0"
 LOGO_ICO = WORKSPACE / "poc" / "assets" / "ui" / "logo.ico"
 #: 更新源仓库（"owner/repo"）。发布时填上，用户启动就会收到新版本提示。
 APP_REPO = UPDATE_REPO
@@ -1127,10 +1127,10 @@ class MainWindow(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(8)
 
-        # 1) 角色：勾上的 = 不进副本。全自动流程里唯一需要用户设置的东西。
+        # 1) 角色：勾上的 = 进副本。全自动流程里唯一需要用户设置的东西。
         self.char_picker = self._build_char_picker(opts)
         self._fold_chars = W.Collapsible(
-            "角色筛选", "勾选跳过",
+            "角色筛选", "勾选参与副本",
             expanded=self._chars_open)
         self._fold_chars.set_content(self.char_picker)
         self.char_picker.show()
@@ -1171,7 +1171,7 @@ class MainWindow(QWidget):
         return host
 
     def _build_char_picker(self, opts: dict) -> "CharacterPicker":
-        """角色勾选区（勾上 = 不进副本）。
+        """角色勾选区（勾上 = 进副本）。
 
         这是全自动刷图里唯一需要用户设置的输入（2026-12-11 明确）：
         读面板、挑角色、切技能组都由 `poc/farm_rotate.py` 自己完成。
@@ -1340,6 +1340,11 @@ class MainWindow(QWidget):
         jobs = self._build_jobs()
         if not jobs:
             self.log.append_line("[提示] 没有勾选任何任务")
+            return
+        if (any(job.key == "farm" for job in jobs) and self.char_picker is not None
+                and not self.char_picker.has_selection()):
+            self.log.append_line("[提示] 请至少勾选一个参与波动门的角色")
+            QMessageBox.information(self, "未选择角色", "请在角色筛选中至少勾选一个参与波动门的角色。")
             return
         if not is_admin():
             self.log.append_line("[错误] 需要管理员权限才能操作游戏，请以管理员身份运行")
@@ -1702,32 +1707,22 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
               f"按钮 {len(icons)}，技能 {len(names)}")
         picker.deleteLater()
 
-        # 当前角色配置可能**故意是空的或只有开局 BUFF**（用户 2026-12-13：每个角色单独配）。
-        # 这时先往当前角色配置里塞一个临时组，验证完还原 —— 自检不该依赖用户的配置内容。
-        had_groups = bool(group_names(win.skill_model.cfg))
+        # 用独立样本验证保存，避免用户正在编辑的空组触发校验弹窗。
+        from .skills import presets
         tmp_group = "自检组"
-        if not had_groups:
-            win.skill_model.cfg[tmp_group] = {
-                "steps": ["A", {"key": "D", "after": 0.1}],
-                "gap": 0.2, "cooldown": 1.0}
-            loop = win.skill_model.cfg.setdefault("loop", {})
-            loop["attack_cycle"] = [tmp_group]
-            loop["move_cycle"] = [tmp_group]
-            sk._reload_all()
-            win.skill_order._refresh_all()
-            _pump(app)
+        win.skill_model.cfg = {
+            tmp_group: {"steps": [{"key": "A"}, {"key": "D", "casts": 2}],
+                        "gap": 0.2, "cooldown": 1.0, "hold_dir": True},
+            "loop": {"attack_cycle": [tmp_group]},
+            "triggers": [{"group": tmp_group, "when": "mana_below",
+                          "threshold": 0.5, "cooldown": 5.0, "enabled": True}],
+        }
+        presets.migrate(win.skill_model.cfg, [tmp_group])
+        win.skill_model.notify_structure()
+        _pump(app)
         n_groups = sk.group_list.count()
         check("技能组列表显示配置里的组", n_groups == len(group_names(win.skill_model.cfg)),
               f"count={n_groups}")
-
-        # 下面的用例依赖「有触发规则」和「有这个组」，临时配置里补上 —— 用户真的配有就不动。
-        if not had_groups:
-            if not win.skill_model.cfg.get("triggers"):
-                win.skill_model.cfg["triggers"] = [{
-                    "group": tmp_group, "when": "mana_below",
-                    "threshold": 0.5, "cooldown": 5.0, "enabled": True}]
-            win.skill_order._refresh_all()
-            _pump(app)
 
         gap_name = sk.current
         check("组列表默认选中了一个组", bool(gap_name), str(gap_name))
@@ -1778,7 +1773,8 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
                 # 组内间隔界面上不再可调，这里只验证它原样落盘（合法区间）
                 gap_saved = (0.01 <= float(data[gap_name].get("gap", 0)) <= 1.0
                              if gap_name else False)
-                order_saved = abs(float(data["_seconds"][1]) - 0.37) < 1e-6
+                order_saved = (abs(float(data["_seconds"][1]) - 0.37) < 1e-6
+                               and data[tmp_group]["steps"][1]["casts"] == 2)
                 save_ok = bool(save_ok) and gap_saved and order_saved
                 save_detail = f"组内={gap_saved} 标准档={order_saved}"
             except Exception as exc:  # noqa: BLE001
@@ -1899,11 +1895,8 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
         check("释放顺序面板有高度", win.skill_order.height() >= 46,
               f"h={win.skill_order.height()}")
         check("技能库统一保存", win.skills.btn_save.isVisible())
-        check("释放条件默认收起", win.skill_order.rules.isHidden())
-        win.skill_order.toggle_rules.click()
-        _pump(app)
-        check("调节按钮展开释放条件", win.skill_order.rules.isVisible())
-        win.skill_order.toggle_rules.click()
+        check("释放条件常驻", win.skill_order.rules.isVisible())
+        check("不再需要调节按钮", not hasattr(win.skill_order, "toggle_rules"))
 
         # 「刷新奖励机制」占位折叠头 2026-12-12 删掉了，改测波动门筛选那个折叠区
         fold = getattr(win, "_fold_gate", None)
@@ -2028,7 +2021,7 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
         # 构造时抛 AttributeError 被 Qt 吞掉，表现是「＋ 按钮点了没反应」。
         try:
             from .skills import StepDialog, TriggerDialog
-            d_step = StepDialog(win, {"key": "A"}, character=win.skill_model.path.stem)
+            d_step = StepDialog(win, {"key": "A"}, character=win.skill_model.path.stem, cfg=win.skill_model.cfg)
             d_trig = TriggerDialog(win, None, sorted(sk._group_names()), win._grab_frame)
             dlg_ok, dlg_detail = True, ""
             d_step.deleteLater()
@@ -2099,21 +2092,20 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
             check("角色行不再显示 P1R1 这种位置小字",
                   not any(hasattr(r, "lbl_rows") for r in picker._rows.values()))
 
-            # 语义：**勾上 = 这个角色不进副本**（用户 2026-12-11 明确）
-            picker._set_all(False)
+            picker._set_all(True)
             _pump(app)
             check("默认全部可进副本",
-                  picker.count_text() == f"全部可进副本（{n_all} 个）",
+                  picker.count_text() == f"已选择 {n_all} / {n_all}",
                   picker.count_text())
             all_args = merged.args(mcard.options())
             check("都不跳过时命令行不带 --skip",
                   arg_value(all_args, "--skip") is None, str(all_args))
 
             for name in ("白", "VR"):
-                picker._rows[name].check.setChecked(True)
+                picker._rows[name].check.setChecked(False)
             _pump(app)
             args = merged.args(mcard.options())
-            check("勾上两个角色后 --skip 拼对了",
+            check("取消两个角色后 --skip 拼对了",
                   arg_value(args, "--skip") == "白,VR", str(args))
             check("不再需要 --only（程序自己按面板挑）",
                   arg_value(args, "--only") is None, str(args))
@@ -2127,11 +2119,11 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
             check("跳过名单存进了这张卡片的选项",
                   sorted(mcard.options().get("skip") or []) == ["VR", "白"],
                   str(mcard.options().get("skip")))
-            check(f"提示语显示「跳过 2 个 / {n_all}」",
-                  picker.count_text() == f"跳过 2 个 / {n_all}",
+            check(f"提示语显示「已选择 {n_all-2} / {n_all}」",
+                  picker.count_text() == f"已选择 {n_all-2} / {n_all}",
                   picker.count_text())
 
-            picker._set_all(True)
+            picker._set_all(False)
             _pump(app)
             args = merged.args(mcard.options())
             skip_all = arg_value(args, "--skip") or ""
@@ -2140,11 +2132,11 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
             picker._invert()
             _pump(app)
             check("反选按钮生效",
-                  picker.count_text() == f"全部可进副本（{n_all} 个）",
+                  picker.count_text() == f"已选择 {n_all} / {n_all}",
                   picker.count_text())
 
             # ---- 重建卡片后角色区块还要在（踩过的坑：hide() 会残留）
-            picker._rows["白"].check.setChecked(True)
+            picker._rows["白"].check.setChecked(False)
             skip_before = list(mcard.options().get("skip") or [])
             win._rebuild_cards()
             _pump(app)
@@ -2227,14 +2219,7 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
     finally:
         globals()["save_config"] = real_save
         win.cfg = backup
-        # 自检往当前角色配置里塞的临时组，跑完从内存里清掉（不落盘）
-        if not had_groups:
-            win.skill_model.cfg.pop(tmp_group, None)
-            loop = win.skill_model.cfg.get("loop") or {}
-            for key in ("attack_cycle", "move_cycle"):
-                loop[key] = [n for n in (loop.get(key) or []) if n != tmp_group]
-            win.skill_model.dirty = False
-            win.skill_model.load(silent=True)
+        win.skill_model.load(silent=True)
 
     ok = sum(1 for _n, o, _d in results if o)
     _say(f"\n自检结果：{ok}/{len(results)} 通过")

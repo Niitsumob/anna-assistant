@@ -50,7 +50,7 @@ POC_DIRS = [
     # **不再带 skillbar_extra**（2026-12-15 核实）：那 4 个实机截图模板
     # （APOPHIS/ISIS/MEDJED/BASTET）和 skillbar_named 里的中文名版本是
     # 同一图形，64×64 的命名版质量更好；实测去掉后 23 格识别结果逐格相同。
-    "assets/skillbar_named", "assets/skillbar_classes",
+    "assets/skillbar_named", "assets/skillbar_classes", "assets/pet_skills", "assets/potions",
 ]
 #: 根目录级资源（poc/assets/*.png 模板等）
 POC_ASSETS_GLOBS = ["*.png", "*.PNG"]
@@ -60,10 +60,6 @@ POC_FILES = [
     "wavegate_rewards_by_color.json", "reward_catalog.json",
     "panel_map.json",
 ]
-#: 界面自己的配置：打包后程序读取 `<exe目录>/poc/ui_config.json`，
-#: 首次发布时把开发机的当初始值带过去（用户之后改的是发布目录里那份）。
-UI_CONFIG_SRC = ROOT / "tools" / "ui" / "ui_config.json"
-
 #: 随包嵌入式 Python（用户机器不用装任何东西）
 PY_VER = "3.12.10"
 PY_EMBED_URL = (f"https://www.python.org/ftp/python/{PY_VER}/"
@@ -274,12 +270,8 @@ def build() -> int:
     shutil.copytree(embed_src, exe_dir / "python", dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
-    if UI_CONFIG_SRC.exists():
-        cfg = json.loads(UI_CONFIG_SRC.read_text(encoding="utf-8"))
-        # 不把开发机的绝对路径带进发布包（默认显示首个角色）
-        cfg.pop("skill_target", None)
-        (exe_dir / "poc" / "ui_config.json").write_text(
-            json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    # 首次启动用程序内置默认值，个人界面配置不进完整包和更新包。
+    (exe_dir / "_internal" / "tools" / "ui" / "ui_config.json").unlink(missing_ok=True)
 
     # 启动 bat（用户双击也行）
     (exe_dir / "启动.bat").write_text(
@@ -311,7 +303,7 @@ def build() -> int:
         # 2026-12-15 修：以前 assets/ 整个排除，导致增量更新后技能模板丢了，
         # 用户端技能识别会全失效。
         SMALL_ASSET_DIRS = {"skillbar_named", "skillbar_classes", "characters",
-                            "catalog_icons", "catalog_icons_new",
+                            "catalog_icons", "catalog_icons_new", "pet_skills", "potions",
                             "reward_icons", "ui"}
         for f in (exe_dir / "poc").rglob("*"):
             if not f.is_file():

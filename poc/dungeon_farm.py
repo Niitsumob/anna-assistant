@@ -372,7 +372,7 @@ STUCK_DEBUG = [False]
 DIR_CYCLE = ["RIGHT", "LEFT"]
 
 
-def fight(ctrl, max_seconds: float = 180.0, verbose=True) -> FarmResult:
+def fight(ctrl, max_seconds: float = 180.0, verbose=True, runner=None) -> FarmResult:
     """边走边打。
 
     **移动方向的判定方式（2026-12-09 改版）**
@@ -397,11 +397,25 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True) -> FarmResult:
     frame_hist: list = []      # [(时间, 帧)] 最近的「安静时刻」帧，用来判卡墙
     adv = None          # 「前进」判定结果，每 4 轮才更新一次
 
-    runner = GroupRunner(ctrl, load_config(), verbose=False,
-                         skillbar_provider=lambda: ctrl.post_screencap().wait().get())
-    loop_cfg = runner.loop_cfg
-    # escape_every / dodge_every / mana_every 已经废弃：不再有任何「按轮数自动放」的行为
-    running_dir: str | None = None
+    if runner is None:
+        runner = GroupRunner(ctrl, load_config(), verbose=False,
+                             skillbar_provider=lambda: ctrl.post_screencap().wait().get())
+
+    def check_priority():
+        if not runner.priority_due():
+            return True
+        n = runner.run_priority(direction=move_key)
+        res.keys += n
+        if n and verbose:
+            pr = runner.priority()
+            mode = "就绪" if pr.get("mode") == "ready" else f"间隔 {runner.priority_interval():g}s"
+            print(f"  [priority] {time.time()-t0:.1f}s {pr['group']}（{mode}，{n} 键）", flush=True)
+
+        return not n or still_fighting()
+
+    def still_fighting():
+        current = ctrl.post_screencap().wait().get()
+        return not gate.is_gate(current) and not dungeon_death.is_dead(current)
 
     # 卡墙检测参数（界面上可调，存在 角色配置 的 loop.stuck）
     stuck_cfg = runner.stuck_config()
@@ -533,7 +547,6 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True) -> FarmResult:
                     print(f"  [dead] {time.time()-t0:.0f}s 第 {res.deaths} 次阵亡，"
                           f"立即复活", flush=True)
                 runner.stop_run()
-                running_dir = None
                 if not dungeon_death.revive(ctrl, verbose=verbose):
                     res.notes.append("复活失败")
                     break
@@ -561,22 +574,15 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True) -> FarmResult:
             res.rounds = rnd
             move_key = cur_dir
 
-            # ---- 最高优先级：到点就放 ----
-            # 一般是位移技能：CD 是固定的，按「每 N 秒一次」放就够了，
-            # 不用去看技能图标有没有转好（那个判据识别率不稳，砍了）。
-            pr = runner.priority()
-            mg = None
-            if pr and runner.priority_due():
-                n = runner.run_priority(direction=move_key)
-                if n and verbose:
-                    print(f"  [priority] {time.time()-t0:.0f}s "
-                          f"{pr.get('group')}（每 {runner.priority_interval():g}s）",
-                          flush=True)
-                res.keys += n
-                mg = pr.get("group")
+            before = res.keys
+            if not check_priority():
+                continue
+            if res.keys != before:
+                frame = ctrl.post_screencap().wait().get()
 
             # ---- 条件触发：优先于普通循环 ----
             # 例如「蓝量掉到一半就回蓝」。
+            interrupted = False
             for rule in runner.ready_triggers(frame):
                 n = runner.run_triggered(rule, direction=move_key)
                 if n and verbose:
@@ -584,24 +590,19 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True) -> FarmResult:
                           f"{rule.get('when')} -> {rule.get('group')}", flush=True)
                 res.keys += n
 
-            # ---- 用位移技能组推进 ----
-            # 最高优先级就是位移组的话，位移交给它驱动，
-            # 这里就不要再自己挑一组按了（否则两边都在按，位移白空转）。
-            if not runner.has_move_priority():
-                mg = runner.best_move_group()
-                if mg:
-                    res.keys += runner.run(mg, direction=move_key)
-                else:
-                    # 所有位移组都在 CD：轻轻走一步顶着，别停
-                    runner.start_walk(move_key)
-                    time.sleep(0.4)
-                    runner.stop_run()
+                if n and (not still_fighting() or not check_priority()):
+                    interrupted = True
+                    break
+            if interrupted:
+                continue
 
-            # ---- 卡墙检测（放在位移之后、输出之前）----
+            # 不根据组名加塞位移技能。按用户设置的顺序推进。
             # 判据：世界区域里「明显变化的格子占比」。移动时整个画面在平移，
             # 绝大多数格子都会变；放技能时只有角色附近几格变，占比很低。
-            time.sleep(0.10)
+            runner.wait(0.10)
             quiet = ctrl.post_screencap().wait().get()
+            if gate.is_gate(quiet) or dungeon_death.is_dead(quiet):
+                continue
             if stuck_enabled and _check_stuck(quiet):
                 # 刚换向：这一轮的输出就别放了，直接按新方向重新推进
                 continue
@@ -609,8 +610,14 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True) -> FarmResult:
             # ---- 输出：一组一组放，每放完一组就采一帧查卡墙 ----
             # 2026-12-11 改成轮内采样：一整轮才查一次的话，反应被一轮（约 7 秒）卡死。
             cleared = False
-            for name in list(runner.loop_cfg.get("attack_cycle") or []):
-                res.keys += runner.run(name, direction=move_key)
+            for index, name in enumerate(runner.loop_cfg.get("attack_cycle") or []):
+                if index and not check_priority():
+                    interrupted = True
+                    break
+                n = runner.run(name, direction=move_key)
+                if not n:
+                    continue
+                res.keys += n
 
                 shot = ctrl.post_screencap().wait().get()
                 # 通关的话，选图界面会立刻弹出来，而**方向键在那上面会切换选中的副本**，
@@ -624,12 +631,22 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True) -> FarmResult:
                     res.cleared = True
                     cleared = True
                     break
+                if dungeon_death.is_dead(shot):
+                    interrupted = True
+                    break
                 if stuck_enabled and _check_stuck(shot):
                     # 换向了：剩下的技能不放，下一轮按新方向来
                     break
 
             if cleared:
                 break
+            if interrupted:
+                continue
+            if res.keys == before:
+                # 全部在冷却时短走一步，下一轮重新判断，不擅自释放位移组。
+                runner.start_walk(move_key)
+                runner.wait(0.10)
+                runner.stop_run()
 
             # 注意：这里**不再**硬编码「每 N 轮放一次闪避/打断/回蓝」。
             # 2026-12-09 用户反馈「我没把闪避和打断编进循环，它自己还在放」——
@@ -651,7 +668,7 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True) -> FarmResult:
                     base_txt = f"/平时{last_base:.1f}" if last_base is not None else ""
                     extra = (f" 画面变化={last_diff:.1f}{base_txt} 换向{stuck_turns}")
                 print(f"  [fight] {rnd} 轮 {time.time()-t0:.0f}s "
-                      f"dir={cur_dir} 位移组={mg or '触发'} "
+                      f"dir={cur_dir} 本轮按键={res.keys-before} "
                       f"breaks={res.area_breaks} "
                       f"前进标识={(adv.side if adv else chr(45))}{extra}",
                       flush=True)
@@ -813,9 +830,9 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
         if verbose:
             print(f"  开局 BUFF 组「{ob}」：{' → '.join(seq)}"
                   f"（发出 {pressed} 个键，只放一次）", flush=True)
-        time.sleep(1.0)
+        runner.wait(1.0)
 
-    out = fight(ctrl, max_seconds=fight_seconds, verbose=verbose)
+    out = fight(ctrl, max_seconds=fight_seconds, verbose=verbose, runner=runner)
     res.rounds = out.rounds
     res.keys = out.keys
     res.area_breaks = out.area_breaks

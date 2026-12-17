@@ -1,8 +1,10 @@
 """角色共享技能组、速度，副本只保存调度规则。"""
 from copy import deepcopy
 import json
+from role_skills import COMMON
 
 SCHEMA = 1
+MAX_CASTS = 99
 
 
 def reset_old_skills(poc_dir, characters):
@@ -46,6 +48,23 @@ def unpack(data, dungeon="wavegate"):
         buff.update(profile.get("opening", {"enabled": False}))
         if buff:
             cfg["open_buff"] = buff
+    # 旧版共享次数只展开到当时已有的步骤，新步骤默认单按。
+    shared = cfg.pop("_casts", {})
+    if shared:
+        for name, group in cfg.items():
+            if name.startswith("_") or not isinstance(group, dict):
+                continue
+            steps = group.get("steps", group.get("keys"))
+            if not isinstance(steps, list):
+                continue
+            expanded = []
+            for raw in steps:
+                step = {"key": raw} if isinstance(raw, str) else raw
+                if isinstance(step, dict) and step.get("key") in shared:
+                    step.setdefault("casts", shared[step["key"]])
+                expanded.append(step)
+            group["steps"] = expanded
+            group.pop("keys", None)
     return cfg
 
 
@@ -66,10 +85,14 @@ def pack(cfg, dungeon="wavegate"):
 
 
 def speed_index(cfg, key):
+    if key in COMMON:
+        return 0
     return cfg.get("_speeds", {}).get(key, DEFAULT)
 
 
 def delay(cfg, step):
+    if step["key"] in COMMON:
+        return cfg.get("_seconds", SPEEDS)[0]
     if "_legacy_delay" in step:
         return step["_legacy_delay"]
     key = step["key"]
@@ -132,6 +155,6 @@ def forget_group(profile, name):
     if profile.get("opening", {}).get("group") == name:
         profile["opening"] = {"enabled": False}
 
-def casts(cfg, key):
-    value = cfg.get("_casts", {}).get(key, 1)
-    return value if type(value) is int and 1 <= value <= 3 else 1
+def casts(step):
+    value = step.get("casts", 1)
+    return value if type(value) is int and 1 <= value <= MAX_CASTS else 1

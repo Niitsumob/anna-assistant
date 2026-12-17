@@ -1,6 +1,6 @@
 """技能栏识别：从一张 1280×720 游戏截图读出「每个技能格是什么技能」。
 
-技能图标只在当前职业内匹配，结果的 name 是步骤标识，可以是资源代号或中文名。
+技能图标在当前职业与通用宠物、药水中匹配，结果的 name 是步骤标识，可以是资源代号或中文名。
 匹配时屏蔽键位文字和等级标记，位置按 1280×720 基准计算。
 
     from skill_recognizer import recognize_bar
@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 from pathlib import Path
 
 import cv2
@@ -234,6 +235,53 @@ def _score_one(tile: np.ndarray, templates) -> tuple[str, float]:
     return best
 
 
+@lru_cache(maxsize=1)
+def _common_templates():
+    """只取中央图案，避开宠物绿框、上方键名、右下 P 标记和药水数量。"""
+    from role_skills import COMMON, PETS
+    templates = []
+    for name, path in COMMON.items():
+        if not path.is_file():
+            continue
+        source = _to_bgr(_imread(str(path)))
+        if source is None:
+            continue
+        pet = name in PETS
+        for size in ((34, 36, 38, 40) if pet else (38, 40, 42)):
+            center = size // 2
+            icon = cv2.resize(source, (size, size), interpolation=cv2.INTER_AREA)
+            patch = icon[center-9:center+11, center-13:center+13]
+            templates.append((name, pet, np.ascontiguousarray(patch)))
+    return templates
+
+
+def match_common(tile):
+    """相似药瓶必须同时匹配瓶身形状、液体颜色和星光，分差太小就放弃。"""
+    # 格子中心允许水平偏移 4 像素、竖直偏移 3 像素。
+    area = tile[8:34, 3:37]
+    scores = {}
+    for name, pet, patch in _common_templates():
+        _, corr, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(area, patch, cv2.TM_CCOEFF_NORMED))
+        if corr < (0.66 if pet else 0.74):
+            continue
+        crop = area[y:y+20, x:x+26]
+        diff = cv2.absdiff(crop, patch)
+        if diff.mean() > 38:
+            continue
+        # 药水下半部的颜色能区分外形完全相同的金色与绿色瓶。
+        if not pet and diff[10:19, 3:16].mean() > 36:
+            continue
+        score = corr - float(diff.mean()) / 500
+        scores[name] = max(scores.get(name, 0), score)
+    if not scores:
+        return None
+    ranked = sorted(scores.items(), key=lambda pair: pair[1], reverse=True)
+    name, score = ranked[0]
+    if len(ranked) > 1 and score - ranked[1][1] < 0.04:
+        return None
+    return name, round(score, 3)
+
+
 def _match(tile: np.ndarray, templates, search_shift: int = MATCH_SHIFT
            ) -> tuple[str, float] | None:
     """单格匹配，返回 (模板名, 分数)；低于阈值的返回 None。
@@ -448,11 +496,14 @@ def recognize_bar(frame: np.ndarray, class_code: str = CLASS_CODE,
         row = "top" if top else "bottom"
         for col, key in enumerate(keys):
             item = {"col": col, "key": key, "name": None, "score": 0.0}
-            if slot_has_icon(frame, col, top, dx=ox, dy=oy):
-                tile = crop_slot(frame, col, top, dx=ox, dy=oy)
-                r = _match(tile, templates)
+            tile = crop_slot(frame, col, top, dx=ox, dy=oy)
+            if templates and tile.shape[:2] == (SLOT, SLOT):
+                # 低饱和的白发宠物会被普通技能的空格判定滤掉，先做通用图案匹配。
+                r = match_common(tile)
+                if not r and _has_icon_crop(tile):
+                    r = _match(tile, templates)
                 if r:
-                    item["name"], item["score"] = r[0], r[1]
+                    item["name"], item["score"] = r
             out[row].append(item)
     return out
 

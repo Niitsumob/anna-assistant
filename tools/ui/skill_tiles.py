@@ -2,29 +2,14 @@
 from PySide6.QtCore import Qt, QSize, QMimeData, Signal
 from PySide6.QtGui import QDrag, QIcon, QPixmap, QPainter, QColor, QPen
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QListWidget,
-                               QListWidgetItem, QPushButton, QMessageBox, QMenu)
+                               QListWidgetItem, QPushButton, QMessageBox)
 from . import widgets as W
 from .theme import C, FS_SMALL
 import skill_presets as presets
-from role_skills import CLASS_BY_NAME, icons
+from role_skills import CLASS_BY_NAME, COMMON, icons
 
 COLORS = ("#13ae73", "#488cf0", "#dca714", "#ee803e", "#e35167", "#88899e")
 LABELS = ("快速", "标准", "较慢", "慢速", "极慢", "原值")
-
-
-def rules_icon():
-    """独立绘制调节图标，避免系统字体缺少符号。"""
-    pm = QPixmap(36, 36)
-    pm.fill(Qt.transparent)
-    painter = QPainter(pm)
-    painter.setRenderHint(QPainter.Antialiasing)
-    painter.setPen(QPen(QColor("#384e68"), 2.5))
-    painter.setBrush(Qt.white)
-    for x, y in ((11, 8), (25, 18), (15, 28)):
-        painter.drawLine(3, y, 33, y)
-        painter.drawEllipse(x-4, y-4, 8, 8)
-    painter.end()
-    return QIcon(pm)
 
 
 def tile(key, path, index, note="", size=38, direction=None, casts=1):
@@ -46,13 +31,14 @@ def tile(key, path, index, note="", size=38, direction=None, casts=1):
         arrow = {"DOWN":"↓", "UP":"↑", "LEFT":"←", "RIGHT":"→"}.get(direction, "•")
         painter.drawText(0, 0, 17, 17, Qt.AlignCenter, arrow)
     if casts > 1:
-        painter.fillRect(size - 19, 0, 19, 15, QColor("#005b47"))
+        badge = 19 if casts < 10 else 25
+        painter.fillRect(size - badge, 0, badge, 15, QColor("#005b47"))
         painter.setPen(Qt.white)
         font = painter.font()
         font.setPixelSize(11)
         font.setBold(True)
         painter.setFont(font)
-        painter.drawText(size - 19, 0, 19, 15, Qt.AlignCenter, f"×{casts}")
+        painter.drawText(size - badge, 0, badge, 15, Qt.AlignCenter, f"×{casts}")
         note += f" · 连按 {casts} 次"
     painter.end()
     item.setIcon(QIcon(pm))
@@ -62,12 +48,24 @@ def tile(key, path, index, note="", size=38, direction=None, casts=1):
     return item
 
 
+CAST_LABELS = ("单次", "双击", "自定义")
+CHOICE_STYLE = """
+    QPushButton {padding:4px 7px; border:1px solid #dce5ee; border-radius:6px; color:#304963; background:white;}
+    QPushButton:hover {border-color:#50c599;}
+    QPushButton:checked {background:#dcf8ee; border-color:#34bb8f; color:#006448;}
+    QPushButton:disabled {color:#9caabb; background:#f5f7fa;}
+"""
+
+
 class Tiles(QListWidget):
     moved = Signal(object, int)
+    placed = Signal(str, int, bool)
 
     def __init__(self, kind, size=38):
         super().__init__()
         self.kind = kind
+        self.sources = ()
+        self.marker = None
         self.setViewMode(QListWidget.IconMode)
         self.setMovement(QListWidget.Static)
         self.setResizeMode(QListWidget.Adjust)
@@ -81,10 +79,15 @@ class Tiles(QListWidget):
           QListWidget::item:hover {background:#dfebf3;}
           QListWidget::item:selected {background:#9ee7cc;}
         """)
-        if kind != "library":
+        if kind == "library":
+            self.setDragDropMode(QListWidget.DragOnly)
+            self.setDragEnabled(True)
+        else:
             self.setDragDropMode(QListWidget.DragDrop)
             self.setDragEnabled(True)
             self.setAcceptDrops(True)
+            # IconMode + Static 会单独禁用 viewport 收件，列表本身启用还不够。
+            self.viewport().setAcceptDrops(True)
             self.setSelectionMode(QListWidget.ExtendedSelection if kind == "speed" else QListWidget.SingleSelection)
 
     def startDrag(self, actions):
@@ -95,30 +98,73 @@ class Tiles(QListWidget):
         data.setData("application/x-skill-tile", b"1")
         drag.setMimeData(data)
         drag.setPixmap(self.selectedItems()[0].icon().pixmap(self.iconSize()))
-        drag.exec(Qt.MoveAction)
+        drag.exec(Qt.CopyAction if self.kind == "library" else Qt.MoveAction)
 
     def dragEnterEvent(self, event):
         source = event.source()
-        if source is self or (self.kind == "speed" and isinstance(source, Tiles)
+        if source is self or source in self.sources or (self.kind == "speed" and isinstance(source, Tiles)
                               and source.kind == "speed" and source.window() == self.window()):
             event.acceptProposedAction()
         else:
             event.ignore()
 
+    def _placement(self, pos, external):
+        # 中间一半用于替换，两边及缝隙用于插入。内部排序始终只移动。
+        for row in range(self.count()):
+            rect = self.visualItemRect(self.item(row))
+            if not rect.adjusted(-2, 0, 2, 0).contains(pos):
+                continue
+            edge = rect.width() // 4
+            if external and rect.adjusted(edge, 0, -edge, 0).contains(pos):
+                return row, True, rect.adjusted(1, 1, -1, -1)
+            after = pos.x() > rect.center().x()
+            rect.moveLeft(rect.right() if after else rect.left())
+            rect.setWidth(2)
+            return row + int(after), False, rect
+        return self.count(), False, None
+
     def dragMoveEvent(self, event):
         self.dragEnterEvent(event)
+        if event.isAccepted() and self.kind == "steps":
+            pos = event.position().toPoint()
+            bar = self.verticalScrollBar()
+            if pos.y() < 10 or pos.y() > self.viewport().height() - 10:
+                bar.setValue(bar.value() + (-1 if pos.y() < 10 else 1))
+            self.marker = self._placement(pos, event.source() in self.sources)[2]
+            self.viewport().update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.marker is not None:
+            painter = QPainter(self.viewport())
+            painter.setPen(QPen(QColor("#00a875"), 2))
+            painter.drawRoundedRect(self.marker, 4, 4)
+            painter.end()
+
+    def dragLeaveEvent(self, event):
+        self.marker = None
+        self.viewport().update()
+        event.accept()
 
     def dropEvent(self, event):
+        self.marker = None
+        self.viewport().update()
         self.dragEnterEvent(event)
         if not event.isAccepted():
             return
         src = event.source()
-        pos = event.position().toPoint()
-        target = self.itemAt(pos)
-        dest = self.row(target) if target else self.count()
-        if target and pos.x() > self.visualItemRect(target).center().x():
-            dest += 1
-        self.moved.emit([item.data(Qt.UserRole) for item in src.selectedItems()], dest)
+        keys = [item.data(Qt.UserRole) for item in src.selectedItems()]
+        if not keys:
+            event.ignore()
+            return
+        if self.kind == "speed":
+            self.moved.emit(keys, 0)
+            return
+        dest, replace, _ = self._placement(event.position().toPoint(), src in self.sources)
+        if src in self.sources:
+            self.placed.emit(keys[0], dest, replace)
+        else:
+            self.moved.emit(keys, dest)
 
 
 class SpeedBoard(QWidget):
@@ -130,7 +176,7 @@ class SpeedBoard(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 6, 4, 4)
         head = QHBoxLayout()
-        head.addWidget(W.label("拖动调速 · 右键连按 · Ctrl 多选", FS_SMALL, C["text_muted"]))
+        head.addWidget(W.label("拖动调速 · Ctrl 多选 · 该角色所有组共享速度", FS_SMALL, C["text_muted"]))
         head.addStretch()
         reset = QPushButton("↺")
         reset.setToolTip("恢复默认速度")
@@ -160,8 +206,6 @@ class SpeedBoard(QWidget):
                 info.addWidget(W.label("保留旧连招", FS_SMALL, C["text_muted"]))
             row.addLayout(info)
             grid = Tiles("speed", 32)
-            grid.setContextMenuPolicy(Qt.CustomContextMenu)
-            grid.customContextMenuRequested.connect(lambda pos, g=grid: self._cast_menu(g, pos))
             grid.moved.connect(lambda keys, _, n=i: self.assign(keys, n))
             row.addWidget(grid, 1)
             layout.addWidget(container)
@@ -189,42 +233,16 @@ class SpeedBoard(QWidget):
                 key = step if isinstance(step, str) else step["key"]
                 keys[key] = None
         for key in keys:
+            if key in COMMON:
+                continue
             i = 5 if key in old else presets.speed_index(cfg, key)
             note = " / ".join(f"{d:g}s" for d in sorted(old.get(key, [])))
-            self.bins[i].addItem(tile(key, images.get(key), i, note, 32, casts=presets.casts(cfg, key)))
+            self.bins[i].addItem(tile(key, images.get(key), i, note, 32))
         self.rows[5].setVisible(bool(self.bins[5].count()))
         self.bins[5].setAcceptDrops(False)
+        self.bins[5].viewport().setAcceptDrops(False)
         for grid in self.bins:
             grid.setFixedHeight(12 + 50 * max(1, min(4, (grid.count()+5)//6)))
-
-    def _cast_menu(self, grid, pos):
-        item = grid.itemAt(pos)
-        if item is None:
-            return
-        if not item.isSelected():
-            grid.clearSelection()
-            item.setSelected(True)
-        keys = [it.data(Qt.UserRole) for it in grid.selectedItems()]
-        menu = QMenu(self)
-        for n, label in enumerate(("单次", "双击", "三击"), 1):
-            action = menu.addAction(label)
-            action.setCheckable(True)
-            action.setChecked(all(presets.casts(self.model.cfg, k) == n for k in keys))
-            action.triggered.connect(lambda _, count=n: self.set_casts(keys, count))
-        menu.exec(grid.viewport().mapToGlobal(pos))
-
-    def set_casts(self, keys, count):
-        if count not in (1, 2, 3):
-            raise ValueError("连按次数应为 1 到 3")
-        mapping = self.model.cfg.setdefault("_casts", {})
-        for key in keys:
-            if count == 1:
-                mapping.pop(key, None)
-            else:
-                mapping[key] = count
-        self.model.mark_dirty()
-        self.refresh()
-        self.changed.emit()
 
     def change_seconds(self, i, value):
         self.model.cfg["_seconds"][i] = round(value, 2)

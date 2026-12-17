@@ -168,7 +168,7 @@ _add(TaskSpec(
     label="波动门",
     emoji="⚔️",
     script="poc/farm_rotate.py",
-    description="自动识别并切换角色，勾选的角色将跳过。",
+    description="自动识别并切换角色，仅勾选的角色参与副本。",
     options=[
         Opt("characters", "轮换角色数", "int", 2, 1, 30, 1, "个",
             hint="达到该数量后停止轮换"),

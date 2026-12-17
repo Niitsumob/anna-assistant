@@ -12,6 +12,19 @@ CLASS_BY_NAME = {
 ASSETS = Path(__file__).resolve().parent / "assets"
 
 
+# 所有职业共用同一份原图，药水以资源编号区分，避免猜测具体效果。
+PETS = {
+    "宠物·迷你红心女王": ASSETS / "pet_skills/HQ_ICON_SKILL_PET_MINI_REDQUEEN_ACTIVE.PNG",
+    "宠物·格莫瑞": ASSETS / "pet_skills/HQ_ICON_SKILL_PET_ADULT_GREMORY_ACTIVE.PNG",
+}
+POTIONS = {
+    f"药水·{label} {number}": ASSETS / f"potions/HQ_{number}_CONSUMABLE.PNG"
+    for number, label in ((140041, "金色"), (140102, "绿色"), (140122, "金色星光"),
+                          (140123, "绿色星光"), (140129, "紫色"))
+}
+COMMON = {**PETS, **POTIONS}
+
+
 def icons(code: str) -> dict[str, Path]:
     if code not in CLASS_BY_NAME.values():
         return {}
@@ -21,3 +34,9 @@ def icons(code: str) -> dict[str, Path]:
         return {}
     return {p.stem: p for p in sorted(folder.iterdir())
             if p.suffix.lower() == ".png" and p.is_file()}
+
+
+def usable_icons(code: str) -> dict[str, Path]:
+    if code not in CLASS_BY_NAME.values():
+        return {}
+    return {**icons(code), **{name: path for name, path in COMMON.items() if path.is_file()}}

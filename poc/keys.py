@@ -168,7 +168,7 @@ VK = {
     "NUMPAD_4": 0x64, "NUMPAD_5": 0x65, "NUMPAD_6": 0x66, "NUMPAD_7": 0x67,
     "NUMPAD_8": 0x68, "NUMPAD_9": 0x69, "NUMPAD_MUL": 0x6A,
     "NUMPAD_PLUS": 0x6B, "NUMPAD_MINUS": 0x6D, "NUMPAD_DOT": 0x6E,
-    "NUMPAD_DIV": 0x6F, "NUMPAD_ENTER": 0x0D,
+    "NUMLOCK": 0x90, "NUMPAD_DIV": 0x6F, "NUMPAD_ENTER": 0x0D,
 }
 
 #: 用户可能输入的同义写法 → 规范键名

@@ -133,7 +133,7 @@ class RoleSkillsTest(unittest.TestCase):
             with patch.object(runner, "_press", return_value=True) as press:
                 runner.run("burst")
                 runner.run("slow")
-                self.assertEqual([c.args for c in press.call_args_list],
+                self.assertEqual([(c.args[0]["key"], c.args[1]) for c in press.call_args_list],
                                  [("A", 0.95), ("W", 0.95), ("A", 0.95)])
 
     def test_graphical_editor(self):
@@ -153,6 +153,6 @@ class RoleSkillsTest(unittest.TestCase):
             editor._direction("DOWN")
             self.assertEqual(model.cfg["burst"]["steps"][1]["dir"], "DOWN")
             self.assertNotIn("dir", model.cfg["burst"]["steps"][0])
-            self.assertTrue(order.rules.isHidden())
+            self.assertFalse(order.rules.isHidden())
             self.assertTrue(model.save())
             self.assertEqual(sg.load_config(path)["burst"]["steps"], model.cfg["burst"]["steps"])

@@ -3,13 +3,14 @@ from PySide6.QtCore import Qt, Signal, QSize, QMimeData
 from PySide6.QtGui import QDrag, QPainter, QPen, QColor
 from PySide6.QtWidgets import (QListWidget, QAbstractItemView, QFrame, QVBoxLayout,
                                QHBoxLayout, QGridLayout, QPushButton, QScrollArea,
-                               QLabel, QWidget, QLineEdit)
+                               QLabel, QWidget, QLineEdit, QMenu)
 
 
 class GroupStrip(QListWidget):
     inserted = Signal(str, int)
     reordered = Signal()
     addRequested = Signal()
+    removeRequested = Signal()
 
     def __init__(self, model, library=False):
         super().__init__()
@@ -38,6 +39,18 @@ class GroupStrip(QListWidget):
             self.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
             self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
             self.setFixedHeight(62)
+            self.setContextMenuPolicy(Qt.CustomContextMenu)
+            self.customContextMenuRequested.connect(self._order_menu)
+            self.setToolTip("右键技能组移除本次，右键空白处添加")
+
+    def _order_menu(self, pos):
+        item = self.itemAt(pos)
+        menu = QMenu(self)
+        if item is not None:
+            self.setCurrentItem(item)
+            menu.addAction("从释放顺序移除", self.removeRequested.emit)
+        menu.addAction("添加技能组", self.addRequested.emit)
+        menu.exec(self.viewport().mapToGlobal(pos))
 
     def startDrag(self, actions):
         self.drag_row = self.currentRow()
@@ -193,7 +206,7 @@ class GroupChooser(QFrame):
             btn.deleteLater()
         self.cards.clear()
         for name, icons in entries:
-            btn = QPushButton()
+            btn = QPushButton(self.area.widget())
             btn.setObjectName("pickCard")
             btn.setFixedHeight(74)
             btn.setAccessibleName(name)

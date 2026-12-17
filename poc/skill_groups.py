@@ -32,7 +32,7 @@ from pathlib import Path
 
 import keys as KB
 import skill_presets as presets
-from role_skills import CLASS_BY_NAME, icons
+from role_skills import CLASS_BY_NAME, usable_icons
 
 CONFIG: Path | None = None
 
@@ -105,6 +105,114 @@ def _steps(g: dict) -> list[dict]:
     return out
 
 
+class CastGuard:
+    """连按步骤只登记一次。短暂的暗→亮可能是追加窗口，不能当作冷却完成。"""
+    def __init__(self, now):
+        self.start = now
+        self.dark_since = None
+        self.cooling = False
+        self.saw_dark = False
+        self.bright_since = None
+
+    def recovered(self, now, bright):
+        if not bright:
+            self.saw_dark = True
+            self.bright_since = None
+            if self.dark_since is None:
+                self.dark_since = now
+            if now - self.dark_since >= 0.35:
+                self.cooling = True
+            return False
+        self.dark_since = None
+        if self.bright_since is None:
+            self.bright_since = now
+        if now - self.bright_since < 0.04:
+            return False
+        # 一旦见过变暗，必须经过持续冷却。全程没变暗的按键可能被游戏吞掉。
+        return ((self.cooling and now - self.start >= 0.75)
+                or (not self.saw_dark and now - self.bright_since >= 1.0))
+
+
+class SkillBar:
+    """每场战斗复用位置和基准亮度。用发键间隔采样，不与主循环争抢截图。"""
+    PERIOD = 0.05
+
+    def __init__(self, provider, code):
+        self.provider = provider
+        self.code = code
+        self.slots = {}
+        self.base = {}
+        self.bright = {}
+        self.guards = {}
+        self.sample_at = self.scan_at = 0.0
+        self.valid = False
+
+    def sample(self, key=None, require_hud=True):
+        import skill_recognizer as sr
+        import cv2
+        from hud_probe import hud_present
+        now = time.monotonic()
+        scan = key is not None and key not in self.slots and now >= self.scan_at
+        if now < self.sample_at and not scan:
+            return
+        self.sample_at = now + self.PERIOD
+        self.valid = False
+        try:
+            frame = self.provider()
+        except Exception:
+            return
+        if frame is None or (require_hud and hud_present(frame) < 0.08):
+            return
+        if frame.shape[:2] != (720, 1280):
+            frame = cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA)
+        values = sr.measure_baseline(frame)
+        if scan:
+            self.scan_at = now + 2
+            bar = sr.recognize_bar(frame, class_code=self.code)
+            # 同名只取最可信的格子。冷却时的空匹配不覆盖本场已知位置。
+            found = {}
+            for row in ("top", "bottom"):
+                for item in bar[row]:
+                    name = item["name"]
+                    if name and item["score"] > found.get(name, (0,))[0]:
+                        found[name] = (item["score"], (row, item["col"]))
+            occupied = set(self.slots.values())
+            for name, (score, slot) in found.items():
+                if name in self.slots or slot in occupied or score < 0.60:
+                    continue
+                self.slots[name] = slot
+                self.base[slot] = max(1, values[slot[0]][slot[1]])
+        for slot, baseline in self.base.items():
+            row, col = slot
+            bright = values[row][col] >= baseline * 0.70
+            self.bright[slot] = bright
+            guard = self.guards.get(slot)
+            if guard and guard.recovered(now, bright):
+                del self.guards[slot]
+        self.valid = True
+
+    def resolve(self, key, ready=False):
+        import skill_recognizer as sr
+        self.sample(key, require_hud=ready)
+        slot = self.slots.get(key)
+        if not self.valid or not slot:
+            return None
+        if ready and (slot in self.guards or not self.bright.get(slot)):
+            return None
+        return sr.slot_key(slot[1], slot[0] == "top") or None
+
+    def wait(self, seconds):
+        end = time.monotonic() + seconds
+        while True:
+            now = time.monotonic()
+            if end - now <= 0.02 or self.sample_at >= end - 0.015:
+                time.sleep(max(0, end - now))
+                return
+            if self.sample_at > now:
+                time.sleep(self.sample_at - now)
+            self.sample()
+
+
 class GroupRunner:
     """按配置执行技能组，并追踪每个组的冷却。"""
 
@@ -115,12 +223,8 @@ class GroupRunner:
         self.verbose = verbose
         #: 返回当前帧的函数（numpy BGR）。给了就能按**技能名**找格子、
         #: 再读用户标定的键（`poc/skillbar.json`）。不给则退回旧的按键直发。
-        self._skillbar_provider = skillbar_provider
-        #: 整栏识别结果缓存（2 秒有效：技能栏布局在一场战斗里不变，
-        #: 只是避免同一轮里反复识别）
-        self._bar_cache: dict = {"t": 0.0, "bar": None, "frame": None}
-        #: 「技能名 → 实际按键」的解析缓存（进场时清空）
-        self._resolved: dict[str, str] = {}
+        code = self.cfg.get("_class_code")
+        self.bar = SkillBar(skillbar_provider, code) if skillbar_provider and code else None
         self.groups = {k: v for k, v in self.cfg.items() if _is_group(k, v)}
         self.loop_cfg = self.cfg.get("loop", {})
         # 每个组下一次可用的时间戳（time.monotonic）
@@ -217,10 +321,10 @@ class GroupRunner:
     # ------------------------------------------------------------ 最高优先级
 
     def priority(self) -> dict | None:
-        """最高优先级配置（通常是位移技能，按固定间隔放）。
+        """最高优先级可按就绪或固定间隔检查。
 
         `loop.priority = {"group": "move1", "interval": 2.0, "enabled": true}`
-        用户不需要看图判 CD —— 位移技能 CD 是固定的，按秒数放就行。
+        没有 mode 的旧配置沿用定时模式。
         """
         cfg = self.loop_cfg.get("priority")
         if not isinstance(cfg, dict) or not cfg.get("enabled", False):
@@ -240,9 +344,8 @@ class GroupRunner:
             return 2.0
 
     def priority_due(self) -> bool:
-        if not self.priority():
-            return False
-        return time.monotonic() >= self._priority_at
+        cfg = self.priority()
+        return bool(cfg and (cfg.get("mode") == "ready" or time.monotonic() >= self._priority_at))
 
     def run_priority(self, direction: str | None = None) -> int:
         cfg = self.priority()
@@ -253,21 +356,6 @@ class GroupRunner:
             self._priority_at = time.monotonic() + self.priority_interval()
         return pressed
 
-    def has_move_priority(self) -> bool:
-        """最高优先级那组是不是位移组。
-
-        是的话，刷图循环就不再自己挑位移组了，交给最高优先级驱动，
-        避免两边都按、位移技能空转。
-        """
-        cfg = self.priority()
-        if not cfg:
-            return False
-        group = cfg.get("group", "")
-        moves = set(self.loop_cfg.get("move_cycle") or [])
-        return group in moves or group.startswith("move")
-
-    # ------------------------------------------------------------ 条件触发
-
     def triggers(self) -> list[dict]:
         """所有启用中的条件触发规则。"""
         out = []
@@ -276,19 +364,6 @@ class GroupRunner:
                     and self.has(rule.get("group", "")):
                 out.append(rule)
         return out
-
-    def has_move_trigger(self) -> bool:
-        """有没有「位移技能就绪就按」这类规则。
-
-        注意：`skill_ready` 判据 2026-12-09 砍掉了（取图标不直观、识别率不稳），
-        位移改由「最高优先级 + 固定间隔」驱动，见 `has_move_priority()`。
-        """
-        moves = set(self.loop_cfg.get("move_cycle") or [])
-        for rule in self.triggers():
-            group = rule.get("group", "")
-            if group in moves or group.startswith("move"):
-                return True
-        return False
 
     def _trigger_ready(self, rule: dict) -> bool:
         key = id(rule)
@@ -326,72 +401,42 @@ class GroupRunner:
         if not self.has(group):
             return 0
         pressed = self.run(group, direction=direction, force=True)
-        self._mark_trigger(rule)
+        if pressed:
+            self._mark_trigger(rule)
         return pressed
 
     # ------------------------------------------------------------ 按技能名解析
 
-    def _current_bar(self):
-        """拿当前技能栏和帧（1 秒内复用缓存，避免每步都截图）。"""
-        if self._skillbar_provider is None:
-            return None, None
-        now = time.monotonic()
-        if self._bar_cache["bar"] is not None and now - self._bar_cache["t"] < 2.0:
-            return self._bar_cache["bar"], self._bar_cache["frame"]
-        try:
-            frame = self._skillbar_provider()
-        except Exception:  # noqa: BLE001
-            return None, None
-        if frame is None:
-            return None, None
-        import cv2
-        import skill_recognizer as SR
-        f = frame
-        if f.shape[:2] != (720, 1280):
-            f = cv2.resize(f, (1280, 720), interpolation=cv2.INTER_AREA)
-        bar = SR.recognize_bar(f, class_code=self.cfg["_class_code"])
-        self._bar_cache.update(t=now, bar=bar, frame=f)
-        return bar, f
-
-    def resolve_key(self, step_key: str) -> str | None:
-        """把步骤里的「技能名」解析成实际要按的键。
-
-        - 步骤里写的就是 **已识别的技能名**（如「伊西斯的行进」）：
-          实时在技能栏里找那一格，再读用户标定的按键（`poc/skillbar.json`）。
-        - 旧按键直接使用，图标未匹配时跳过。
-        """
+    def resolve_key(self, step_key):
         if step_key in VK:
             return step_key
-        if not step_key or not self.cfg.get("_class_code"):
-            return None
-        bar, _f = self._current_bar()
-        if bar is None:
-            return None
-        import skill_recognizer as SR
-        item = SR.find_skill(bar, step_key)
-        if item is None:
-            return None
-        top = any(x is item for x in bar["top"])
-        bound = SR.slot_key(item["col"], top)
-        return bound or None
+        return self.bar.resolve(step_key) if self.bar and step_key else None
 
-    def _press(self, key: str, gap: float) -> int:
-        # 组内已经解析过同一个名字就直接复用 —— 一个组里同一个技能经常出现两次，
-        # 每次重新识别整条技能栏要 ~0.5s，一轮下来能省好几秒。
-        resolved = self._resolved.get(key)
-        if resolved is None:
-            resolved = self.resolve_key(key)
-            if resolved is not None:
-                self._resolved[key] = resolved
-        if resolved is None or resolved not in VK:
+    def _press(self, step, gap):
+        key = step["key"]
+        # 旧式纯按键没有图标身份，保持原有直发方式。
+        tracked = self.bar is not None and key not in VK
+        resolved = self.bar.resolve(key, ready=True) if tracked else self.resolve_key(key)
+        if not resolved or resolved not in VK:
             return 0
-        count = presets.casts(self.cfg, key)
-        for _ in range(count):
-            KB.tap(resolved)
-            time.sleep(gap)
-        return count
+        pressed = 0
+        for _ in range(presets.casts(step)):
+            if tracked and not self.bar.valid:
+                break
+            if KB.tap(resolved):
+                if tracked and self.bar.slots[key] not in self.bar.guards:
+                    self.bar.guards[self.bar.slots[key]] = CastGuard(time.monotonic())
+                pressed += 1
+            self.wait(gap)
+        return pressed
 
     # ------------------------------------------------------------ 执行
+
+    def wait(self, seconds):
+        if self.bar and self.bar.slots:
+            self.bar.wait(seconds)
+        else:
+            time.sleep(seconds)
 
     def run(self, name: str, direction: str | None = None,
             force: bool = False) -> int:
@@ -400,9 +445,6 @@ class GroupRunner:
         默认会检查冷却：没到时间就直接跳过（返回 0）。
         force=True 可以无视冷却（用于 form 这类一次性流程）。
         """
-        # 每次进组清掉解析缓存：技能栏可能在两次释放之间变了（换形态/换图），
-        # 组内则复用同一次解析结果（同一组里同一技能常出现两三次）。
-        self._resolved.clear()
         if not force and not self.is_ready(name):
             if self.verbose:
                 print(f"    [cd] {name} 还要 {self.remaining(name):.1f}s",
@@ -412,6 +454,9 @@ class GroupRunner:
         g = self.group(name)
         steps = _steps(g)
         if not steps:
+            return 0
+        if self.bar and not any(st["key"] in VK or self.bar.resolve(st["key"], ready=True)
+                                for st in steps):
             return 0
         legacy_gap = max(MIN_KEY_GAP, float(g.get("gap", 0.16)))
         repeat = max(1, int(g.get("repeat", 1)))
@@ -432,6 +477,8 @@ class GroupRunner:
             try:
                 for st in steps:
                     key = st["key"]
+                    if self.bar and key not in VK and not self.bar.resolve(key, ready=True):
+                        continue  # 跳过的技能也不应按方向键
                     gap = (max(MIN_KEY_GAP, presets.delay(self.cfg, st))
                            if "_seconds" in self.cfg else legacy_gap)
                     step_dir = st.get("dir")
@@ -441,14 +488,14 @@ class GroupRunner:
                         KB.down(step_dir)
                         time.sleep(0.03)
                         try:
-                            pressed += self._press(key, gap)
+                            pressed += self._press(st, gap)
                         finally:
                             KB.up(step_dir)
                             if own_key:
                                 KB.down(dir_held)
                                 time.sleep(0.03)
                     else:
-                        pressed += self._press(key, gap)
+                        pressed += self._press(st, gap)
                     # 「按完后等」也夹到物理下限，免得配了 0 秒导致下一个键被吃掉
                     extra = 0 if "_seconds" in self.cfg else max(0.0, float(st.get("after", 0.0)))
                     if extra:
@@ -458,7 +505,7 @@ class GroupRunner:
                     KB.up(dir_held)
 
         cd = self.cooldown(name)
-        if cd > 0:
+        if pressed and cd > 0:
             self._ready_at[name] = time.monotonic() + cd
         return pressed
 
@@ -562,7 +609,7 @@ class GroupRunner:
 def validate(path: Path | None = None) -> list[str]:
     problems = []
     cfg = load_config(path)
-    valid = icons(cfg.get("_class_code", ""))
+    valid = usable_icons(cfg.get("_class_code", ""))
     groups = {k: v for k, v in cfg.items() if _is_group(k, v)}
     for name, g in groups.items():
         for st in _steps(g):
