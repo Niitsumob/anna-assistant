@@ -42,6 +42,11 @@ class PresetControls(unittest.TestCase):
         model.cfg["burst"]["steps"][0]["casts"] = 10
         editor.speed.assign(["A"], 1)
         editor.speed.spins[1].setValue(0.45)
+        model.cfg["loop"].update(attack_cycle=["burst", "burst"],
+                                 priority={"enabled": True, "mode": "ready", "group": "burst"})
+        model.cfg["open_buff"] = {"enabled": True, "group": "burst"}
+        model.cfg["triggers"] = [{"group": "burst", "when": "hp_below", "threshold": .25,
+                                  "enabled": False, "cooldown": 12}]
         out = self.root / "share.json"
         with patch.object(QFileDialog, "getSaveFileName", return_value=(str(out), "")):
             editor._export_preset()
@@ -62,10 +67,33 @@ class PresetControls(unittest.TestCase):
         self.assertTrue(model.dirty)
         self.assertTrue(model.save())
         cfg = sg.load_config(self.path)
-        self.assertEqual(cfg["loop"]["attack_cycle"], ["local"])
+        self.assertEqual(cfg["loop"]["attack_cycle"], ["burst", "burst"])
+        self.assertEqual(cfg["loop"]["priority"]["group"], "burst")
+        self.assertEqual(cfg["open_buff"]["group"], "burst")
+        self.assertEqual(cfg["triggers"], [{"group": "burst", "when": "hp_below",
+                                            "threshold": .25, "enabled": False}])
+        self.assertIn("local", cfg)
         self.assertEqual(cfg["burst"]["steps"][0]["casts"], 10)
         self.assertNotIn("casts", cfg["burst"]["steps"][1])
         self.assertEqual(cfg["_seconds"][1], 0.45)
+
+    def test_legacy_rules_and_bad_reference(self):
+        model = skills.SkillModel(self.path)
+        editor = skills.SkillGroupEditor(model)
+        data = preset_io.export_data(model)
+        data["wavegate"]["attack_cycle"] = ["unknown"]
+        with self.assertRaises(ValueError):
+            editor._candidate(data)
+        data.pop("wavegate")
+        data["format"] = "role-skill-preset/2"
+        self.assertEqual(editor._candidate(data)["loop"], model.cfg["loop"])
+
+    def test_trigger_editor(self):
+        dlg = skills.TriggerDialog(None, {"when": "hp_below", "cooldown": 12}, ["burst"])
+        dlg.percent.setValue(38)
+        dlg.accept()
+        self.assertEqual(dlg.result_rule, {"group": "burst", "enabled": True,
+                                          "threshold": .38, "when": "hp_below"})
 
     def test_reject_invalid_preset(self):
         model = skills.SkillModel(self.path)

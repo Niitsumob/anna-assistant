@@ -87,8 +87,8 @@ class _Templates:
     def get(self, name: str):
         if name not in self._cache:
             p = TEMPLATES / name
-            self._cache[name] = (cv2.imread(str(p), cv2.IMREAD_COLOR)
-                                 if p.exists() else None)
+            self._cache[name] = (cv2.imdecode(np.fromfile(p, dtype=np.uint8), cv2.IMREAD_COLOR)
+                                 if p.is_file() and p.stat().st_size else None)
         return self._cache[name]
 
 

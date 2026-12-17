@@ -24,7 +24,7 @@ WORKSPACE = app_root()
 sys.path.insert(0, str(WORKSPACE / "poc"))
 import skill_presets as presets
 from .skill_tiles import Tiles, SpeedBoard, tile
-from PySide6.QtWidgets import QTabWidget, QButtonGroup
+from PySide6.QtWidgets import QTabWidget, QButtonGroup, QSlider
 from .skill_tiles import LABELS, CAST_LABELS, CHOICE_STYLE
 from role_skills import CLASS_BY_NAME, icons, usable_icons, COMMON, PETS, POTIONS  # noqa: E402
 
@@ -497,155 +497,66 @@ class StepDialog(QDialog):
 class TriggerDialog(QDialog):
     """新建 / 修改一条条件触发规则。"""
 
-    def __init__(self, parent, rule: dict | None, groups: list[str],
-                 frame_provider=None):
+    def __init__(self, parent, rule: dict | None, groups: list[str]):
         super().__init__(parent)
         self.setWindowTitle("条件触发")
         self.setModal(True)
         self.setMinimumWidth(420)
         self.result_rule: dict | None = None
-        self._frame_provider = frame_provider
-        rule = dict(rule or {})
-
+        rule = rule or {}
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 14, 16, 12)
-        lay.setSpacing(10)
-
-        form = QFormLayout()
-        form.setSpacing(9)
-
+        lay.setContentsMargins(20, 18, 20, 16)
+        lay.setSpacing(12)
+        self.enabled = QCheckBox("启用这条规则")
+        self.enabled.setChecked(rule.get("enabled", True))
+        lay.addWidget(self.enabled)
+        choices = QHBoxLayout()
+        self.kind = QButtonGroup(self)
+        current = rule.get("when", "mana_below")
+        for i, (key, text) in enumerate(TRIGGER_KINDS):
+            button = QPushButton(text.removesuffix("低于阈值"))
+            button.setCheckable(True)
+            button.setStyleSheet(CHOICE_STYLE)
+            self.kind.addButton(button, i)
+            button.setChecked(key == current)
+            choices.addWidget(button, 1)
+        lay.addLayout(choices)
+        threshold = QHBoxLayout()
+        threshold.addWidget(QLabel("低于"))
+        slider = QSlider(Qt.Horizontal)
+        self.percent = W.SpinBox()
+        for control in (slider, self.percent):
+            control.setRange(0, 100)
+            control.setValue(round(rule.get("threshold", 0.5) * 100))
+        slider.valueChanged.connect(self.percent.setValue)
+        self.percent.valueChanged.connect(slider.setValue)
+        self.percent.setSuffix(" %")
+        threshold.addWidget(slider, 1)
+        threshold.addWidget(self.percent)
+        lay.addLayout(threshold)
         self.cb_group = W.ComboBox()
-        for g in groups:
-            # 只显示组名；userData 仍然是组名本身（_build_rule 靠它读回配置）
-            self.cb_group.addItem(g, g)
-        idx = self.cb_group.findData(rule.get("group"))
-        self.cb_group.setCurrentIndex(max(0, idx))
-        form.addRow("技能组", self.cb_group)
-
-        self.cb_kind = W.ComboBox()
-        for key, text in TRIGGER_KINDS:
-            self.cb_kind.addItem(text, key)
-        kidx = self.cb_kind.findData(rule.get("when", "mana_below"))
-        self.cb_kind.setCurrentIndex(max(0, kidx))
-        self.cb_kind.currentIndexChanged.connect(self._on_kind_changed)
-        form.addRow("条件", self.cb_kind)
-
-        self.sp_threshold = W.DoubleSpinBox()
-        self.sp_threshold.setRange(0.0, 1.0)
-        self.sp_threshold.setSingleStep(0.05)
-        self.sp_threshold.setDecimals(2)
-        self.sp_threshold.setValue(float(rule.get("threshold", 0.5)))
-        form.addRow("阈值", self.sp_threshold)
-
-        self.sp_cooldown = W.DoubleSpinBox()
-        self.sp_cooldown.setRange(0.0, 300.0)
-        self.sp_cooldown.setSingleStep(0.5)
-        self.sp_cooldown.setDecimals(1)
-        self.sp_cooldown.setSuffix(" 秒")
-        self.sp_cooldown.setValue(float(rule.get("cooldown", 12.0) or 0.0))
-        form.addRow("最短间隔", self.sp_cooldown)
-        lay.addLayout(form)
-
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        btn_probe = QPushButton("测一下")
-        btn_probe.setFixedHeight(28)
-        btn_probe.setToolTip("抓一帧看当前蓝量（只读，不碰键鼠）")
-        btn_probe.clicked.connect(self._probe)
-        row.addWidget(btn_probe)
-        self.lbl_probe = W.label("", FS_SMALL, C["text_muted"])
-        row.addWidget(self.lbl_probe, 1)
-        lay.addLayout(row)
-
-        self.chk_enabled = QCheckBox("启用这条规则")
-        self.chk_enabled.setChecked(bool(rule.get("enabled", True)))
-        lay.addWidget(self.chk_enabled)
-
-        hint = W.label("蓝量掉到阈值以下就放这一组。阈值 0.50 = 掉到一半。"
-                       "「最短间隔」是这条规则自己两次触发之间至少隔多久。",
-                       FS_SMALL, C["text_muted"])
-        hint.setWordWrap(True)
-        lay.addWidget(hint)
-
+        for name in groups:
+            icon = parent.model.group_icon(name) if hasattr(parent, "model") else QIcon()
+            self.cb_group.addItem(icon, name, name)
+        self.cb_group.setCurrentIndex(max(0, self.cb_group.findData(rule.get("group"))))
+        lay.addWidget(QLabel("满足条件时释放"))
+        lay.addWidget(self.cb_group)
+        lay.addWidget(QLabel("组间检查，条件持续满足时只释放已就绪的技能。"))
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Ok).setText("确定")
         buttons.button(QDialogButtonBox.Cancel).setText("取消")
-        buttons.accepted.connect(self._accept)
+        buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)
 
-        self.sp_threshold.setToolTip("蓝量比例：0.50 = 掉到一半以下")
-
-    # ---- 内部
-
-    def _kind(self) -> str:
-        return self.cb_kind.currentData()
-
-    def _on_kind_changed(self, *_a) -> None:
-        """切换条件类型时只更新提示语。
-
-        注意：这个方法被删过一次，导致 `connect` 在构造时抛 AttributeError，
-        Qt 把异常吞掉 —— 表现就是「＋ 按钮点了没反应」。改对话框时别忘了它。
-        """
-        kind = self._kind()
-        tips = {
-            "mana_below": "蓝量比例低于这个值就触发，0.50 = 掉到一半",
-            "hp_below": "血量比例低于这个值就触发，0.50 = 掉到一半",
-            "mana_or_hp_below": "血、蓝任意一个低于这个值就触发",
-        }
-        self.sp_threshold.setToolTip(tips.get(kind, ""))
-
-    def _grab_frame(self):
-        if self._frame_provider is None:
-            QMessageBox.information(self, "没有画面",
-                                    "现在拿不到游戏画面。先把主界面连上游戏再试。")
-            return None
-        try:
-            return self._frame_provider()
-        except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "取画面失败", str(exc))
-            return None
-
-    def _probe(self) -> None:
-        frame = self._grab_frame()
-        if frame is None or HUD is None:
+    def accept(self):
+        if self.kind.checkedId() < 0 or not self.cb_group.currentData():
             return
-        rule = self._build_rule()
-        value = HUD.probe(rule, frame)
-        vals = HUD.probe_all(frame) if hasattr(HUD, "probe_all") else {}
-        thr = float(self.sp_threshold.value())
-        which = {"mana_below": "蓝", "hp_below": "血",
-                 "mana_or_hp_below": "血/蓝"}.get(rule.get("when"), "")
-        head = ""
-        if vals:
-            head = f"当前 血 {vals['hp'] * 100:.0f}% / 蓝 {vals['mana'] * 100:.0f}%  →  "
-        self.lbl_probe.setText(
-            f"{head}{which} {value * 100:.0f}%（阈值 {thr * 100:.0f}%，"
-            f"{'会触发' if value < thr else '不触发'}）")
-
-    def _build_rule(self) -> dict:
-        return {
-            "group": self.cb_group.currentData(),
-            "when": self._kind(),
-            "threshold": round(float(self.sp_threshold.value()), 2),
-            "cooldown": round(float(self.sp_cooldown.value()), 1),
-            "enabled": bool(self.chk_enabled.isChecked()),
-        }
-
-    def _accept(self) -> None:
-        if self._kind() == "skill_ready" and not getattr(self, "_template", None):
-            ret = QMessageBox.question(
-                self, "还没取图标",
-                "「技能图标就绪」没取基准图的话，只能靠亮度粗略判断，很不准。\n"
-                "现在让技能处于可用状态、点「取图标」截一张最好。\n\n仍然保存吗？",
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-            if ret != QMessageBox.Yes:
-                return
-        self.result_rule = self._build_rule()
-        self.accept()
-
-
-# ---------------------------------------------------------------- 视图底座
+        self.result_rule = {"enabled": self.enabled.isChecked(),
+                            "group": self.cb_group.currentData(),
+                            "when": TRIGGER_KINDS[self.kind.checkedId()][0],
+                            "threshold": self.percent.value() / 100}
+        super().accept()
 
 
 class _ModelView(QWidget):
@@ -655,8 +566,6 @@ class _ModelView(QWidget):
         super().__init__(parent)
         self.model = model
         self._suspend = False
-        # app 注入：无参函数，返回当前游戏画面（numpy BGR）。「测一下」要用
-        self.frame_provider = None
         self.lbl_status: QLabel | None = None
 
         model.dirtyChanged.connect(self._on_dirty_changed)
@@ -757,7 +666,7 @@ class SkillGroupEditor(_ModelView):
         save_row.addStretch(1)
         for title, hint, slot in (
             ("↓ 导入", "从 JSON 合并当前角色的技能预设", self._import_preset),
-            ("↑ 导出", "分享当前角色的技能组和释放设置", self._export_preset),
+            ("↑ 导出", "分享技能组、释放设置和波动门策略", self._export_preset),
         ):
             btn = QPushButton(title)
             btn.setProperty("class", "ghost")
@@ -784,6 +693,7 @@ class SkillGroupEditor(_ModelView):
 
     def _export_preset(self):
         try:
+            self.model.commit()
             data = preset_io.export_data(self.model)
             self._candidate(data)
             text = json.dumps(data, ensure_ascii=False, indent=2)
@@ -820,7 +730,10 @@ class SkillGroupEditor(_ModelView):
         msg.setTextFormat(Qt.PlainText)
         msg.setText(f"{self.model.path.stem} · 导入 {len(groups)} 组，替换 {len(overlap)} 个同名组")
         msg.setInformativeText(
-            "将替换该角色的速度及同名组的步骤设置。其他组和副本规则保留。点击保存后才写入文件。"
+            "将替换该角色的速度和同名组，保留其他组及本机键位。"
+            + ("同时替换波动门的释放顺序、条件、最高优先级和开局 BUFF。"
+               if data["format"] == preset_io.FORMAT else "旧预设将保留本机波动门设置。")
+            + "点击保存后才写入文件。"
             + ("\n同名组 " + "、".join(overlap[:8]) if overlap else "")
             + ("\n含直接按键 " + "、".join(raw) if raw else ""))
         msg.setDetailedText("、".join(groups))
@@ -1620,8 +1533,7 @@ class SkillOrderEditor(_ModelView):
             body = f"{TRIGGER_LABEL[kind]} {float(rule.get('threshold', 0.5)) * 100:.0f}% → {group}"
         else:
             body = f"{kind} → {group}"
-        cd = float(rule.get("cooldown", 0))
-        return f"{body}    ·    间隔 {cd:g} 秒{mark}"
+        return body.replace("低于阈值", "低于") + mark
 
     def _refresh_triggers(self) -> None:
         if not hasattr(self, "trigger_list"):
@@ -1647,7 +1559,7 @@ class SkillOrderEditor(_ModelView):
         if not groups:
             QMessageBox.information(self, "没有技能组", "先建一个技能组再来配触发。")
             return
-        dlg = TriggerDialog(self, None, groups, self.frame_provider)
+        dlg = TriggerDialog(self, None, groups)
         if dlg.exec() != QDialog.Accepted or dlg.result_rule is None:
             return
         self.cfg.setdefault("triggers", []).append(dlg.result_rule)
@@ -1661,7 +1573,7 @@ class SkillOrderEditor(_ModelView):
         if row < 0 or row >= len(rules):
             return
         groups = sorted(self.model.group_names(), key=sort_key)
-        dlg = TriggerDialog(self, rules[row], groups, self.frame_provider)
+        dlg = TriggerDialog(self, rules[row], groups)
         if dlg.exec() != QDialog.Accepted or dlg.result_rule is None:
             return
         rules[row] = dlg.result_rule

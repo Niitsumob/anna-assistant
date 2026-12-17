@@ -61,7 +61,7 @@ SKILL_CFG = per_char_path(next(iter(CHAR.all_names()), "塞特"))
 OUT_DIR = USER_ROOT / "poc" / "out"
 
 APP_NAME = "安娜小助手"
-APP_VERSION = "v2.0.0"
+APP_VERSION = "v2.0.1"
 LOGO_ICO = WORKSPACE / "poc" / "assets" / "ui" / "logo.ico"
 #: 更新源仓库（"owner/repo"）。发布时填上，用户启动就会收到新版本提示。
 APP_REPO = UPDATE_REPO
@@ -344,8 +344,6 @@ class MainWindow(QWidget):
         self.skill_model = SkillModel(SKILL_CFG)
         self.skills = SkillGroupEditor(self.skill_model)      # 「技能组」整列
         self.skill_order = SkillOrderEditor(self.skill_model)  # 波动门卡片里的释放顺序
-        self.skills.frame_provider = self._grab_frame
-        self.skill_order.frame_provider = self._grab_frame
         # 技能栏标定：键位全局一份（poc/skillbar.json），不按角色分。
         # 页面挂在「技能组」列顶部，默认收起（用户要求：首次启动提醒一下即可）。
         self.skillbar_page = SkillBarCalibrator(frame_provider=self._grab_frame)
@@ -1331,7 +1329,12 @@ class MainWindow(QWidget):
             if card is None or not card.isChecked():
                 continue
             spec = T.TASKS[key]
-            jobs.append(Job(key, spec.label, spec.script, spec.args(card.options())))
+            options = card.options()
+            if key == "farm" and options.get("dry_run"):
+                role = self.skill_model.path.stem
+                return [Job(key, f"训练场 · {role}", spec.script,
+                            ["--training-role", role, "--fight-seconds", str(options.get("fight_seconds", 200))])]
+            jobs.append(Job(key, spec.label, spec.script, spec.args(options)))
         return jobs
 
     def _start(self) -> None:
@@ -1341,7 +1344,10 @@ class MainWindow(QWidget):
         if not jobs:
             self.log.append_line("[提示] 没有勾选任何任务")
             return
-        if (any(job.key == "farm" for job in jobs) and self.char_picker is not None
+        training = "--training-role" in jobs[0].args
+        if training and self.skill_model.is_dirty() and not self.skill_model.save(self):
+            return
+        if (not training and any(job.key == "farm" for job in jobs) and self.char_picker is not None
                 and not self.char_picker.has_selection()):
             self.log.append_line("[提示] 请至少勾选一个参与波动门的角色")
             QMessageBox.information(self, "未选择角色", "请在角色筛选中至少勾选一个参与波动门的角色。")
@@ -2022,7 +2028,7 @@ def run_selfcheck(win: "MainWindow", app: QApplication, real_click: bool = False
         try:
             from .skills import StepDialog, TriggerDialog
             d_step = StepDialog(win, {"key": "A"}, character=win.skill_model.path.stem, cfg=win.skill_model.cfg)
-            d_trig = TriggerDialog(win, None, sorted(sk._group_names()), win._grab_frame)
+            d_trig = TriggerDialog(win, None, sorted(sk._group_names()))
             dlg_ok, dlg_detail = True, ""
             d_step.deleteLater()
             d_trig.deleteLater()

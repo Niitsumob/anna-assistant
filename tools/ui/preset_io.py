@@ -1,9 +1,10 @@
-"""仅分享角色技能库，不传递本地键位表、任务或副本规则。"""
+"""分享角色技能库和波动门释放策略，保留本机键位、任务与其他副本配置。"""
 from copy import deepcopy
 import json
 import math
 
-FORMAT = "role-skill-preset/2"
+FORMAT = "role-skill-preset/3"
+PREVIOUS_FORMAT = "role-skill-preset/2"
 LEGACY_FORMAT = "role-skill-preset/1"
 LIMIT = 1024 * 1024
 
@@ -19,6 +20,40 @@ def number(value, low, high):
     return value
 
 
+def wavegate(raw, groups):
+    require(isinstance(raw, dict), "波动门配置无效")
+
+    def ref(name, optional=False):
+        require(isinstance(name, str) and (name in groups or (optional and not name)),
+                f"波动门引用了未知技能组 {name}")
+        return name
+
+    def selection(value, required=False):
+        require(isinstance(value, dict), "技能组选择无效")
+        on = value.get("enabled", True)
+        require(type(on) is bool, "开关必须为布尔值")
+        return {"enabled": on, "group": ref(value.get("group", ""), not required and not on)}
+
+    cycle = raw.get("attack_cycle")
+    rules = raw.get("triggers")
+    require(isinstance(cycle, list) and len(cycle) <= 2048, "释放顺序无效")
+    require(isinstance(rules, list) and len(rules) <= 256, "触发条件无效")
+    priority = raw.get("priority")
+    pr = selection(priority)
+    mode = priority.get("mode", "timer")
+    require(mode in ("ready", "timer"), "优先级模式无效")
+    pr.update(mode=mode, interval=number(priority.get("interval", 2), 0.2, 120))
+    triggers = []
+    for rule in rules:
+        entry = selection(rule, required=True)
+        kind = rule.get("when")
+        require(kind in ("mana_below", "hp_below", "mana_or_hp_below"), "触发条件无效")
+        entry.update(when=kind, threshold=number(rule.get("threshold"), 0, 1))
+        triggers.append(entry)
+    return {"attack_cycle": [ref(g) for g in cycle], "priority": pr,
+            "opening": selection(raw.get("opening")), "triggers": triggers}
+
+
 def export_data(model):
     cfg = model.cfg
     groups = {}
@@ -26,7 +61,21 @@ def export_data(model):
         g = cfg[name]
         groups[name] = {k: deepcopy(g[k]) for k in
                         ("steps", "cooldown", "repeat", "hold_dir", "note") if k in g}
-    return {"format": FORMAT, "character": model.path.stem, "groups": groups,
+        groups[name].setdefault("hold_dir", True)
+        groups[name].setdefault("repeat", 1)
+        groups[name].setdefault("cooldown", 0)
+    loop = cfg.get("loop", {})
+    opening = cfg.get("open_buff", {})
+    fallback = next((g for g in ("open_buff", "form") if g in groups), "")
+    target = opening.get("group") or fallback
+    profile = wavegate({
+        "attack_cycle": loop.get("attack_cycle", []),
+        "priority": loop.get("priority") or {"enabled": False, "mode": "ready"},
+        "opening": {"enabled": opening.get("enabled", bool(target) and cfg.get(target, {}).get("enabled", True)),
+                    "group": target},
+        "triggers": cfg.get("triggers", []),
+    }, groups)
+    return {"wavegate": profile, "format": FORMAT, "character": model.path.stem, "groups": groups,
             "seconds": cfg["_seconds"], "speeds": cfg.get("_speeds", {}),
             "custom": cfg.get("_custom_delays", {})}
 
@@ -40,7 +89,7 @@ def merge(model, data, keys, directions):
     """构造独立候选配置，只有用户确认后才替换编辑中的配置。"""
     from skill_presets import MAX_CASTS
 
-    require(isinstance(data, dict) and data.get("format") in (FORMAT, LEGACY_FORMAT), "无法识别此预设版本")
+    require(isinstance(data, dict) and data.get("format") in (FORMAT, PREVIOUS_FORMAT, LEGACY_FORMAT), "无法识别此预设版本")
     role = data.get("character")
     require(role == model.path.stem, f"请先切换到预设对应的角色「{role}」")
     groups = data.get("groups")
@@ -97,4 +146,10 @@ def merge(model, data, keys, directions):
         if name == "form" and "enabled" in cfg.get(name, {}):
             clean["enabled"] = cfg[name]["enabled"]
         cfg[name] = clean
+    if data["format"] == FORMAT:
+        profile = wavegate(data.get("wavegate"), groups)
+        cfg.setdefault("loop", {}).update(attack_cycle=profile["attack_cycle"],
+                                          priority=profile["priority"])
+        cfg.setdefault("open_buff", {}).update(profile["opening"])
+        cfg["triggers"] = profile["triggers"]
     return cfg

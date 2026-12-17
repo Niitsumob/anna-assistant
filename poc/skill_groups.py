@@ -128,8 +128,9 @@ class CastGuard:
             self.bright_since = now
         if now - self.bright_since < 0.04:
             return False
-        # 一旦见过变暗，必须经过持续冷却。全程没变暗的按键可能被游戏吞掉。
+        # 短暂变亮可能是追击窗口。长时间稳定亮起时允许从漏采样中恢复。
         return ((self.cooling and now - self.start >= 0.75)
+                or now - self.bright_since >= 5.0  # 采样漏过完整冷却时避免永久锁死
                 or (not self.saw_dark and now - self.bright_since >= 1.0))
 
 
@@ -191,6 +192,21 @@ class SkillBar:
                 del self.guards[slot]
         self.valid = True
 
+    def allow_combo_reset(self, key):
+        """只在同组已成功按过其他键后调用。重置技能可能提前结束冷却。"""
+        slot = self.slots.get(key)
+        guard = self.guards.get(slot)
+        if not guard or not guard.saw_dark:
+            return
+        end = time.monotonic() + 0.16
+        while self.valid and self.guards.get(slot) is guard:
+            if guard.bright_since is not None and time.monotonic() - guard.bright_since >= 0.04:
+                del self.guards[slot]
+                return
+            if time.monotonic() >= end:
+                return
+            self.wait(0.06)
+
     def resolve(self, key, ready=False):
         import skill_recognizer as sr
         self.sample(key, require_hud=ready)
@@ -229,7 +245,8 @@ class GroupRunner:
         self.loop_cfg = self.cfg.get("loop", {})
         # 每个组下一次可用的时间戳（time.monotonic）
         self._ready_at: dict[str, float] = {}
-        self._trigger_at: dict[int, float] = {}
+        self.before_key = None
+        self.sent = []
         self._priority_at: float = 0.0
         self._dir_held: str | None = None
 
@@ -300,7 +317,13 @@ class GroupRunner:
         name = self.open_buff_name()
         if not name:
             return 0
-        return self.run(name, direction=direction, force=True)
+        result = self.run(name, direction=direction, force=True)
+        if self.bar and self.verbose:
+            for step in _steps(self.group(name)):
+                key = step["key"]
+                if key not in VK and key not in self.bar.slots:
+                    print(f"  [开局] 技能栏未匹配「{key}」，已跳过", flush=True)
+        return result
 
     @property
     def group_gap(self) -> float:
@@ -365,29 +388,16 @@ class GroupRunner:
                 out.append(rule)
         return out
 
-    def _trigger_ready(self, rule: dict) -> bool:
-        key = id(rule)
-        cd = float(rule.get("cooldown", 0) or 0)
-        return time.monotonic() >= self._trigger_at.get(key, 0.0) if cd else True
-
-    def _mark_trigger(self, rule: dict) -> None:
-        cd = float(rule.get("cooldown", 0) or 0)
-        if cd > 0:
-            self._trigger_at[id(rule)] = time.monotonic() + cd
-
     def ready_triggers(self, frame) -> list[dict]:
-        """当前帧下「条件成立且自己的冷却也好了」的规则，按配置顺序。
-
-        真正的条件判断在 hud_probe 里（蓝条比例 / 技能图标相似度）。
-        """
+        """每个组间边界用当前画面判定，技能就绪由技能栏控制。"""
         if not self.cfg.get("triggers"):
             return []
         import hud_probe as hud
 
+        if frame is None or hud.hud_present(frame) < 0.08 or hud.hp_ratio(frame) <= 0:
+            return []
         out = []
         for rule in self.triggers():
-            if not self._trigger_ready(rule):
-                continue
             try:
                 if hud.evaluate(rule, frame):
                     out.append(rule)
@@ -395,15 +405,22 @@ class GroupRunner:
                 continue
         return out
 
+    def matching_rules(self, frame, capture):
+        """执行一条规则后，后续规则用新画面判定。"""
+        ready = self.ready_triggers(frame)
+        rules = self.triggers()
+        for index, rule in enumerate(rules):
+            if rule in ready:
+                yield rule
+                if index + 1 < len(rules):
+                    ready = self.ready_triggers(capture())
+
     def run_triggered(self, rule: dict, direction: str | None = None) -> int:
         """释放一条触发规则指向的技能组。"""
         group = rule.get("group", "")
         if not self.has(group):
             return 0
-        pressed = self.run(group, direction=direction, force=True)
-        if pressed:
-            self._mark_trigger(rule)
-        return pressed
+        return self.run(group, direction=direction)
 
     # ------------------------------------------------------------ 按技能名解析
 
@@ -423,7 +440,10 @@ class GroupRunner:
         for _ in range(presets.casts(step)):
             if tracked and not self.bar.valid:
                 break
+            if self.before_key:
+                self.before_key()
             if KB.tap(resolved):
+                self.sent.append(resolved)
                 if tracked and self.bar.slots[key] not in self.bar.guards:
                     self.bar.guards[self.bar.slots[key]] = CastGuard(time.monotonic())
                 pressed += 1
@@ -445,6 +465,7 @@ class GroupRunner:
         默认会检查冷却：没到时间就直接跳过（返回 0）。
         force=True 可以无视冷却（用于 form 这类一次性流程）。
         """
+        self.sent = []
         if not force and not self.is_ready(name):
             if self.verbose:
                 print(f"    [cd] {name} 还要 {self.remaining(name):.1f}s",
@@ -475,8 +496,12 @@ class GroupRunner:
                 KB.down(dir_held)
                 time.sleep(0.03)
             try:
+                used = {}
                 for st in steps:
                     key = st["key"]
+                    if self.bar and key in used and used[key] < len(self.sent):
+                        self.bar.allow_combo_reset(key)
+                    before = len(self.sent)
                     if self.bar and key not in VK and not self.bar.resolve(key, ready=True):
                         continue  # 跳过的技能也不应按方向键
                     gap = (max(MIN_KEY_GAP, presets.delay(self.cfg, st))
@@ -485,6 +510,8 @@ class GroupRunner:
                     if step_dir in DIR_KEYS and step_dir != dir_held:
                         if own_key:
                             KB.up(dir_held)
+                        if self.before_key:
+                            self.before_key()
                         KB.down(step_dir)
                         time.sleep(0.03)
                         try:
@@ -496,6 +523,8 @@ class GroupRunner:
                                 time.sleep(0.03)
                     else:
                         pressed += self._press(st, gap)
+                    if len(self.sent) > before:
+                        used[key] = len(self.sent)
                     # 「按完后等」也夹到物理下限，免得配了 0 秒导致下一个键被吃掉
                     extra = 0 if "_seconds" in self.cfg else max(0.0, float(st.get("after", 0.0)))
                     if extra:
@@ -504,6 +533,8 @@ class GroupRunner:
                 if own_key:
                     KB.up(dir_held)
 
+        if pressed and self.verbose:
+            print(f"  [技能] {name}  {' → '.join(self.sent)}", flush=True)
         cd = self.cooldown(name)
         if pressed and cd > 0:
             self._ready_at[name] = time.monotonic() + cd

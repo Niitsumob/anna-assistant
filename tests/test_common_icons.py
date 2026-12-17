@@ -36,7 +36,7 @@ class CommonIcons(unittest.TestCase):
             sr.crop_slot(frame, i, True)[:] = cv2.resize(shot(name), (40, 40), interpolation=cv2.INTER_AREA)
         x = sr.slot_x(9, False) - 13
         frame[650:709, x:x+144] = shot("potions")
-        expected = list(PETS) + [list(POTIONS)[i] for i in (0, 1, 3)]
+        expected = list(PETS)[:2] + [list(POTIONS)[i] for i in (0, 1, 3)]
         for code in CLASS_BY_NAME.values():
             bar = sr.recognize_bar(frame, code)
             self.assertEqual([v["name"] for row in bar.values() for v in row if v["name"]], expected)
@@ -55,7 +55,7 @@ class CommonIcons(unittest.TestCase):
             p.write_text(json.dumps({"combo":{"steps":["A"]}}), encoding="utf8")
             model = skills.SkillModel(p)
             e = skills.SkillGroupEditor(model)
-            self.assertEqual((e.pets.count(), e.potions.count()), (2,5))
+            self.assertEqual((e.pets.count(), e.potions.count()), (len(PETS), len(POTIONS)))
             for grid in (e.pets, e.potions):
                 e.catalog.setCurrentIndex(1)
                 grid.itemClicked.emit(grid.item(0))

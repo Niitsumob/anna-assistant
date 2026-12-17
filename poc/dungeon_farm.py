@@ -54,7 +54,7 @@ import ui_coords  # noqa: E402
 import ui_state  # noqa: E402
 from dungeon_nav import detect_advance_multi, is_area_break, sample  # noqa: E402
 from skill_groups import GroupRunner, load_config, _steps  # noqa: E402
-from hud_probe import hud_present  # noqa: E402
+from hud_probe import hud_present, hp_ratio  # noqa: E402
 from stuck_detect import scene_diff as _scene_diff, world_score  # noqa: E402
 
 OUT = L.OUT_DIR / "m3" / "farm"
@@ -417,6 +417,22 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True, runner=None) -> FarmRe
         current = ctrl.post_screencap().wait().get()
         return not gate.is_gate(current) and not dungeon_death.is_dead(current)
 
+    # 每组之间检查条件。触发组执行后刷新画面，再判断下一条。
+    def conditions(current=None):
+        if not runner.triggers():
+            return True
+        if current is None:
+            current = ctrl.post_screencap().wait().get()
+        for rule in runner.matching_rules(current, lambda: ctrl.post_screencap().wait().get()):
+            n = runner.run_triggered(rule, direction=move_key)
+            res.keys += n
+            if n:
+                if verbose:
+                    print(f"  [trigger] {rule.get('when')} -> {rule.get('group')}", flush=True)
+                if not still_fighting() or not check_priority():
+                    return False
+        return True
+
     # 卡墙检测参数（界面上可调，存在 角色配置 的 loop.stuck）
     stuck_cfg = runner.stuck_config()
     stuck_enabled = bool(stuck_cfg.get("enabled", True))
@@ -580,20 +596,8 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True, runner=None) -> FarmRe
             if res.keys != before:
                 frame = ctrl.post_screencap().wait().get()
 
-            # ---- 条件触发：优先于普通循环 ----
-            # 例如「蓝量掉到一半就回蓝」。
             interrupted = False
-            for rule in runner.ready_triggers(frame):
-                n = runner.run_triggered(rule, direction=move_key)
-                if n and verbose:
-                    print(f"  [trigger] {time.time()-t0:.0f}s "
-                          f"{rule.get('when')} -> {rule.get('group')}", flush=True)
-                res.keys += n
-
-                if n and (not still_fighting() or not check_priority()):
-                    interrupted = True
-                    break
-            if interrupted:
+            if not conditions(frame):
                 continue
 
             # 不根据组名加塞位移技能。按用户设置的顺序推进。
@@ -611,7 +615,7 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True, runner=None) -> FarmRe
             # 2026-12-11 改成轮内采样：一整轮才查一次的话，反应被一轮（约 7 秒）卡死。
             cleared = False
             for index, name in enumerate(runner.loop_cfg.get("attack_cycle") or []):
-                if index and not check_priority():
+                if index and (not check_priority() or not conditions()):
                     interrupted = True
                     break
                 n = runner.run(name, direction=move_key)
@@ -821,7 +825,7 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
         res.notes.append("未确认副本画面，取消开局 BUFF 和战斗")
         return res
     res.entered = True
-    runner = GroupRunner(ctrl, load_config(),
+    runner = GroupRunner(ctrl, load_config(), verbose=verbose,
                          skillbar_provider=lambda: ctrl.post_screencap().wait().get())
     ob = runner.open_buff_name()
     if ob:
@@ -885,7 +889,7 @@ def _wait_buff_ready(ctrl, timeout: float = 12.0, verbose: bool = True) -> bool:
             hits = 0
             time.sleep(0.3)
             continue
-        if hud_present(frame) >= HUD_ENTER_MIN:
+        if hud_present(frame) >= HUD_ENTER_MIN and hp_ratio(frame) > 0:
             hits += 1
             if hits >= 2:
                 return True
@@ -935,11 +939,11 @@ def start_battle_wait(ctrl, timeout: float = 90.0, verbose=True) -> bool:
         town = float(sc.get("town", 0.0))
         hud = hud_present(frame)
 
-        if st == "town" or town >= 0.35 or hud < HUD_ENTER_MIN:
+        if st == "town" or town >= 0.35 or hud < HUD_ENTER_MIN or hp_ratio(frame) <= 0:
             hits = 0
             if verbose and time.time() - last_log > 10:
                 print(f"  [entry] 等进本 {time.time()-t0:.0f}s "
-                      f"state={st} town={town:.2f} hud={hud:.2f}", flush=True)
+                      f"state={st} town={town:.2f} hud={hud:.2f} hp={hp_ratio(frame):.2f}", flush=True)
                 last_log = time.time()
             time.sleep(0.2)
             continue

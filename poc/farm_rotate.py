@@ -199,6 +199,73 @@ def burn_attempts(c, target: int = 3, fight_seconds: float = 200.0,
     return runs
 
 
+def training(fg, role, seconds):
+    """独立训练入口。开始时识别标题，之后在发键前核对同一标题。"""
+    import cv2
+    import scene
+    import hud_probe
+    from role_skills import POTIONS
+
+    if not use_skills_for(role):
+        return 1
+    cfg = SG.load_config()
+    cycle = cfg.get("loop", {}).get("attack_cycle", [])
+    if not cycle:
+        print("[训练场] 请先配置释放顺序", flush=True)
+        return 1
+    first = fg.shot()
+    if first is None or "训练场" not in scene.town_title_text(first):
+        print("[训练场] 未确认训练场标题，停止，不执行其他任务", flush=True)
+        return 1
+
+    def title(frame):
+        roi = scene._norm(frame)[2:23, 1226:1279]
+        return cv2.inRange(roi, (158, 158, 158), (255, 255, 255))
+
+    reference = title(first)
+    if cv2.countNonZero(reference) < 15:
+        print("[训练场] 标题不清晰，停止", flush=True)
+        return 1
+    end = time.monotonic() + seconds
+
+    class LeftTraining(Exception):
+        pass
+
+    def checked():
+        if time.monotonic() >= end:
+            raise LeftTraining("已达到时长上限")
+        frame = fg.shot()
+        if (frame is None or hud_probe.hp_ratio(frame) <= 0 or hud_probe.hud_present(frame) < 0.08
+                or cv2.matchTemplate(title(frame), reference, cv2.TM_CCORR_NORMED)[0, 0] < 0.70):
+            raise LeftTraining("训练场标题或技能栏消失")
+        return frame
+
+    runner = SG.GroupRunner(fg._ctrl, cfg, verbose=True, skillbar_provider=fg.shot)
+    runner.before_key = checked
+    for group in runner.groups.values():
+        group["steps"] = [st for st in SG._steps(group)
+                          if st["key"] not in POTIONS and st["key"] not in SG.VK]
+    print(f"[训练场] {role} · {' → '.join(cycle)} · 跳过药水和直接按键", flush=True)
+    sent = 0
+    try:
+        checked()
+        sent += runner.run_open_buff()
+        while True:
+            for name in cycle:
+                checked()
+                if runner.priority_due():
+                    sent += runner.run_priority()
+                for rule in runner.matching_rules(checked(), checked):
+                    sent += runner.run_triggered(rule)
+                    if runner.sent and runner.priority_due():
+                        sent += runner.run_priority()
+                sent += runner.run(name)
+            runner.wait(0.1)
+    except LeftTraining as exc:
+        print(f"[训练场] {exc}，共发出 {sent} 个键", flush=True)
+        return 0 if sent else 1
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--characters", type=int, default=1, help="最多刷几个角色")
@@ -208,7 +275,11 @@ def main() -> int:
                     help="只刷这些角色（逗号分隔，空=不限）")
     ap.add_argument("--skip", default=None,
                     help="跳过这些角色（逗号分隔）")
+    ap.add_argument("--training-role", choices=sorted(SG.CLASS_BY_NAME))
     args = ap.parse_args()
+    if args.dry_run:
+        print("[dry-run] 仅检查参数，未操作游戏。实测请使用 --training-role 角色名")
+        return 0
 
     only = name_list(args.only)
     skip = name_list(args.skip)
@@ -220,6 +291,9 @@ def main() -> int:
         print("没找到游戏窗口")
         return 1
     KB.set_target(win.hwnd)
+    if args.training_role:
+        with bg.ForegroundController(win.hwnd) as fg:
+            return training(fg, args.training_role, args.fight_seconds)
 
     # 窗口必须完整落在屏幕内，否则按窗口裁剪的截图会越界、整条流程都判错
     try:
@@ -319,9 +393,6 @@ def main() -> int:
                     print(f"\n[中止] {abort_reason}", flush=True)
                     break
                 print(f"  切到第 {nxt['row'] + 1} 行：{nxt['name']}", flush=True)
-                if args.dry_run:
-                    print("  [dry-run] 到这里就停", flush=True)
-                    break
                 if not PR.switch_to(c, geom, nxt["row"],
                                     page=nxt.get("page", 1)):
                     abort_reason = f"切换到「{nxt['name']}」失败"
@@ -338,9 +409,6 @@ def main() -> int:
             run_no += 1
             print(f"\n########## 角色 {cur_name or '(未识别)'} 第 {done_chars + 1} 段 ##########",
                   flush=True)
-            if args.dry_run:
-                print("  [dry-run] 这里本该刷一趟", flush=True)
-                break
             if not SG.load_config().get("loop", {}).get("attack_cycle"):
                 abort_reason = f"{cur_name or '未识别角色'} 未配置输出循环，请先在技能组中设置"
                 print(f"[中止] {abort_reason}", flush=True)
@@ -391,9 +459,6 @@ def main() -> int:
                 if nxt is None:
                     abort_reason = "没有可切换的角色了"
                     print(f"\n[中止] {abort_reason}", flush=True)
-                    break
-                if args.dry_run:
-                    print(f"  [dry-run] 本该切到 {nxt['name']}", flush=True)
                     break
                 if not PR.switch_to(c, geom, nxt["row"],
                                     page=nxt.get("page", 1)):

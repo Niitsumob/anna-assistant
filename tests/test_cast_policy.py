@@ -35,6 +35,54 @@ class CastPolicy(unittest.TestCase):
         for t in (0.22, 0.35, 0.8, 2, 4):
             self.assertFalse(guard.recovered(t, True))
 
+    def test_explicit_combo_reset(self):
+        bar = sg.SkillBar(None, "BEAST")
+        bar.valid = True
+        slot = ("bottom", 4)
+        bar.slots["finish"] = slot
+        guard = bar.guards[slot] = sg.CastGuard(0)
+        guard.recovered(.05, False)
+        self.assertFalse(guard.recovered(.46, True))
+        with patch.object(sg.time, "monotonic", return_value=.55):
+            bar.allow_combo_reset("finish")
+        self.assertNotIn(slot, bar.guards)
+        bar.guards[slot] = sg.CastGuard(.6)
+        bar.allow_combo_reset("finish")
+        self.assertIn(slot, bar.guards)
+
+    def test_loading_hud_does_not_start_battle(self):
+        ctrl = Mock()
+        ctrl.post_screencap.return_value.wait.return_value.get.return_value = object()
+        for method, hits in [(farm.start_battle_wait, 3), (farm._wait_buff_ready, 2)]:
+            with patch.object(farm, "in_gate", return_value=False), patch.object(
+                    farm.ui_state, "detect", return_value=("world", {"town": 0})), patch.object(
+                    farm, "hud_present", return_value=.21), patch.object(
+                    farm, "hp_ratio", side_effect=[0, 0] + [1] * hits) as hp, patch.object(
+                    farm.time, "sleep"):
+                self.assertTrue(method(ctrl, verbose=False))
+                self.assertEqual(hp.call_count, hits + 2)
+
+    def test_condition_recheck_after_cast(self):
+        cfg = {"restore": {"steps": ["A"]},
+               "triggers": [{"group": "restore", "when": "mana_below", "threshold": .5,
+                             "cooldown": 12}] * 2}
+        runner = sg.GroupRunner(None, cfg)
+        with patch.object(hud_probe, "hp_ratio", return_value=1), patch.object(
+                hud_probe, "hud_present", return_value=.4), patch.object(
+                hud_probe, "mana_ratio", side_effect=lambda f: f):
+            self.assertEqual(len(list(runner.matching_rules(.2, lambda: .8))), 1)
+            self.assertFalse(runner.ready_triggers(.8))
+
+    def test_training_refuses_town(self):
+        import farm_rotate as fr
+        import scene
+        fg = Mock()
+        with patch.object(fr, "use_skills_for", return_value="塞特.json"), patch.object(
+                sg, "load_config", return_value={"loop": {"attack_cycle": ["g"]}}), patch.object(
+                scene, "town_title_text", return_value=["城镇"]), patch.object(sg.KB, "tap") as tap:
+            self.assertEqual(fr.training(fg, "塞特", 1), 1)
+            tap.assert_not_called()
+
     def test_legacy_migration(self):
         old = {"_casts": {"foo": 2}, "first": {"steps": ["foo", {"key": "foo", "casts": 7}]},
                "second": {"steps": [{"key": "foo", "dir": "UP"}]}}
@@ -88,7 +136,7 @@ class CastPolicy(unittest.TestCase):
         runner = sg.GroupRunner(None, {"restore":{"steps":["Q"]}})
         with patch.object(sg.KB,"tap",return_value=False), patch.object(sg.time,"sleep"):
             self.assertEqual(runner.run_triggered(rule), 0)
-            self.assertTrue(runner._trigger_ready(rule))
+            self.assertFalse(runner.sent)
 
     def test_fight_priority_only_between_groups(self):
         ctrl = Mock()

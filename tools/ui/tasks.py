@@ -111,9 +111,10 @@ def _wavegate_summary(v: dict) -> str:
     from . import characters as CH
 
     skip = len(CH.skip_list(v.get("skip")))
-    head = "演练 · " if v.get("dry_run") else ""
+    if v.get("dry_run"):
+        return _muted("训练场 · 仅测试当前编辑角色的技能循环")
     tail = f"跳过 {skip} 个角色" if skip else "全部角色可进入"
-    return _muted(f"{head}{int(v.get('characters', 2) or 2)} 个角色轮换 · {tail}")
+    return _muted(f"{int(v.get('characters', 2) or 2)} 个角色轮换 · {tail}")
 
 
 TASKS: dict[str, TaskSpec] = {}
@@ -174,8 +175,8 @@ _add(TaskSpec(
             hint="达到该数量后停止轮换"),
         Opt("fight_seconds", "单局时长上限", "int", 200, 30, 900, 10, "秒",
             hint="超时则放弃本局"),
-        Opt("dry_run", "仅演练", "bool", False,
-            hint="不执行实际操作，仅输出流程"),
+        Opt("dry_run", "训练场实测", "bool", False,
+            hint="保存并实放当前编辑角色的技能，跳过药水、切号及其他任务"),
     ],
     build_args=_wavegate_args,
     build_summary=_wavegate_summary,

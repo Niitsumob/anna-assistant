@@ -16,6 +16,7 @@ ASSETS = Path(__file__).resolve().parent / "assets"
 PETS = {
     "宠物·迷你红心女王": ASSETS / "pet_skills/HQ_ICON_SKILL_PET_MINI_REDQUEEN_ACTIVE.PNG",
     "宠物·格莫瑞": ASSETS / "pet_skills/HQ_ICON_SKILL_PET_ADULT_GREMORY_ACTIVE.PNG",
+    "宠物·ZeroTwo": ASSETS / "pet_skills/HQ_ICON_SKILL_PET_ZEROTWO_ACTIVE.PNG",
 }
 POTIONS = {
     f"药水·{label} {number}": ASSETS / f"potions/HQ_{number}_CONSUMABLE.PNG"
