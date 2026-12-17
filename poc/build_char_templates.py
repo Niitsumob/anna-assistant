@@ -16,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from image_io import read_image
 import cv2  # noqa: E402
 
 import char_detect as CD  # noqa: E402
@@ -28,7 +29,7 @@ def main() -> int:
     shot = Path(sys.argv[1])
     names = sys.argv[2:]
 
-    frame = cv2.imread(str(shot))
+    frame = read_image(str(shot))
     if frame is None:
         print(f"读不到 {shot}")
         return 1

@@ -56,6 +56,7 @@ import time
 import zlib
 from pathlib import Path
 
+from image_io import read_image, write_image
 import cv2
 import numpy as np
 
@@ -172,14 +173,7 @@ EMPTY_SAT = 130.0
 
 
 def _imread(path) -> np.ndarray | None:
-    """读图。不能用 cv2.imread：Windows 上中文路径会静默返回 None。"""
-    try:
-        data = np.fromfile(str(path), dtype=np.uint8)
-        if data.size == 0:
-            return None
-        return cv2.imdecode(data, cv2.IMREAD_COLOR)
-    except Exception:  # noqa: BLE001
-        return None
+    return read_image(path)
 
 
 def normalize(frame) -> np.ndarray | None:
@@ -1196,7 +1190,8 @@ def claim_record(raw_name: str, color: str = "") -> dict:
     return {"color": color, "reward": name, "qty": reward_qty(name, color)}
 
 
-#: 领奖侧信道文件的路径（`run_once` 每次开始一趟时改它，避免把旧的脏数据算进来）
+#: 历史记录只追加。本次任务用回调接收已确认的奖励，避免混入历史同趟号记录。
+claim_listener = None
 CLAIMS_PATH = WORKSPACE / "poc" / "out" / "claims.jsonl"
 
 #: 当前趟的上下文（趟号 / 角色名），由 `run_once` 设置、`record_claim` 写入每条记录
@@ -1221,12 +1216,14 @@ def record_claim(claims_path=None, color: str = "", reward: str = "",
         import json
         from datetime import datetime
         path = Path(claims_path or CLAIMS_PATH)
-        path.parent.mkdir(parents=True, exist_ok=True)
         rec = {"at": datetime.now().strftime("%H:%M:%S"),
                "run": _CLAIM_RUN.get("run", 0),
                "char": _CLAIM_RUN.get("char", ""),
                "color": str(color or ""), "reward": str(reward or ""),
                "qty": qty}
+        if claim_listener is not None:
+            claim_listener(rec)
+        path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
     except Exception:  # noqa: BLE001
@@ -1348,10 +1345,8 @@ def make_templates(frame_path) -> list[Path]:
             (REFRESH_TPL_NAME, (CANON_REFRESH[0], CANON_REFRESH[1], 128, 34))):
         patch = frame[y:y + h, x:x + w]
         path = ASSETS / name
-        ok, buf = cv2.imencode(".png", patch)
-        if not ok:
-            raise SystemExit(f"编码失败：{path}")
-        buf.tofile(str(path))
+        if not write_image(path, patch):
+            raise SystemExit(f"保存失败：{path}")
         out.append(path)
         print(f"  写好 {path}  ({w}×{h})", flush=True)
     return out

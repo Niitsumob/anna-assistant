@@ -125,6 +125,8 @@ def avatar_pixmap(name: str) -> QPixmap | None:
     img = None
     for path in (HD_CHAR_DIR / f"{name}.PNG", HD_CHAR_DIR / f"{name}.png",
                  CHAR_DIR / f"{name}.png"):
+        if not path.is_file():
+            continue
         img = _read_image(path)
         if img is not None and getattr(img, "size", 0):
             break

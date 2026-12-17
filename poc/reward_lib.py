@@ -25,6 +25,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from image_io import read_image
 import cv2
 import numpy as np
 
@@ -65,14 +66,7 @@ def _norm(name: str) -> str:
 
 
 def _imread(path) -> np.ndarray | None:
-    try:
-        data = np.fromfile(str(path), dtype=np.uint8)
-        if data.size == 0:
-            return None
-        img = cv2.imdecode(data, cv2.IMREAD_COLOR)
-        return img
-    except Exception:  # noqa: BLE001
-        return None
+    return read_image(path)
 
 
 class RewardLibrary:

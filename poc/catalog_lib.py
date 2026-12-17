@@ -20,6 +20,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
+from image_io import read_image
 import cv2
 import numpy as np
 
@@ -40,11 +41,7 @@ QUERY_FRACS = (0.10, 0.14, 0.18, 0.22, 0.26)
 
 
 def imread(path):
-    try:
-        d = np.fromfile(str(path), np.uint8)
-        return None if d.size == 0 else cv2.imdecode(d, cv2.IMREAD_UNCHANGED)
-    except Exception:  # noqa: BLE001
-        return None
+    return read_image(path, cv2.IMREAD_UNCHANGED)
 
 
 def to_bgr(img):

@@ -21,14 +21,15 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from common.image_io import read_image, write_image
 import cv2
 import numpy as np
 
 from tasks import menu3
 
 PROJECT = Path(__file__).resolve().parents[2]   # agent/tasks/x.py -> closers-maa
-MAIL_TPL_DIR = PROJECT / "closers-maa" / "assets" / "resource" / "image" / "Daily"
-SHOTS = PROJECT / "closers-maa" / "tests" / "screens" / "Daily"
+MAIL_TPL_DIR = PROJECT / "assets" / "resource" / "image" / "Daily"
+SHOTS = PROJECT / "tests" / "screens" / "Daily"
 
 THRESHOLD = 0.85
 
@@ -46,7 +47,7 @@ _cache: dict[str, np.ndarray | None] = {}
 def _tpl(name: str):
     if name not in _cache:
         p = MAIL_TPL_DIR / name
-        _cache[name] = cv2.imread(str(p), cv2.IMREAD_COLOR) if p.exists() else None
+        _cache[name] = read_image(p)
     return _cache[name]
 
 
@@ -192,13 +193,13 @@ def run(ctrl, do_receive: bool = True) -> MailResult:
 
     SHOTS.mkdir(parents=True, exist_ok=True)
     frame = ctrl.post_screencap().wait().get()
-    cv2.imwrite(str(SHOTS / "mail_before_receive.png"), frame)
+    write_image(str(SHOTS / "mail_before_receive.png"), frame)
 
     if do_receive:
         res.received = receive_all(ctrl)
         res.steps.append(f"receive={'ok' if res.received else 'fail'}")
         time.sleep(1.0)
-        cv2.imwrite(str(SHOTS / "mail_after_receive.png"),
+        write_image(str(SHOTS / "mail_after_receive.png"),
                     ctrl.post_screencap().wait().get())
 
     res.closed = close_mail(ctrl)

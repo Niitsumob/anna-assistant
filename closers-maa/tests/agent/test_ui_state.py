@@ -19,6 +19,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "agent"))
 
+from common.image_io import read_image
 from common import ui_actions, ui_state  # noqa: E402
 
 SCREENS = ROOT / "tests" / "screens" / "UI"
@@ -28,7 +29,7 @@ def load(name: str) -> np.ndarray:
     p = SCREENS / name
     if not p.exists():
         pytest.skip(f"missing screen {p}")
-    return cv2.imread(str(p), cv2.IMREAD_COLOR)
+    return read_image(str(p), cv2.IMREAD_COLOR)
 
 
 class FakeJob:

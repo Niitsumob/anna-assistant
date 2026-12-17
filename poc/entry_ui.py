@@ -20,6 +20,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+from image_io import read_image
 import cv2
 import numpy as np
 
@@ -40,14 +41,7 @@ SCALE_RANGE = (0.85, 1.15, 0.05)
 
 
 def _imread(path) -> np.ndarray | None:
-    """读图（不能用 cv2.imread：中文路径会静默失败）。"""
-    try:
-        data = np.fromfile(str(path), dtype=np.uint8)
-        if data.size == 0:
-            return None
-        return cv2.imdecode(data, cv2.IMREAD_COLOR)
-    except Exception:  # noqa: BLE001
-        return None
+    return read_image(path)
 
 
 #: 各控件的**限定搜索区**（1280×720）。不限定的话小模板会撞到画面别处的相似块：

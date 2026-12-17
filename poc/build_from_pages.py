@@ -16,6 +16,7 @@ import json
 import sys
 from pathlib import Path
 
+from image_io import read_image
 import cv2
 import numpy as np
 
@@ -28,7 +29,7 @@ PX, PY0, PITCH, PW, PH = 28, 177.0, 38.5, 36, 33
 
 
 def frame_of(page: int):
-    return CD.normalize(cv2.imread(str(OUT / f"page{page}.png")))
+    return CD.normalize(read_image(str(OUT / f"page{page}.png")))
 
 
 def patch(frame, row: int, pad: int = 0):

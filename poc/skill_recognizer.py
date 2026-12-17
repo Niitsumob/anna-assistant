@@ -16,6 +16,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
+from image_io import read_image
 import cv2
 import numpy as np
 
@@ -144,8 +145,7 @@ def slot_key(col: int, top: bool) -> str:
 
 
 def _imread(path: str) -> np.ndarray | None:
-    data = np.fromfile(path, np.uint8)
-    return None if data.size == 0 else cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
+    return read_image(path, cv2.IMREAD_UNCHANGED)
 
 
 def _to_bgr(img: np.ndarray | None) -> np.ndarray | None:
@@ -622,7 +622,7 @@ def _selftest() -> int:
 
     # 2026-12-14 换成**真实 720p 实机帧**做回归（之前用 1282×722 的城镇图，
     # 几何按那张调的，换到实机 720p 就整体错一格 —— 就是这次修 X0 的原因）。
-    frame = cv2.imread(str(WORKSPACE / "poc" / "assets" / "skillbar_samples"
+    frame = read_image(str(WORKSPACE / "poc" / "assets" / "skillbar_samples"
                                 / "live_720p.png"))
     if frame is None:
         print("  (没有回归截图 poc/assets/skillbar_samples/live_720p.png，只测几何)")

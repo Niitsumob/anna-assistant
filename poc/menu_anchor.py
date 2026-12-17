@@ -17,6 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from image_io import read_image
 import cv2
 import numpy as np
 
@@ -70,7 +71,7 @@ class _Cache:
 def _template():
     if _Cache.tpl is None:
         p = TEMPLATES / TITLE_TPL
-        _Cache.tpl = cv2.imread(str(p), cv2.IMREAD_COLOR) if p.exists() else None
+        _Cache.tpl = read_image(p)
     return _Cache.tpl
 
 

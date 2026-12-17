@@ -52,9 +52,10 @@ class CastPolicy(unittest.TestCase):
 
     def test_loading_hud_does_not_start_battle(self):
         ctrl = Mock()
-        ctrl.post_screencap.return_value.wait.return_value.get.return_value = object()
+        ctrl.post_screencap.return_value.wait.return_value.get.return_value = np.zeros(
+            (720, 1280, 3), np.uint8)
         for method, hits in [(farm.start_battle_wait, 3), (farm._wait_buff_ready, 2)]:
-            with patch.object(farm, "in_gate", return_value=False), patch.object(
+            with patch.object(farm, "in_gate", side_effect=AssertionError("重复 OCR")), patch.object(
                     farm.ui_state, "detect", return_value=("world", {"town": 0})), patch.object(
                     farm, "hud_present", return_value=.21), patch.object(
                     farm, "hp_ratio", side_effect=[0, 0] + [1] * hits) as hp, patch.object(

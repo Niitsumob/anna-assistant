@@ -12,6 +12,7 @@ import json
 import re
 from pathlib import Path
 
+from image_io import read_image
 import cv2
 import numpy as np
 
@@ -25,7 +26,7 @@ LABEL_RE = re.compile(r"^(?P<name>.+?)\s*[xX×]\s*(?P<qty>\d+)\s*$")
 
 
 def main() -> int:
-    img = cv2.imdecode(np.fromfile(str(SRC), np.uint8), cv2.IMREAD_COLOR)
+    img = read_image(SRC)
     from rapidocr_onnxruntime import RapidOCR
     ocr = RapidOCR()
     results, _ = ocr(img)

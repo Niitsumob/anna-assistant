@@ -13,6 +13,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from image_io import read_image
 import cv2
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -73,7 +74,7 @@ def main() -> int:
             return 1
         return 0
     path = Path(args[0]) if args else WORKSPACE / "poc" / "out" / "full_town_skillbar.png"
-    frame = cv2.imread(str(path))
+    frame = read_image(str(path))
     if frame is None:
         print(f"读不到截图：{path}")
         return 1

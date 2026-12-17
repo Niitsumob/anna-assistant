@@ -27,6 +27,7 @@ import re
 import sys
 from pathlib import Path
 
+from image_io import read_image
 import cv2
 import numpy as np
 
@@ -48,7 +49,7 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
-    img = cv2.imdecode(np.fromfile(str(SRC), np.uint8), cv2.IMREAD_COLOR)
+    img = read_image(SRC)
     if img is None:
         print("读不到", SRC)
         return 1

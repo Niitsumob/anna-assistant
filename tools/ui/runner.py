@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -68,6 +69,7 @@ class Job:
 
 class QueueRunner(QThread):
     log = Signal(str)
+    reward = Signal(dict)
     task_started = Signal(str)
     task_finished = Signal(str, bool, float)
     queue_finished = Signal(bool, float)
@@ -171,6 +173,8 @@ class QueueRunner(QThread):
         env = os.environ.copy()
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONUNBUFFERED"] = "1"
+        if job.key == "farm":
+            env["ANNA_REWARD_EVENTS"] = "1"
         creationflags = 0
         if os.name == "nt":
             creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -203,9 +207,15 @@ class QueueRunner(QThread):
         try:
             for raw in proc.stdout:
                 line = raw.rstrip("\r\n")
+                if job.key == "farm" and line.startswith("@anna-reward "):
+                    try:
+                        event = json.loads(line.partition(" ")[2])
+                        if isinstance(event, dict) and event.get("kind") in ("start", "claim", "clear"):
+                            self.reward.emit(event)
+                            continue
+                    except ValueError:
+                        pass
                 self._report(line)
-                if self._stop:
-                    break
         except Exception as exc:  # noqa: BLE001
             self._report(f"[读取输出失败] {exc}")
         finally:

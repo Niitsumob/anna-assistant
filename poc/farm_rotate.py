@@ -28,6 +28,8 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -161,14 +163,20 @@ def identify_current(ctrl, verbose: bool = True, keep_open: bool = False):
     return cur_row, cur_name, rows, geom
 
 
+def _reward_event(kind, **data):
+    if os.environ.get("ANNA_REWARD_EVENTS") == "1":
+        print("@anna-reward " + json.dumps({"kind": kind, **data}, ensure_ascii=False),
+              flush=True)
+
+
 def burn_attempts(c, target: int = 3, fight_seconds: float = 200.0,
-                  max_runs: int = 6, verbose: bool = True) -> int:
+                  max_runs: int = 6, verbose: bool = True, run_one=None) -> int | None:
     """随便打几把，把「奖励可获得次数」耗到 <= target。
 
     为什么（用户 2026-12-12）：波动门每天恢复 3 次、上限 6。次数还剩 4~6 的时候
     换号会白白亏掉这几次，所以刷不到满意的副本时，先把次数打下去再换号。
 
-    返回打了几把。
+    返回打了几把。无法确认战斗状态时返回 None，禁止继续切号。
     """
     runs = 0
     previous = None
@@ -191,7 +199,9 @@ def burn_attempts(c, target: int = 3, fight_seconds: float = 200.0,
         if verbose:
             print(f"  奖励次数 {cur} > {target}，随便打一把（第 {runs + 1} 把）",
                   flush=True)
-        r = F.run_once(c, fight_seconds)     # 不带筛选：哪个本都能进
+        r = run_one() if run_one else F.run_once(c, fight_seconds)     # 不带筛选：哪个本都能进
+        if r.stop_reason in ("revive_failed", "entry_unconfirmed"):
+            return None
         runs += 1
         if verbose:
             print(f"   {r}", flush=True)
@@ -349,6 +359,32 @@ def main() -> int:
               f"最多刷新 {fcfg.get('max_refresh')} 次，"
               f"保留奖励次数 {fcfg['burn_target'] if fcfg.get('burn_to_three') else '关闭'}", flush=True)
 
+        def run_one(**kwargs):
+            nonlocal run_no
+            run_no += 1
+            role = cur_name or "未识别"
+            identity = {"role": role, "slot": done_chars + 1, "run": run_no}
+            _reward_event("start", **identity)
+            claims = []
+
+            def on_claim(rec):
+                claims.append(rec)
+                _reward_event("claim", **identity, item=rec)
+
+            GS.claim_listener = on_claim
+            try:
+                result = F.run_once(c, args.fight_seconds, run_no=run_no,
+                                    char_name=role, **kwargs)
+            finally:
+                GS.claim_listener = None
+            print(f"  结果：{result}", flush=True)
+            if result.notes:
+                print(f"  备注：{result.notes}", flush=True)
+            print(format_run_rewards(claims), flush=True)
+            if result.cleared:
+                _reward_event("clear", **identity)
+            return result
+
         abort_reason = ""
         while done_chars < args.characters:
             if not F.enter_wavegate(c, verbose=True):
@@ -406,28 +442,17 @@ def main() -> int:
                 continue
 
             # 还有次数：刷一趟
-            run_no += 1
             print(f"\n########## 角色 {cur_name or '(未识别)'} 第 {done_chars + 1} 段 ##########",
                   flush=True)
             if not SG.load_config().get("loop", {}).get("attack_cycle"):
                 abort_reason = f"{cur_name or '未识别角色'} 未配置输出循环，请先在技能组中设置"
                 print(f"[中止] {abort_reason}", flush=True)
                 break
-            r = F.run_once(c, args.fight_seconds, filter_cfg=fcfg,
-                           run_no=run_no, char_name=cur_name or "",
-                           refresh_counter=refresh_counter)
-            print(f"  结果：{r}", flush=True)
-            if r.notes:
-                print(f"  备注：{r.notes}", flush=True)
-            # 这一趟领到了什么：从侧信道文件里捞本趟（run_no 匹配）的记录，
-            # 按门颜色着色打在日志里（界面「运行日志」直接显示）
-            try:
-                claims = [rec for rec in GS.read_claims()
-                          if int(rec.get("run") or 0) == run_no]
-            except Exception:  # noqa: BLE001
-                claims = []
-            print(format_run_rewards(claims), flush=True)
+            r = run_one(filter_cfg=fcfg, refresh_counter=refresh_counter)
 
+            if r.stop_reason in ("revive_failed", "entry_unconfirmed"):
+                abort_reason = "未确认复活或副本状态，暂停回城和切号"
+                break
             if r.stop_reason == "claim_pending":
                 abort_reason = "宝箱仍未领取，请检查选图界面和领奖日志"
                 break
@@ -439,8 +464,11 @@ def main() -> int:
                 # 筛选把刷新次数用完了也没挑到满意的：
                 # 开了「耗次数」就打到指定剩余次数再换号，否则直接换号
                 if fcfg.get("burn_to_three"):
-                    burn_attempts(c, target=fcfg["burn_target"], fight_seconds=args.fight_seconds,
-                                  verbose=True)
+                    if burn_attempts(c, target=fcfg["burn_target"],
+                                     fight_seconds=args.fight_seconds, verbose=True,
+                                     run_one=run_one) is None:
+                        abort_reason = "未确认复活或副本状态，暂停回城和切号"
+                        break
                 print("\n筛选用尽，准备换角色", flush=True)
                 if not back_to_town(c):
                     abort_reason = "换角色前回不到城镇"

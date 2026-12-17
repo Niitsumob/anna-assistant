@@ -13,6 +13,7 @@ import json
 import sys
 from pathlib import Path
 
+from image_io import read_image
 import cv2
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,7 +46,7 @@ def main() -> int:
         if not shot.exists():
             lines.append(f"page{page}: 缺截图 {shot}")
             continue
-        frame = CD.normalize(cv2.imread(str(shot)))
+        frame = CD.normalize(read_image(str(shot)))
         cur = CD.current_row(frame)
         for r in sorted(per_page[page]):
             row = r - 1
@@ -71,7 +72,7 @@ def main() -> int:
         shot = OUT / f"page{page}.png"
         if not shot.exists():
             continue
-        frame = CD.normalize(cv2.imread(str(shot)))
+        frame = CD.normalize(read_image(str(shot)))
         cur = CD.current_row(frame)
         n = 4 if page == 4 else 12
         cells = []

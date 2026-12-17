@@ -17,6 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from common.image_io import read_image
 import cv2
 import numpy as np
 
@@ -56,8 +57,7 @@ class _Templates:
     def get(self, name: str):
         if name not in self._cache:
             p = TEMPLATES / name
-            self._cache[name] = (cv2.imread(str(p), cv2.IMREAD_COLOR)
-                                 if p.exists() else None)
+            self._cache[name] = (read_image(p))
         return self._cache[name]
 
 

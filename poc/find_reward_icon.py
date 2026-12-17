@@ -34,6 +34,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from image_io import read_image, write_image
 import cv2
 import numpy as np
 
@@ -46,13 +47,7 @@ DEFAULT_POOLS = [
 
 
 def imread(path) -> np.ndarray | None:
-    try:
-        data = np.fromfile(str(path), dtype=np.uint8)
-        if data.size == 0:
-            return None
-        return cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
-    except Exception:  # noqa: BLE001
-        return None
+    return read_image(path, cv2.IMREAD_UNCHANGED)
 
 
 def to_bgr(img) -> np.ndarray:
@@ -176,9 +171,7 @@ def main() -> int:
             cv2.putText(sheet, lab.encode("ascii", "replace").decode(),
                         (c * 96 + 8, r * 96 + 92), cv2.FONT_HERSHEY_SIMPLEX, 0.4,
                         (90, 230, 120), 1, cv2.LINE_AA)
-        ok, buf = cv2.imencode(".png", sheet)
-        if ok:
-            buf.tofile(args.sheet)
+        if write_image(args.sheet, sheet):
             print("对比图:", args.sheet)
     return 0
 

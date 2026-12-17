@@ -20,11 +20,12 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+from common.image_io import read_image
 import cv2
 import numpy as np
 
 PROJECT = Path(__file__).resolve().parents[2]   # agent/tasks/x.py -> closers-maa
-TPL_DIR = PROJECT / "closers-maa" / "assets" / "resource" / "image" / "Menu"
+TPL_DIR = PROJECT / "assets" / "resource" / "image" / "Menu"
 
 MATCH_THRESHOLD = 0.80
 
@@ -48,7 +49,7 @@ class _Cache:
 def _load(name: str) -> np.ndarray | None:
     if name not in _Cache.tpl:
         p = TPL_DIR / ICON_TPL[name]
-        img = cv2.imread(str(p), cv2.IMREAD_COLOR) if p.exists() else None
+        img = read_image(p)
         _Cache.tpl[name] = img
     return _Cache.tpl[name]
 

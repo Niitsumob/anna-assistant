@@ -26,6 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from image_io import read_image
 import cv2
 import numpy as np
 
@@ -39,11 +40,7 @@ PAD = 10
 
 
 def imread(path):
-    try:
-        d = np.fromfile(str(path), np.uint8)
-        return None if d.size == 0 else cv2.imdecode(d, cv2.IMREAD_COLOR)
-    except Exception:  # noqa: BLE001
-        return None
+    return read_image(path)
 
 
 def strip_frame(img, frac: float):

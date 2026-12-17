@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout,
                                QProgressDialog, QPushButton, QSizeGrip,
                                QVBoxLayout, QWidget)
 
-from PySide6.QtWidgets import QStyle
+from PySide6.QtWidgets import QStyle, QTabWidget
 from . import characters as CHAR
 from . import self_update
 from . import tasks as T
@@ -40,6 +40,7 @@ from .hotkey import GlobalHotkey
 from .paths import app_root, user_root
 from .preview import PreviewWorker, capture_once
 from .runner import Job, QueueRunner
+from .reward_summary import RewardSummary
 from .updater import (UPDATE_REPO, check as check_update,
                       check_detailed as check_update_detailed)
 from .skills import (TRIGGER_KINDS, SkillGroupEditor, SkillModel,
@@ -61,7 +62,7 @@ SKILL_CFG = per_char_path(next(iter(CHAR.all_names()), "塞特"))
 OUT_DIR = USER_ROOT / "poc" / "out"
 
 APP_NAME = "安娜小助手"
-APP_VERSION = "v2.0.1"
+APP_VERSION = "v2.0.2"
 LOGO_ICO = WORKSPACE / "poc" / "assets" / "ui" / "logo.ico"
 #: 更新源仓库（"owner/repo"）。发布时填上，用户启动就会收到新版本提示。
 APP_REPO = UPDATE_REPO
@@ -1019,8 +1020,25 @@ class MainWindow(QWidget):
         return card
 
     def _build_log_card(self) -> QWidget:
-        card = W.SideCard("运行日志", "📄")
-        body = card.body_lay
+        card = QFrame()
+        card.setObjectName("SideCard")
+        outer = QVBoxLayout(card)
+        outer.setContentsMargins(10, 6, 10, 10)
+        self.log_tabs = QTabWidget()
+        self.log_tabs.setStyleSheet(f"""
+            QTabWidget::pane {{ border: 0; border-top: 1px solid {C['border']}; }}
+            QTabBar::tab {{ padding: 7px 12px; color: {C['text_2']}; background: transparent; }}
+            QTabBar::tab:selected {{ color: {C['accent_text']}; font-weight: bold;
+                                    border-bottom: 2px solid {C['accent']}; }}
+        """)
+        outer.addWidget(self.log_tabs)
+        log_page = QWidget()
+        body = QVBoxLayout(log_page)
+        body.setContentsMargins(0, 6, 0, 0)
+        self.reward_summary = RewardSummary()
+        self.log_tabs.addTab(log_page, "运行日志")
+        self.log_tabs.addTab(self.reward_summary, "奖励统计")
+        self._track_rewards = False
 
         self.log = W.LogView()
         body.addWidget(self.log, 1)
@@ -1390,7 +1408,13 @@ class MainWindow(QWidget):
             card.setStatus("idle", "")
         self.log.append_line(f"\n===== 开始 {len(jobs)} 个任务 =====")
 
+        self.log_tabs.setCurrentIndex(0)
+        self._track_rewards = not training and any(
+            job.key == "farm" and "--dry-run" not in job.args for job in jobs)
+        if self._track_rewards:
+            self.reward_summary.reset()
         self.runner = QueueRunner(jobs, self, version=APP_VERSION)
+        self.runner.reward.connect(self.reward_summary.receive)
         self.runner.log.connect(self.log.append_line)
         self.runner.task_started.connect(self._on_task_started)
         self.runner.task_finished.connect(self._on_task_finished)
@@ -1426,6 +1450,9 @@ class MainWindow(QWidget):
 
     def _on_queue_finished(self, ok: bool, total: float) -> None:
         self._tick.stop()
+        if self._track_rewards and self.reward_summary.items:
+            self.reward_summary.selector.setCurrentIndex(0)
+            self.log_tabs.setCurrentIndex(1)
         self.btn_start.setEnabled(True)
         self.btn_start.setText("▶   开始任务")
         self.btn_stop.setVisible(False)

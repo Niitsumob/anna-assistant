@@ -20,6 +20,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 import keys as KB
+import gate_scan
+import ui_state
+from hud_probe import hp_ratio, hud_present
 
 PROJECT = Path(__file__).resolve().parent.parent
 TPL_DIR = PROJECT / "closers-maa" / "assets" / "resource" / "image" / "Dungeon"
@@ -34,7 +37,7 @@ _cache: dict[str, np.ndarray | None] = {}
 def _tpl(name: str):
     if name not in _cache:
         p = TPL_DIR / name
-        _cache[name] = cv2.imread(str(p), cv2.IMREAD_COLOR) if p.exists() else None
+        _cache[name] = gate_scan._imread(p)
     return _cache[name]
 
 
@@ -42,7 +45,9 @@ def find(img_bgr: np.ndarray, name: str):
     t = _tpl(name)
     if t is None:
         return None
-    frame = img_bgr[..., :3]
+    frame = gate_scan.normalize(img_bgr)
+    if frame is None:
+        return None
     if frame.shape[0] < t.shape[0] or frame.shape[1] < t.shape[1]:
         return None
     res = cv2.matchTemplate(frame, t, cv2.TM_CCOEFF_NORMED)
@@ -56,17 +61,29 @@ def is_dead(img_bgr: np.ndarray) -> bool:
     return find(img_bgr, "dead_revive_btn.png") is not None
 
 
-def revive(ctrl, settle: float = 3.0, verbose: bool = True) -> bool:
-    """按 F5 立即复活（消耗一个复活胶囊）。"""
+def revive(ctrl, settle: float = 5.0, verbose: bool = True) -> bool:
+    """调用方已看到死亡弹窗。发键前复查，兼容玩家抢先按 F5。"""
     frame = ctrl.post_screencap().wait().get()
-    if not is_dead(frame):
-        return False
-    KB.tap("F5")
-    time.sleep(settle)
-    frame = ctrl.post_screencap().wait().get()
+    if is_dead(frame):
+        sent = KB.tap("F5")
+        if verbose:
+            print(f"  [revive] F5 发键={sent}，等待血条恢复", flush=True)
+    elif verbose:
+        print("  [revive] 弹窗已消失，不重复按 F5，等待血条恢复", flush=True)
+    deadline = time.monotonic() + settle
+    while time.monotonic() < deadline:
+        time.sleep(0.15)
+        frame = ctrl.post_screencap().wait().get()
+        if is_dead(frame) or hud_present(frame) < 0.15 or hp_ratio(frame) <= 0:
+            continue
+        # 城镇也有满血技能栏，不能只凭血量恢复就继续输出。
+        if ui_state.scores(frame).get("town", 0) < 0.35 and not gate_scan.is_gate(frame):
+            if verbose:
+                print("  [revive] 血条已恢复", flush=True)
+            return True
     if verbose:
-        print(f"  [revive] 已按 F5 复活，现在还死着？{is_dead(frame)}", flush=True)
-    return not is_dead(frame)
+        print("  [revive] 未确认复活，停止操作", flush=True)
+    return False
 
 
 def give_up(ctrl, settle: float = 3.0) -> bool:

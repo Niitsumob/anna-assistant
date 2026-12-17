@@ -32,6 +32,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from image_io import read_image, write_image
 import cv2
 import numpy as np
 
@@ -246,25 +247,11 @@ def current_row(frame) -> int | None:
 
 
 def _imread(path) -> "np.ndarray | None":
-    """读图。**不能用 cv2.imread**：Windows 上它不支持中文路径（角色名都是中文）。"""
-    try:
-        data = np.fromfile(str(path), dtype=np.uint8)
-        if data.size == 0:
-            return None
-        return cv2.imdecode(data, cv2.IMREAD_COLOR)
-    except Exception:  # noqa: BLE001
-        return None
+    return read_image(path)
 
 
 def _imwrite(path, img) -> bool:
-    try:
-        ok, buf = cv2.imencode(Path(path).suffix or ".png", img)
-        if not ok:
-            return False
-        buf.tofile(str(path))
-        return True
-    except Exception:  # noqa: BLE001
-        return False
+    return write_image(path, img)
 
 
 def template_path(name: str) -> Path:

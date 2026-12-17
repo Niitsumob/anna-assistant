@@ -42,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bg  # noqa: E402
 import char_detect as CD  # noqa: E402
+from image_io import write_image
 import cv2  # noqa: E402
 import gate_scan as GS  # noqa: E402
 import harness as H  # noqa: E402
@@ -222,9 +223,7 @@ def _save_slot_icon(color: str, name: str, frame, xy, half: int = 30) -> str:
     safe = "".join(ch for ch in name if ch.isalnum() or "\u4e00" <= ch <= "\u9fff")[:24] or "x"
     fname = f"{color}_{safe}.png"
     try:
-        ok, buf = cv2.imencode(".png", cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
-        if ok:
-            buf.tofile(str(CROP_DIR / fname))
+        if write_image(CROP_DIR / fname, cv2.cvtColor(img, cv2.COLOR_RGB2BGR)):
             return fname
     except Exception:  # noqa: BLE001
         pass

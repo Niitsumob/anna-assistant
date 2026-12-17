@@ -34,6 +34,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from image_io import read_image
 import cv2
 import numpy as np
 
@@ -68,14 +69,7 @@ TITLE_SEARCH_REGION = (0.0, 0.0, 0.45, 0.35)   # x0,y0,x1,y1（比例）
 
 
 def _imread(path) -> np.ndarray | None:
-    """读图。不能用 cv2.imread：Windows 上中文路径会静默返回 None。"""
-    try:
-        data = np.fromfile(str(path), dtype=np.uint8)
-        if data.size == 0:
-            return None
-        return cv2.imdecode(data, cv2.IMREAD_COLOR)
-    except Exception:  # noqa: BLE001
-        return None
+    return read_image(path)
 
 
 def _gray(img) -> np.ndarray:

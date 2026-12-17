@@ -14,12 +14,13 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+from common.image_io import read_image, write_image
 import cv2
 import numpy as np
 
 PROJECT = Path(__file__).resolve().parents[2]   # agent/tasks/x.py -> closers-maa
-TPL_DIR = PROJECT / "closers-maa" / "assets" / "resource" / "image" / "Daily"
-SHOTS = PROJECT / "closers-maa" / "tests" / "screens" / "Daily"
+TPL_DIR = PROJECT / "assets" / "resource" / "image" / "Daily"
+SHOTS = PROJECT / "tests" / "screens" / "Daily"
 
 THRESHOLD = 0.85
 
@@ -41,7 +42,7 @@ _cache: dict[str, np.ndarray | None] = {}
 def tpl(name: str) -> np.ndarray | None:
     if name not in _cache:
         p = TPL_DIR / name
-        _cache[name] = cv2.imread(str(p), cv2.IMREAD_COLOR) if p.exists() else None
+        _cache[name] = read_image(p)
     return _cache[name]
 
 
@@ -103,4 +104,4 @@ def esc(ctrl, settle: float = 1.2) -> np.ndarray:
 
 def save(frame: np.ndarray, name: str) -> None:
     SHOTS.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(SHOTS / name), frame)
+    write_image(str(SHOTS / name), frame)

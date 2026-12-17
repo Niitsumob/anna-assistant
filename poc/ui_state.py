@@ -27,6 +27,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from image_io import read_image
 import cv2
 import numpy as np
 
@@ -87,8 +88,7 @@ class _Templates:
     def get(self, name: str):
         if name not in self._cache:
             p = TEMPLATES / name
-            self._cache[name] = (cv2.imdecode(np.fromfile(p, dtype=np.uint8), cv2.IMREAD_COLOR)
-                                 if p.is_file() and p.stat().st_size else None)
+            self._cache[name] = read_image(p)
         return self._cache[name]
 
 

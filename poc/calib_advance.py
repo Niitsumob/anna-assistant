@@ -12,6 +12,7 @@
 import sys
 from pathlib import Path
 
+from image_io import read_image
 import cv2
 import numpy as np
 
@@ -76,7 +77,7 @@ for name, cfg in CANDIDATES.items():
         if not path.exists():
             print(f"  {label:16} 缺文件")
             continue
-        img = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        img = read_image(str(path), cv2.IMREAD_COLOR)
         m = mask_of(img, cfg["kind"])
         lp = max_blob(m, cfg["left"])
         rp = max_blob(m, cfg["right"])

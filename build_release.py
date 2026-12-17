@@ -15,7 +15,7 @@
   - `poc/*.py` 脚本
   - 识别模板：`assets/*.png`、`characters/`、`characters_hd/`、`catalog_icons/`、
     `reward_icons/`、`ui/`、`extracted/rewards/`（77 MB 的奖励图标池）
-  - 配置文件：`wavegate_filter.json`、
+  - 奖励表：
     `wavegate_rewards_by_color.json`、`reward_catalog.json`
 不打包 `all_icons`（2.2 GB，只有技能栏识别实验用；真要做时再单独放）。
 """
@@ -36,6 +36,8 @@ APP_DIR = DIST / "安娜小助手"
 APP_NAME = "安娜小助手"
 IMAGE_ROOT = Path("closers-maa/assets/resource/image")
 GATE_ASSETS = {
+    "entry_tab_category.png", "entry_cat_special.png", "entry_card_wavegate.png",
+    "entry_title.png", "panel_hdr_wavegate.png", "gate_confirm.png",
     "gate_refresh.png", "gate_reward_title.png", "wavegate_chest_badge.png",
     "result_menu_title.png", "result_move_town.png", "quickmenu_title.png", "panel_title.png",
 }
@@ -56,7 +58,6 @@ POC_DIRS = [
 POC_ASSETS_GLOBS = ["*.png", "*.PNG"]
 #: 配置 / 数据文件
 POC_FILES = [
-    "wavegate_filter.json",
     "wavegate_rewards_by_color.json", "reward_catalog.json",
     "panel_map.json",
 ]
@@ -198,13 +199,8 @@ def _copy_poc(dst_poc: Path) -> None:
 
 
 def _copy_extra(dst: Path) -> None:
-    """poc/out 里有程序会读的文件（相机快照等），只带少量；其余不要。"""
+    # 运行时生成截图和日志，不能把开发机上的历史画面发给用户。
     (dst / "poc" / "out").mkdir(parents=True, exist_ok=True)
-    # 空目录即可 —— 运行时会自己往里写
-    for name in ("gate_now.png",):
-        src = ROOT / "poc" / "out" / name
-        if src.exists():
-            shutil.copy2(src, dst / "poc" / "out" / name)
 
 
 def build() -> int:
@@ -261,7 +257,7 @@ def build() -> int:
     _copy_poc(exe_dir / "poc")
     _copy_extra(exe_dir)
     # dungeon_gate、ui_state 按项目相对路径加载，不在 poc/assets 内。
-    for folder in ("Dungeon", "Common"):
+    for folder in ("Dungeon", "Common", "Daily", "Menu"):
         rel = IMAGE_ROOT / folder
         shutil.copytree(ROOT / rel, exe_dir / rel, dirs_exist_ok=True)
 
@@ -287,6 +283,11 @@ def build() -> int:
     size_mb = (DIST / f"{APP_NAME}.zip").stat().st_size / 1024 / 1024
     _log(f"完成：{DIST / (APP_NAME + '.zip')}  ({size_mb:.0f} MB)")
 
+    return build_code_zip(exe)
+
+
+def build_code_zip(exe: Path) -> int:
+    exe_dir = exe.parent
     _log("打代码包（软件内增量更新用）…")
     code_zip = DIST / "anna-assistant-code.zip"
     if code_zip.exists():

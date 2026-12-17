@@ -16,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from image_io import write_image
 import bg  # noqa: E402
 import dungeon_farm as F  # noqa: E402
 import dungeon_gate as gate  # noqa: E402
@@ -64,10 +65,10 @@ def main():
             f = c.post_screencap().wait().get()
             crop = f[270:330, 1060:1230]
             if crop.size:
-                cv2.imwrite(str(OUT / "05_reward_zone.png"), crop)
+                write_image(str(OUT / "05_reward_zone.png"), crop)
                 big = cv2.resize(crop, None, fx=4, fy=4,
                                  interpolation=cv2.INTER_NEAREST)
-                cv2.imwrite(str(OUT / "06_reward_zone_big.png"), big)
+                write_image(str(OUT / "06_reward_zone_big.png"), big)
         except Exception as exc:  # noqa: BLE001
             print(f"  存奖励区截图失败：{exc}", flush=True)
 

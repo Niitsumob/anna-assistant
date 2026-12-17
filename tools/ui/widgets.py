@@ -13,7 +13,7 @@ from typing import Any, Callable
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (QColor, QFont, QFontDatabase, QPixmap, QPainter,
-                           QPainterPath, QPen)
+                           QPainterPath, QPen, QTextOption)
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame,
                                QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
                                QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout,
@@ -637,6 +637,8 @@ class SideCard(QFrame):
         lay.addWidget(self.body)
 
     def mouseReleaseEvent(self, event):  # noqa: N802
+        if event.button() != Qt.LeftButton or not self.head.geometry().contains(event.pos()):
+            return super().mouseReleaseEvent(event)
         self._collapsed = not self._collapsed
         self.body.setVisible(not self._collapsed)
         self._chev.setText("⌃" if self._collapsed else "⌄")
@@ -714,7 +716,9 @@ class LogView(QPlainTextEdit):
         self.setReadOnly(True)
         self.setUndoRedoEnabled(False)
         self.setMaximumBlockCount(4000)
-        self.setLineWrapMode(QPlainTextEdit.NoWrap)
+        self.setLineWrapMode(QPlainTextEdit.WidgetWidth)
+        self.setWordWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setPlaceholderText("暂无日志")
 
     def _parse_ansi(self, text: str) -> str | None:

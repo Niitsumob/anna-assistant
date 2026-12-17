@@ -15,6 +15,7 @@ import json
 import re
 from pathlib import Path
 
+from image_io import read_image, write_image
 import cv2
 import numpy as np
 
@@ -62,7 +63,7 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
-    img = cv2.imdecode(np.fromfile(str(SRC), np.uint8), cv2.IMREAD_COLOR)
+    img = read_image(SRC)
     rows = json.loads(LABELS.read_text(encoding="utf-8"))
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -85,9 +86,7 @@ def main() -> int:
         made += 1
         if not args.dry_run:
             safe = "".join(ch for ch in r["name"] if ch.isalnum() or "\u4e00" <= ch <= "\u9fff")
-            ok, buf = cv2.imencode(".png", icon)
-            if ok:
-                buf.tofile(str(OUT_DIR / f"{r['color']}_{safe}.png"))
+            write_image(OUT_DIR / f"{r['color']}_{safe}.png", icon)
     print(f"切出 {made} / {len(rows)} 个图标 -> {OUT_DIR}")
     return 0
 

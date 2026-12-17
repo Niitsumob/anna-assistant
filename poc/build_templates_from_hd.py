@@ -31,6 +31,7 @@ import json
 import sys
 from pathlib import Path
 
+from image_io import read_image, write_image
 import cv2
 import numpy as np
 
@@ -49,22 +50,11 @@ BLUR = 9
 
 
 def _imread(path) -> np.ndarray | None:
-    """读图。不能用 cv2.imread：中文路径会静默失败。"""
-    try:
-        data = np.fromfile(str(path), dtype=np.uint8)
-        if data.size == 0:
-            return None
-        return cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
-    except Exception:  # noqa: BLE001
-        return None
+    return read_image(path, cv2.IMREAD_UNCHANGED)
 
 
 def _imwrite(path, img) -> bool:
-    ok, buf = cv2.imencode(".png", img)
-    if not ok:
-        return False
-    buf.tofile(str(path))
-    return True
+    return write_image(path, img)
 
 
 def make_template(name: str) -> np.ndarray | None:

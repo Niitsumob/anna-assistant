@@ -29,6 +29,7 @@ import re
 import sys
 from pathlib import Path
 
+from image_io import read_image, write_image
 import cv2
 import numpy as np
 
@@ -47,7 +48,7 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
-    img = cv2.imdecode(np.fromfile(str(SRC), np.uint8), cv2.IMREAD_COLOR)
+    img = read_image(SRC)
     if img is None:
         print("读不到参考图", SRC)
         return 1
@@ -126,9 +127,7 @@ def main() -> int:
         if not args.dry_run:
             safe = "".join(ch for ch in lb["name"] if ch.isalnum() or "\u4e00" <= ch <= "\u9fff")
             fname = f"{color}_{safe}.png"
-            ok, buf = cv2.imencode(".png", crop)
-            if ok:
-                buf.tofile(str(OUT_DIR / fname))
+            write_image(OUT_DIR / fname, crop)
 
     print(f"切出 {len(rows)} 个图标 -> {OUT_DIR}")
     for r in rows[:8]:

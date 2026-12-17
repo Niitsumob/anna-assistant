@@ -270,8 +270,8 @@ def enter_wavegate(ctrl, verbose=True) -> bool:
         if dungeon_death.is_dead(frame):
             if verbose:
                 print("  角色死了，先复活", flush=True)
-            dungeon_death.revive(ctrl, verbose=verbose)
-            time.sleep(1.2)
+            if not dungeon_death.revive(ctrl, verbose=verbose):
+                return False
             continue
 
         if st == "entry":
@@ -564,9 +564,12 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True, runner=None) -> FarmRe
                           f"立即复活", flush=True)
                 runner.stop_run()
                 if not dungeon_death.revive(ctrl, verbose=verbose):
+                    res.stop_reason = "revive_failed"
                     res.notes.append("复活失败")
                     break
-                time.sleep(1.2)
+                frame_hist.clear()
+                stuck_since = None
+                stuck_hits = 0
                 continue
 
             # 「前进」标识只作为**辅助**：某些图有、走廊图没有。
@@ -767,61 +770,41 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
             res.stop_reason = "claim_pending"
             res.notes.append("筛选后发现未领取的宝箱，已取消进本")
             return res
-        # 没进本 → 先把所有挂宝箱的副本领掉（没领奖就进不了下一关），再重试一次
-        if not start_battle_wait(ctrl, timeout=6.0, verbose=False):
-            if gate.claim_pending(ctrl, verbose=verbose) > 0:
-                res.claimed = True
-                ok2, node2, _ = GF.filter_gate(ctrl, filter_cfg, verbose=verbose,
-                                               counter=refresh_counter)
-                if not ok2 or not gate.start_battle(ctrl, settle=3.0, verbose=verbose):
-                    res.notes.append("领奖后未能重新开始战斗")
-                    return res
     # 依次试各个副本节点，直到进得去
     elif not gate.enter_any_dungeon(ctrl, verbose=verbose):
         res.notes.append("所有副本节点都进不去")
         return res
 
-    # 等加载进副本
-    if not start_battle_wait(ctrl, verbose=verbose):
-        res.notes.append("进不了副本")
-        return res
-
-    # 选中的副本如果**还挂着宝箱**，说明刚才那一下领奖没生效：
-    # 没领奖就进不了下一关（用户 12-08 实测），先去领掉再开打。
-    # 领完需要「重新选节点 → 开始战斗」，因为领奖那一下可能把选中态弄没了。
-    frame = ctrl.post_screencap().wait().get()
-    if in_gate(frame):
-        if gate.claim_pending(ctrl, verbose=verbose) > 0:
-            res.claimed = True
-            if filter_cfg:
-                ok3, _, _ = GF.filter_gate(ctrl, filter_cfg, verbose=verbose,
-                                           counter=refresh_counter)
-                if not ok3:
-                    res.notes.append("领奖后没挑到可进的副本")
-                    return res
-            if not gate.start_battle(ctrl, settle=3.0, verbose=verbose):
-                res.notes.append("仍有未领取的宝箱，取消重试")
-                return res
-            if not start_battle_wait(ctrl, verbose=verbose):
-                res.notes.append("进不了副本（领奖后重试仍失败）")
-                return res
-        else:
+    # 同一次入场只等一次。仅在确认仍在选图界面时才尝试领奖重进。
+    for attempt in range(2):
+        if start_battle_wait(ctrl, verbose=verbose, result=res):
+            break
+        if res.stop_reason == "revive_failed":
+            return res
+        if attempt or not gate.is_gate(ctrl.post_screencap().wait().get()):
+            res.stop_reason = "entry_unconfirmed"
+            res.notes.append("进不了副本")
+            return res
+        if not gate.claim_pending(ctrl, verbose=verbose):
+            res.stop_reason = "entry_unconfirmed"
             res.notes.append("仍在选图界面，取消战斗")
             return res
+        res.claimed = True
+        if filter_cfg:
+            ok, _, _ = GF.filter_gate(ctrl, filter_cfg, verbose=verbose,
+                                      counter=refresh_counter)
+            if not ok:
+                res.stop_reason = "filter_error"
+                res.notes.append("领奖后没挑到可进的副本")
+                return res
+        if not gate.start_battle(ctrl, settle=3.0, verbose=verbose):
+            res.stop_reason = "claim_pending"
+            res.notes.append("仍有未领取的宝箱，取消重试")
+            return res
 
-    # 进图固定流程：释放「开局 BUFF 组」。
-    #
-    # 2026-12-11 用户补充的两条事实：
-    #   1. 进图之后还有一段**入场动画**，动画没放完时按键是无效的；
-    #   2. 动画结束到开始放技能之间拖太久，角色会被怪打中进入硬直，
-    #      这时按 A 也放不出来。
-    # 2026-12-13 用户观察到「进图后 BUFF 有时不触发」，推测进本太久吞掉了技能：
-    #   现在 `start_battle_wait` 出来前已经多等了一段入场时间；这里再确认一次
-    #   **HUD 仍在**（消失 = 又进了加载/过场），不在就等回来再放。
-    #
-    # 注意：A 是**开关**语义，按两次可能把形态关掉，所以整组只放一次。
-    time.sleep(1.4)
-    if not _wait_buff_ready(ctrl, verbose=verbose):
+    # 动画结束后复查 HUD。形态开关只能发一次。
+    if not _wait_buff_ready(ctrl, verbose=verbose, result=res):
+        res.stop_reason = res.stop_reason or "entry_unconfirmed"
         res.notes.append("未确认副本画面，取消开局 BUFF 和战斗")
         return res
     res.entered = True
@@ -840,13 +823,16 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
     res.rounds = out.rounds
     res.keys = out.keys
     res.area_breaks = out.area_breaks
-    res.deaths = out.deaths
+    res.deaths += out.deaths
     res.cleared = out.cleared
     res.stop_reason = out.stop_reason
     res.direction = out.direction
     res.stuck_diff = list(out.stuck_diff)
     res.stuck_turns = out.stuck_turns
     res.notes.extend(out.notes)
+    if out.stop_reason == "revive_failed":
+        res.duration_s = round(time.time() - t0, 1)
+        return res
 
     # 回到选图界面就领奖。**先确认真的回到选图界面再点**：
     # 通关瞬间可能还在加载/动画里，这时点「领取奖励」的坐标会点到地图上，
@@ -869,100 +855,70 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
     return res
 
 
-def _wait_buff_ready(ctrl, timeout: float = 12.0, verbose: bool = True) -> bool:
-    """放开局 BUFF 前确认画面可控：底部 HUD 在，且不是选图/城镇。
-
-    2026-12-13：玩家观察到「进图后 BUFF 有时不触发」。除了入场动画窗口，
-    还有可能是**过场/切图**又吞了一段——这里等 HUD 稳定出现再返回。
-    最多等 `timeout` 秒，超时取消战斗，避免在选图界面发键。
-    """
-    t0 = time.time()
+def _wait_combat_hud(ctrl, timeout, verbose, result, *, entering):
+    """进本后高频采样只用当前帧模板，避免整屏 OCR 阻塞和旧选图缓存。"""
+    start = time.monotonic()
+    last_log = -10.0
     hits = 0
-    while time.time() - t0 < timeout:
+    gate_since = None
+    first = None
+    while time.monotonic() - start < timeout:
         frame = ctrl.post_screencap().wait().get()
-        if in_gate(frame):
+        now = time.monotonic()
+        if gate.is_gate(frame):
+            gate_since = now if gate_since is None else gate_since
+            if now - gate_since >= 6.0:
+                return False
             hits = 0
-            time.sleep(0.3)
-            continue
-        st, sc = ui_state.detect(frame)
-        if st == "town" or float(sc.get("town", 0) or 0) >= 0.35:
+        elif dungeon_death.is_dead(frame):
+            if result is not None:
+                result.deaths += 1
+            if not dungeon_death.revive(ctrl, verbose=verbose):
+                if result is not None:
+                    result.stop_reason = "revive_failed"
+                return False
             hits = 0
-            time.sleep(0.3)
-            continue
-        if hud_present(frame) >= HUD_ENTER_MIN and hp_ratio(frame) > 0:
-            hits += 1
-            if hits >= 2:
-                return True
+            gate_since = None
         else:
-            hits = 0
-        time.sleep(0.25)
+            gate_since = None
+            st, sc = ui_state.detect(frame)
+            town = float(sc.get("town", 0) or 0)
+            hud = hud_present(frame)
+            hp = hp_ratio(frame)
+            if st != "town" and town < 0.35 and hud >= HUD_ENTER_MIN and hp > 0:
+                if not hits:
+                    first = now
+                    if verbose and entering:
+                        print(f"  [entry] 首次看到血条 +{now-start:.2f}s "
+                              f"hud={hud:.2f} hp={hp:.2f}", flush=True)
+                hits += 1
+                if hits >= (3 if entering else 2):
+                    if entering:
+                        # 连续确认的时间计入入场动画，避免叠加固定等待。
+                        time.sleep(max(0.0, ANIM_WAIT - (time.monotonic() - first)))
+                    if verbose:
+                        tag = "entry" if entering else "buff"
+                        print(f"  [{tag}] 画面就绪，耗时 {time.monotonic()-start:.2f}s "
+                              f"hp={hp:.2f}", flush=True)
+                    return True
+            else:
+                hits = 0
+                if verbose and now - start - last_log >= 10:
+                    last_log = now - start
+                    print(f"  [entry] 等待 {last_log:.1f}s state={st} town={town:.2f} "
+                          f"hud={hud:.2f} hp={hp:.2f}", flush=True)
+        time.sleep(0.12)
     if verbose:
-        print(f"  [buff] 等 {timeout:.0f}s 画面仍未就绪，取消战斗", flush=True)
+        print(f"  [entry] 等 {timeout:.0f}s 画面仍未就绪", flush=True)
     return False
 
 
-def start_battle_wait(ctrl, timeout: float = 90.0, verbose=True) -> bool:
-    """等**真正**进到副本里、且入场动画走完 —— 用正向信号判断，不看「画面稳不稳定」。
+def _wait_buff_ready(ctrl, timeout: float = 12.0, verbose: bool = True, result=None) -> bool:
+    return _wait_combat_hud(ctrl, timeout, verbose, result, entering=False)
 
-    四次翻车记录：
-      - 2026-12-09：只要 state == world 就返回，读条画面也被判成 world，
-        「按 A 开形态」的键发在读条里被吃掉。
-      - 2026-12-11 上午：改成「画面连续稳定 1.2 秒 + 面板占比 < 0.15」，
-        深蓝底色的图（九老地铁站）面板占比 0.163 → 永远判不过。
-      - 2026-12-11 中午：改成「HUD 出现 + 0.4 秒稳定」，但**副本里有 boss 和怪
-        一直动，整屏差异随便就超过 2%，永远不稳定** ——
-        结论：「画面稳定」这个判据在活动的游戏场景里根本不成立。
-      - **2026-12-13 用户观察到「进图后开局 BUFF 有时不触发」**：HUD ≥0.15
-        在**加载/入场动画**里就已经成立（结算界面底部也画技能栏），
-        于是 C→A 被发在动画里被吃掉，或者 C 生效、A 被吃掉 → BUFF 没开。
-        现在 HUD 出现后**再多等一段入场时间**（先等 `ANIM_WAIT`，再确认
-        HUD 连续 3 帧仍在），把「按键被动画吞掉」的窗口让过去。
-        buff 释放前还有一道「HUD 消失了就再等」的保险，见 `_await_buff_ready`。
 
-    现在只看正向信号：
-      1. 底部技能栏 HUD 已经画出来了（读条时不画，实测副本内 0.31~0.53）
-      2. 不在城镇（城镇模板分 < 0.35）
-      3. 不在选图界面
-      4. HUD 连续 3 帧仍在 + 入场动画时长 `ANIM_WAIT` 过去
-    """
-    t0 = time.time()
-    hits = 0
-    last_log = 0.0
-    while time.time() - t0 < timeout:
-        frame = ctrl.post_screencap().wait().get()
-        if in_gate(frame):
-            hits = 0
-            time.sleep(0.2)
-            continue
-
-        st, sc = ui_state.detect(frame)
-        town = float(sc.get("town", 0.0))
-        hud = hud_present(frame)
-
-        if st == "town" or town >= 0.35 or hud < HUD_ENTER_MIN or hp_ratio(frame) <= 0:
-            hits = 0
-            if verbose and time.time() - last_log > 10:
-                print(f"  [entry] 等进本 {time.time()-t0:.0f}s "
-                      f"state={st} town={town:.2f} hud={hud:.2f} hp={hp_ratio(frame):.2f}", flush=True)
-                last_log = time.time()
-            time.sleep(0.2)
-            continue
-
-        hits += 1
-        if hits >= 3:
-            if verbose:
-                print(f"  已进副本（{time.time()-t0:.1f}s，HUD 已出现 "
-                      f"hud={hud:.2f}）", flush=True)
-            # 加载/入场动画可能还在放；这期间按键无效（用户 2026-12-13 观察）
-            time.sleep(ANIM_WAIT)
-            if verbose:
-                print(f"  等入场动画 {ANIM_WAIT:.1f}s，确认画面可控", flush=True)
-            return True
-        time.sleep(0.2)
-
-    if verbose:
-        print(f"  {timeout:.0f}s 内没进副本", flush=True)
-    return False
+def start_battle_wait(ctrl, timeout: float = 90.0, verbose=True, result=None) -> bool:
+    return _wait_combat_hud(ctrl, timeout, verbose, result, entering=True)
 
 
 def main():

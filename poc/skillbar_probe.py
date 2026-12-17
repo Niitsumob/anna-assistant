@@ -29,6 +29,7 @@ import os
 import sys
 from pathlib import Path
 
+from image_io import read_image
 import cv2
 import numpy as np
 
@@ -56,8 +57,7 @@ SLOTS = {
 
 
 def imread(path):
-    d = np.fromfile(str(path), np.uint8)
-    return None if d.size == 0 else cv2.imdecode(d, cv2.IMREAD_UNCHANGED)
+    return read_image(path, cv2.IMREAD_UNCHANGED)
 
 
 def to_bgr(img):
@@ -92,7 +92,7 @@ def load_templates(pattern):
 
 
 def main():
-    screen = cv2.imread(str(SHOT))
+    screen = read_image(str(SHOT))
     tmpls = load_templates("HQ_ICON_SKILL_SI_BEAST_*.PNG")
     print(f"templates={len(tmpls)}  screen={screen.shape}")
     # 两边统一放大到 64 再比（减少缩采样损失后可比）
