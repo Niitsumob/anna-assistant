@@ -1040,63 +1040,132 @@ def click_node(ctrl, node, settle: float = 0.6) -> None:
     _ui_coords().click(ctrl, (int(node["x"]), int(node["y"])), settle=settle)
 
 
-def click_refresh(ctrl, frame=None, settle: float = 1.2) -> tuple[int, int]:
-    """点「刷新」，并处理**确认弹窗**。
-
-    2026-12-12 实机发现：点刷新会弹「消耗金币，获得新的封印者任务（1人）。是否要继续？」
-    （显示 刷新次数 / 费用 100,000 金币），必须再点「确认」才真的刷；
-    不确认的话弹窗把界面盖住，下一次扫描会以为「不是选图界面」。
-    """
-    ui_coords = _ui_coords()
-    frame = frame if frame is not None else grab(ctrl)
-    xy = locate_refresh(frame) if frame is not None else None
-    if xy is None:
-        xy = CANON_REFRESH_CENTER
-    ui_coords.click(ctrl, xy, settle=settle)
-
-    for _ in range(6):
-        f = grab(ctrl)
-        if f is None:
-            break
-        if has_refresh_dialog(f):
-            ui_coords.click(ctrl, DIALOG_CONFIRM, settle=1.6)
-            time.sleep(0.8)
-            break
-        time.sleep(0.3)
-    return xy
-
-
-#: 刷新确认框的按钮（1280×720 规范坐标，实机量得）
-DIALOG_CONFIRM = (583, 381)
-DIALOG_CANCEL = (692, 381)
-#: 「确认」按钮模板（从实机截图裁的），用来判弹窗在不在
-DIALOG_TPL = ASSETS / "gate_confirm.png" if "ASSETS" in globals() else None
+def refresh_anchor(frame):
+    """从确认按钮模板定位弹窗。按钮也可能属于别的弹窗，不能单独作为付款依据。"""
+    frame = normalize(frame)
+    if frame is None:
+        return None
+    tpl = _imread(ASSETS / "gate_confirm.png")
+    if tpl is None:
+        return None
+    roi = cv2.cvtColor(frame[331:432, 435:870], cv2.COLOR_BGR2GRAY)
+    gray = cv2.cvtColor(tpl, cv2.COLOR_BGR2GRAY)
+    _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(roi, gray, cv2.TM_CCOEFF_NORMED))
+    if score < 0.85:
+        return None
+    return x + 435 + gray.shape[1] // 2, y + 331 + gray.shape[0] // 2
 
 
 def has_refresh_dialog(frame) -> bool:
-    """刷新确认框在不在：在画面中间那块找「确认」按钮。
+    return refresh_anchor(frame) is not None
 
-    教训（2026-12-12）：一开始想用「区域平均亮度」判，结果弹窗会把背景压暗，
-    整体反而更暗，判据完全失效。用按钮模板最稳（弹窗帧 1.000，非弹窗帧 0.798）。
-    只在中间区域找，避开右边那个长得像的「开始战斗F5」按钮。
-    """
-    frame = normalize(frame)
-    tpl_path = DIALOG_TPL
-    if frame is None or tpl_path is None or not Path(tpl_path).exists():
-        return False
-    raw = _imread(tpl_path)
-    if raw is None:
-        return False
-    h, w = frame.shape[:2]
-    y0, y1 = int(h * 0.46), int(h * 0.60)
-    x0, x1 = int(w * 0.34), int(w * 0.68)
-    roi = frame[y0:y1, x0:x1]
-    tg = cv2.cvtColor(np.ascontiguousarray(raw), cv2.COLOR_BGR2GRAY)
-    rg = cv2.cvtColor(np.ascontiguousarray(roi), cv2.COLOR_BGR2GRAY)
-    if roi.size == 0 or rg.shape[0] < tg.shape[0] or rg.shape[1] < tg.shape[1]:
-        return False
-    score = float(cv2.matchTemplate(rg, tg, cv2.TM_CCOEFF_NORMED).max())
-    return score >= 0.85
+
+def read_refresh_count(frame, anchor=None):
+    """只识别弹窗左下的「刷新次数N」。两档缩放和数字墨迹宽度必须一致。"""
+    anchor = anchor or refresh_anchor(frame)
+    if not anchor:
+        return None
+    x, y = anchor
+    crop = normalize(frame)[y-44:y-26, x-113:x-32]
+    # 数字从第 46 列开始，每个字符约 6px。防止 10 被识别成 0。
+    ink = np.flatnonzero((crop[:, 46:].min(axis=2) > 110).sum(axis=0) >= 2)
+    if not ink.size or ink[0] > 3:
+        return None
+    # 单位数右侧留白太多时，识别器会把 7 读成问号。先量宽度再收紧裁剪。
+    engine = _ocr()
+    if not engine:
+        return None
+    if ink[-1] < 7:
+        return _read_count_text(engine, crop[2:-1, 1:60], 1, crop[1:-1, 1:60])
+    width = 2 if ink[-1] < 13 else 3
+    if abs(int(ink[-1]) - (6 * width - 2)) > 2:
+        return None
+    return _read_count_text(engine, crop, width)
+
+
+def _read_count_text(engine, crop, width, alternate=None):
+    digits = None
+    for scale in (3, 5):
+        big = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+        try:
+            result, _ = engine(big, use_det=False, use_cls=False)
+            text, score = result[0]
+            match = re.fullmatch(r"刷新次数(0|[1-9][0-9]{0,2})", "".join(text.split()))
+            if not match or not (0.85 <= float(score) <= 1.0):
+                if digits is None and alternate is not None:
+                    return _read_count_text(engine, alternate, width)
+                return None
+        except Exception:  # OCR 不可用时绝不按零次处理
+            return None
+        number = match[1]
+        if digits is not None and digits != number:
+            return None
+        if len(number) != width:
+            return None
+        digits = number
+    return int(digits)
+
+
+def _wait_map(ctrl):
+    """等弹窗消失且连续两帧都恢复节点，等待期间不发任何输入。"""
+    stable = 0
+    for _ in range(28):
+        frame = grab(ctrl)
+        if (frame is not None and not has_refresh_dialog(frame)
+                and len(find_nodes(frame)) >= MIN_NODES):
+            stable += 1
+            if stable >= 2:
+                return True
+        else:
+            stable = 0
+        time.sleep(0.15)
+    return False
+
+
+def refresh_once(ctrl, limit, used=0, frame=None, settle=1.2):
+    """返回 (动作, 已用次数, 原因, 刷新按钮)。一次调用至多确认一次。"""
+    if used >= limit:
+        return "limit", used, "本角色刷新已达上限", None
+    ui = _ui_coords()
+    frame = frame if frame is not None else grab(ctrl)
+    xy = locate_refresh(frame) if frame is not None else None
+    if xy is None or len(find_nodes(frame)) < MIN_NODES or has_refresh_dialog(frame):
+        return "error", used, "未确认选图界面及刷新按钮，未点击", None
+    ui.click(ctrl, xy, settle=min(settle, 0.35))
+    for _ in range(12):
+        f = grab(ctrl)
+        anchor = refresh_anchor(f)
+        if anchor:
+            count = read_refresh_count(f, anchor)
+            if count is not None:
+                break
+        time.sleep(0.16)
+    else:
+        return "error", used, "未读清刷新次数，未确认刷新", xy
+
+    # 首次 OCR 可能需要加载模型，确认前必须保证同一个弹窗仍然在场。
+    check = grab(ctrl)
+    if refresh_anchor(check) != anchor or read_refresh_count(check, anchor) != count:
+        return "error", used, "刷新弹窗或次数发生变化，未确认刷新", xy
+    x, y = anchor
+    if count >= limit or count < used:
+        ui.click(ctrl, (x + 110, y), settle=0.25)
+        if not _wait_map(ctrl):
+            return "error", max(used, count), "取消刷新后未恢复选图界面", xy
+        if count < used:
+            return "error", used, f"界面次数 {count} 小于本轮已用 {used}，已取消刷新", xy
+        return "limit", count, f"游戏已刷新 {count} 次，达到设置上限 {limit}，已取消刷新", xy
+
+    ui.click(ctrl, anchor, settle=1.6)
+    if not _wait_map(ctrl):
+        return "error", count, "确认刷新后选图界面未恢复，已停止，未重复确认", xy
+    return "refreshed", count + 1, "", xy
+
+
+def click_refresh(ctrl, frame=None, settle=1.2):
+    """旧采样工具仍按各自指定的采样轮数刷新。"""
+    action, _, _, xy = refresh_once(ctrl, float("inf"), frame=frame, settle=settle)
+    return xy if action == "refreshed" else None
 
 
 #: 「奖励名」的常见前缀写法 → 规范短名（`当前宠物核心` → `宠物核心` 这类）。

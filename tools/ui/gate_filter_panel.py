@@ -451,6 +451,7 @@ class GateFilterPanel(QWidget):
         self.sp_max_refresh = W.SpinBox()
         self.sp_max_refresh.setRange(0, MAX_REFRESH_LIMIT)
         self.sp_max_refresh.setSuffix(" 次")
+        self.sp_max_refresh.setToolTip("按游戏弹窗显示的本角色累计刷新次数计算，重启任务不重置。读不清次数时不会确认刷新。")
         self.sp_max_refresh.setFixedWidth(85)
         self.sp_max_refresh.valueChanged.connect(self._touch)
         row.addWidget(self.sp_max_refresh)

@@ -115,21 +115,32 @@ def pick_allowed(name: str | None, only: list[str], skip: list[str]) -> bool:
     return not only or name in only
 
 
-def align_used(rows, used, current_id):
-    """游戏把刚登录的角色移到首行，之前排在它前面的号顺延一格。"""
+def align_used(rows, used, current_id, previous=None):
+    """按切号前后的整段职业顺序验证移动，保留同职业不同角色的已用位置。"""
     positions = [(r.get("page", 1), r["row"]) for r in rows]
-    current = next((r for r in rows if r["current"]), None)
-    if not current or current["name"] != current_id[2] or current_id[:2] not in positions:
+    active = [i for i, row in enumerate(rows) if row["current"]]
+    if (len(active) != 1 or rows[active[0]]["name"] != current_id[2]
+            or current_id[:2] not in positions or len(set(positions)) != len(positions)):
         return None
     old = positions.index(current_id[:2])
-    new = positions.index((current.get("page", 1), current["row"]))
-    if old == new:
-        return used
-    if new != 0:
+    new = active[0]
+    order = positions.copy()
+    order.insert(new, order.pop(old))
+    moved = dict(zip(order, positions))
+    observed = dict(zip(positions, (r["name"] for r in rows)))
+    if previous is not None:
+        if [(r.get("page", 1), r["row"]) for r in previous] != positions:
+            return None
+        lo, hi = sorted((old, new))
+        for i in range(lo, hi + 1):
+            name = previous[i]["name"]
+            if not name or observed[moved[positions[i]]] != name:
+                return None
+    elif old != new and new != 0:
         return None
-    moved = dict(zip(positions[:old], positions[1:old+1]))
-    moved[current_id[:2]] = positions[0]
-    return {(*moved.get((p, r), (p, r)), name) for p, r, name in used}
+    if any((p, r) not in moved or observed[moved[p, r]] != name for p, r, name in used):
+        return None
+    return {(*moved[p, r], name) for p, r, name in used}
 
 
 def next_role(rows, used, only, skip, limit):
@@ -185,11 +196,12 @@ def identify_current(ctrl, verbose: bool = True, keep_open: bool = False):
     if verbose:
         print(f"  [panel] 共读取 {len(rows)} 行，有次数 {sum(bool(r['attempts']) for r in rows)} 行，"
               f"状态受限 {sum(bool(r.get('blocked')) for r in rows)} 行", flush=True)
-    cur = next((r for r in rows if r["current"]), None)
+    active = [r for r in rows if r["current"]]
+    cur = active[0] if len(active) == 1 else None
     cur_row = cur["row"] if cur else None
     cur_name = cur["name"] if cur else None
     if verbose:
-        print(f"  当前角色：{cur_name or '(认不出来)'}"
+        print(f"  当前角色：{cur_name or '(认不出来)'}，第 {cur['page'] if cur else '?'} 页"
               f"（第 {cur_row + 1 if cur_row is not None else '?'} 行）", flush=True)
     return cur_row, cur_name, rows, geom
 
@@ -435,13 +447,19 @@ def main() -> int:
                     break
                 if len(used) >= args.characters:
                     break
-                _, _, rows, geom = identify_current(c, keep_open=True)
-                if geom is None:
-                    abort_reason = "切号时读取副本状态面板失败"
-                    break
-                aligned = align_used(rows, used, current_id)
+                previous = rows
+                for attempt in range(2):
+                    _, _, rows, geom = identify_current(c, keep_open=True)
+                    aligned = align_used(rows, used, current_id, previous) if geom else None
+                    if aligned is not None:
+                        break
+                    actual = [(r.get("page", 1), r["row"]+1, r["name"]) for r in rows if r["current"]]
+                    print(f"  [panel] 预期切号前第 {current_id[0]} 页第 {current_id[1]+1} 行"
+                          f" {current_id[2]}，现高亮 {actual}，行数 {len(previous)} → {len(rows)}"
+                          + ("，重新读取一次" if not attempt else ""), flush=True)
+                    if geom:
+                        PR.close_panel(c, geom)
                 if aligned is None:
-                    PR.close_panel(c, geom)
                     abort_reason = "面板当前角色或位置与预期不符，暂停轮换"
                     break
                 used = aligned

@@ -50,7 +50,7 @@ class CandidateTests(unittest.TestCase):
         self.enterContext(patch.object(gs, "find_nodes", side_effect=lambda f: self.snapshot()["nodes"]))
         self.enterContext(patch.object(gs, "locate_reward_panel", return_value=None))
         self.enterContext(patch.object(gs, "_node_reward_names", side_effect=self.names))
-        self.enterContext(patch.object(gs, "click_refresh", side_effect=AssertionError("不应刷新")))
+        self.enterContext(patch.object(gs, "refresh_once", side_effect=AssertionError("不应刷新")))
 
     def snapshot(self, *args, **kw):
         return dict(ok=True, nodes=[dict(x=100*i, y=50, color=color, selected=self.selected == i,

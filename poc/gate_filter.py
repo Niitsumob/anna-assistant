@@ -411,8 +411,7 @@ def filter_gate(ctrl, cfg: dict | None = None, verbose: bool = True,
 
     `counter`：**角色级刷新计数器**（`{"used": int}`）。用户 2026-12-14 定：
     每个角色总共最多刷 `max_refresh` 次，**进本不重置、换角色才重置**。
-    传了它就拿它当累计值，并在每次真正点刷新时 +1；不传则按单次调用从 0 起算
-    （老行为，保持向后兼容）。
+    本轮累计值只作下限。每次确认刷新前都核对游戏显示的角色累计次数。
 
     2026-12-13：真扫时不再对**每个**节点点一遍读奖励（用户看到「每个副本
     被看了两三遍」），只有 `accept_rewards` 非空时才读，且只读颜色可接受的节点。
@@ -429,8 +428,16 @@ def filter_gate(ctrl, cfg: dict | None = None, verbose: bool = True,
             "cfg": cfg}
 
     cache = counter.pop("last_scan", {}) if counter is not None else {}
+    after_refresh = False
     for _round in range(max_rounds):
         res = _scan_candidates(scan_fn, ctrl, cfg, dry_run, cache)
+        if after_refresh and not res.get("ok") and res.get("nodes") == []:
+            # 过渡帧只重读地图，不重发刷新或付费确认。
+            for _ in range(8):
+                time.sleep(0.2)
+                res = _scan_candidates(scan_fn, ctrl, cfg, dry_run, cache)
+                if res.get("ok") or res.get("nodes") != []:
+                    break
         nodes = res.get("nodes") or []
         if not res.get("ok"):
             info["reason"] = res.get("reason") or "不在波动门选图界面"
@@ -461,13 +468,22 @@ def filter_gate(ctrl, cfg: dict | None = None, verbose: bool = True,
                 info.update(reason="干跑：需要刷新，但没有真点", refreshes=used,
                             elapsed=round(time.time() - t0, 2))
                 return False, None, info
-            cache.clear()
-            xy = GS.click_refresh(ctrl, settle=settle_refresh)
-            if verbose:
-                print(f"  [gate] 已点刷新 @ {xy}（第 {used + 1} 次）", flush=True)
-            used += 1
+            action, used, reason, xy = GS.refresh_once(
+                ctrl, cfg["max_refresh"], used, settle=settle_refresh)
             if counter is not None:
                 counter["used"] = used
+            if action != "refreshed":
+                if verbose:
+                    print(f"  [gate] {reason}", flush=True)
+                if action == "limit" and counter is not None:
+                    counter["last_scan"] = cache
+                info.update(reason=reason, refreshes=used, exhausted=action == "limit",
+                            elapsed=round(time.time() - t0, 2))
+                return False, None, info
+            if verbose:
+                print(f"  [gate] 刷新后地图已恢复 @ {xy}（本角色 {used}/{cfg['max_refresh']}）", flush=True)
+            cache.clear()
+            after_refresh = True
             continue
 
         if counter is not None and dec.get("exhausted"):

@@ -341,7 +341,9 @@ def main() -> int:
 
             if r < args.rounds and not args.dry_run:
                 print("  刷新…", flush=True)
-                GS.click_refresh(c)
+                if not GS.click_refresh(c):
+                    print("刷新未确认，停止采样")
+                    break
                 time.sleep(1.8)
 
     print(f"\n=== 汇总（{samples} 个节点）===")
