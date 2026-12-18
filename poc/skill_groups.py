@@ -154,7 +154,8 @@ class SkillBar:
         from hud_probe import hud_present
         now = time.monotonic()
         scan = key is not None and key not in self.slots and now >= self.scan_at
-        if now < self.sample_at and not scan:
+        checking_echo = self.code == "KNIVES" and key == sr.ECHO
+        if now < self.sample_at and not scan and not checking_echo:
             return
         self.sample_at = now + self.PERIOD
         self.valid = False
@@ -185,7 +186,11 @@ class SkillBar:
                 self.base[slot] = max(1, values[slot[0]][slot[1]])
         for slot, baseline in self.base.items():
             row, col = slot
-            bright = values[row][col] >= baseline * 0.70
+            if self.code == "KNIVES" and slot == self.slots.get(sr.ECHO):
+                # 灰色特殊技也可定位。亮度基准不能区分联动和普通图标。
+                bright = sr.echo_ready(sr.crop_slot(frame, col, row == "top"))
+            else:
+                bright = values[row][col] >= baseline * 0.70
             self.bright[slot] = bright
             guard = self.guards.get(slot)
             if guard and guard.recovered(now, bright):

@@ -4,6 +4,7 @@ from PySide6.QtGui import QDrag, QIcon, QPixmap, QPainter, QColor, QPen
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QListWidget,
                                QListWidgetItem, QPushButton, QMessageBox)
 from . import widgets as W
+from .skill_names import skill_name
 from .theme import C, FS_SMALL
 import skill_presets as presets
 from role_skills import CLASS_BY_NAME, COMMON, icons
@@ -50,7 +51,9 @@ def tile(key, path, index, note="", size=38, direction=None, casts=1, hold=0):
         note += f" · 每次长按 {hold:g} 秒"
     painter.end()
     item.setIcon(QIcon(pm))
-    item.setToolTip(f"{key} · {LABELS[index]} {note}" if index is not None else key)
+    name = skill_name(key)
+    item.setToolTip(f"{name} · {LABELS[index]} {note}" if index is not None else name)
+    item.setData(Qt.AccessibleTextRole, name)
     item.setSizeHint(QSize(size + 10, size + 14))
     item.setData(Qt.UserRole, key)
     return item

@@ -177,10 +177,12 @@ _ALIASES = {
     "ESCAPE": "ESC", "RETURN": "ENTER", "SPACEBAR": "SPACE",
     "UP_ARROW": "UP", "DOWN_ARROW": "DOWN", "LEFT_ARROW": "LEFT",
     "RIGHT_ARROW": "RIGHT", "CONTROL": "CTRL", "WIN": "LWIN",
-    "LWIN": "LWIN", "NUMPAD5": "NUMPAD_5", "NUMPAD0": "NUMPAD_0",
-    "NUMPAD1": "NUMPAD_1", "NUMPAD2": "NUMPAD_2", "NUMPAD3": "NUMPAD_3",
-    "NUMPAD4": "NUMPAD_4", "NUMPAD6": "NUMPAD_6", "NUMPAD7": "NUMPAD_7",
-    "NUMPAD8": "NUMPAD_8", "NUMPAD9": "NUMPAD_9",
+    "LWIN": "LWIN",
+    # 技能栏沿用游戏的短标签，兼容已保存的标定。
+    **{f"{prefix}{i}": f"NUMPAD_{i}"
+       for prefix in ("NUM", "NUM_", "NUMPAD") for i in range(10)},
+    "NUM+": "NUMPAD_PLUS", "NUM-": "NUMPAD_MINUS",
+    "NUM*": "NUMPAD_MUL", "NUM.": "NUMPAD_DOT",
     "BACKSLASH": "\\", "SLASH": "/", "SEMICOLON": ";", "COMMA": ",",
     "PERIOD": ".", "DOT": ".", "APOSTROPHE": "'", "GRAVE": "`",
     # 技能栏最后一格的键位标签叫「NUM /」= **小键盘除号**，不是主键盘 /
@@ -205,7 +207,11 @@ def normalize_key(name) -> str | None:
     if len(s) == 1:
         s = s.upper()
         return s if s in VK else None
-    u = s.upper().replace(" ", "_").replace("-", "_")
+    # 先识别 NUM-，避免把减号当作分隔符。
+    u = s.upper()
+    if u in _ALIASES:
+        return _ALIASES[u]
+    u = u.replace(" ", "_").replace("-", "_")
     u = _ALIASES.get(u, u)
     if u in VK:
         return u
@@ -229,10 +235,10 @@ _EXTENDED = {
     0x90, 0x91,                       # NumLock / ScrollLock
     0x5B, 0x5C, 0x5D,                 # 左 Win / 右 Win / Apps
     0xA3, 0xA5,                       # 右 Ctrl / 右 Alt
-    # 小键盘运算符：这些**必须**带扩展键标志，否则会被当成主键盘的同名键。
+    # 小键盘运算符中只有除号的扫描码带 E0 前缀。
     # 2026-12-14 踩过：NUMPAD_DIV 和主键盘 / 扫描码都是 0x35，不加标志时游戏
     # 只认成主键盘 /，技能栏里绑了小键盘 / 的技能怎么按都不出来。
-    0x6F, 0x6A, 0x6B, 0x6D, 0x6E,    # 小键盘 / * + - .
+    0x6F,                             # 小键盘 /
     0x0D,                             # 小键盘 Enter（与主键盘 Enter 区分）
 }
 

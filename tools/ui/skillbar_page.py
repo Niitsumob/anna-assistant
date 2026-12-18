@@ -83,7 +83,7 @@ _EMPTY_TEXT = QColor("#8B97A3")
 
 
 def _qt_key_to_name(ev: QKeyEvent) -> str | None:
-    """把 Qt 键事件翻译成运行时键名（和 poc/keys.py 的 VK 表一致）。
+    """把 Qt 键事件翻译成技能栏标签，运行时由 slot_key 统一转换。
 
     支持：字母、主键盘数字、小键盘数字（NUM0~NUM9）、F1~F12、方向键、
     SPACE / TAB / NUMLOCK / SHIFT / CTRL / ALT、常见标点、小键盘 / * + - .
@@ -91,6 +91,16 @@ def _qt_key_to_name(ev: QKeyEvent) -> str | None:
     """
     k = ev.key()
     keypad = bool(ev.modifiers() & Qt.KeypadModifier)
+    if keypad:
+        # Num Lock 关闭时 Qt 会报告导航键，保留小键盘的物理位置。
+        navigation = {
+            Qt.Key_Insert: "NUM0", Qt.Key_End: "NUM1", Qt.Key_Down: "NUM2",
+            Qt.Key_PageDown: "NUM3", Qt.Key_Left: "NUM4", Qt.Key_Clear: "NUM5",
+            Qt.Key_Right: "NUM6", Qt.Key_Home: "NUM7", Qt.Key_Up: "NUM8",
+            Qt.Key_PageUp: "NUM9", Qt.Key_Delete: "NUM.",
+        }
+        if k in navigation:
+            return navigation[k]
 
     if Qt.Key_A <= k <= Qt.Key_Z:
         return chr(k)
@@ -381,7 +391,8 @@ class SkillBarCanvas(QWidget):
             self.selectionCancelled.emit()
             ev.accept()
             return
-        if ev.key() in (Qt.Key_Delete, Qt.Key_Backspace):
+        if ev.key() == Qt.Key_Backspace or (
+                ev.key() == Qt.Key_Delete and not ev.modifiers() & Qt.KeypadModifier):
             self.keyTyped.emit("")
             ev.accept()
             return

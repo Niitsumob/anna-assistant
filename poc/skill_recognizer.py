@@ -17,6 +17,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from image_io import read_image
+from keys import normalize_key
 import cv2
 import numpy as np
 
@@ -138,7 +139,8 @@ except Exception as _exc:  # noqa: BLE001
 def slot_key(col: int, top: bool) -> str:
     """某格绑定的按键名（用户标定优先，空字符串 = 没绑定）。"""
     keys = TOP_KEYS if top else BOT_KEYS
-    return keys[col] if 0 <= col < len(keys) else ""
+    # 界面保留 NUM0 等短标签，执行器检查 VK 之前统一转换为规范键名。
+    return (normalize_key(keys[col]) or "") if 0 <= col < len(keys) else ""
 
 
 # ---------------------------------------------------------------- 键位
@@ -173,21 +175,40 @@ def _feat(img: np.ndarray, size: int = 64, mask_ui: bool = False):
     return (g - gm.mean()) / (gm.std() + 1e-6), m
 
 
-def _load_templates(class_code: str):
-    """每次只匹配当前职业的图标，切号时替换缓存。"""
-    from role_skills import icons
-    if _CACHE["templates"] is not None and _CACHE["class_code"] == class_code:
-        return _CACHE["templates"]
+def _features(items):
     out = []
-    for name, path in icons(class_code).items():
+    for name, path in items:
         im = _to_bgr(_imread(str(path)))
         if im is None:
             continue
         q, m = _feat(im, mask_ui=True)
         out.append((name, q, m, _hist(im), _gray(im)))
+    return out
+
+
+_STANCE_DIR = WORKSPACE / "poc/assets/skillbar_classes/NONAME/stances"
+
+
+def _load_templates(class_code: str):
+    """每次只匹配当前职业的图标，切号时替换缓存。"""
+    from role_skills import icons
+    if _CACHE["templates"] is not None and _CACHE["class_code"] == class_code:
+        return _CACHE["templates"]
+    active = icons(class_code)
+    out = _features(active.items())
+    if class_code == "NONAME":
+        # ↑ + 杀戮姿态后的紫色图标沿用原技能标识、键位和冷却记录。
+        out.extend(_features((base, path) for path in _STANCE_DIR.glob("NONAME_*_POWER.PNG")
+                             if (base := path.stem.removesuffix("_POWER")) in active))
     _CACHE["templates"] = out
     _CACHE["class_code"] = class_code
     return out
+
+
+@lru_cache(maxsize=3)
+def _excluded_templates(class_code):
+    from role_skills import excluded_icons
+    return _features(("", path) for path in excluded_icons(class_code))
 
 
 #: 命名模板相对资源模板的加分。用户人工核对过的名字比资源代号可信：
@@ -282,6 +303,71 @@ def match_common(tile):
     return name, round(score, 3)
 
 
+ECHO = "KNIVES_COMMON_KNIVES_MODE"
+
+
+_COLOR_CLASSES = {"DEVILISH", "KNIVES", "CASTER", "RANGER", "GATEKEEPER"}
+
+
+@lru_cache(maxsize=len(_COLOR_CLASSES))
+def _color_patches(code):
+    """艾莉强化原技能，银河红图属于特殊技，李瑟钰和尤莉的旧图只用于排除。"""
+    from role_skills import icons, excluded_icons
+    patches = []
+    sources = list(icons(code).items())
+    sources.extend(("", path) for path in excluded_icons(code))
+    for name, path in sources:
+        variants = [path]
+        if code == "KNIVES":
+            variants.append(path.parent / "echo" / f"{name}_STACK.PNG")
+        elif code == "DEVILISH":
+            variants.append(path.parent / "empowered" / f"{name}_P.PNG")
+        for source in variants:
+            if not source.is_file():
+                continue
+            icon = _to_bgr(_imread(str(source)))
+            if icon is not None:
+                resized = cv2.resize(icon, (SLOT, SLOT), interpolation=cv2.INTER_AREA)
+                echo = code == "KNIVES" and source != path
+                patches.append((ECHO if echo else name, resized[9:28, 6:34].copy(), echo))
+    return patches
+
+
+def _match_color(tile, code):
+    # 灰度相关会把雨滴、浅水、河流的发光中心视为同一技能。
+    area = tile[5:32, 2:38]
+    scores = {}
+    for name, patch, echo in _color_patches(code):
+        _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(area, patch, cv2.TM_CCOEFF_NORMED))
+        if code == "KNIVES" and score > 0.60:
+            # 原技能与红图的轮廓接近，用实际色差区分。灰色回响只定位，不判就绪。
+            crop = area[y:y+patch.shape[0], x:x+patch.shape[1]]
+            if echo and crop[:, :, 2].mean() < patch[:, :, 2].mean() * 0.70:
+                continue
+            if echo or name != ECHO:
+                score -= float(cv2.absdiff(crop, patch).mean()) / 400
+        key = (name, echo)
+        scores[key] = max(score, scores.get(key, 0))
+    ranked = sorted(scores.items(), key=lambda pair: pair[1], reverse=True)
+    if not ranked or ranked[0][1] < 0.66:
+        return None
+    (name, echo), score = ranked[0]
+    if not name:
+        return None
+    if len(ranked) > 1 and score - ranked[1][1] < (0.02 if code == "KNIVES" else 0.04):
+        return None
+    if name != ECHO and not _has_icon_crop(tile):
+        return None
+    return name, round(score, 3), echo
+
+
+def echo_ready(tile):
+    if tile.shape[:2] != (SLOT, SLOT) or not _has_icon_crop(tile):
+        return False
+    match = _match_color(tile, "KNIVES")
+    return bool(match and match[2])
+
+
 def _match(tile: np.ndarray, templates, search_shift: int = MATCH_SHIFT
            ) -> tuple[str, float] | None:
     """单格匹配，返回 (模板名, 分数)；低于阈值的返回 None。
@@ -314,7 +400,7 @@ def _match(tile: np.ndarray, templates, search_shift: int = MATCH_SHIFT
         r = best_of(fine)
         if r[0] > best[0]:
             best = r
-    if best[0] < MIN_SCORE:
+    if not best[1] or best[0] < MIN_SCORE:
         return None
     return best[1], round(best[0], 3)
 
@@ -489,7 +575,9 @@ def recognize_bar(frame: np.ndarray, class_code: str = CLASS_CODE,
     """
     if frame.shape[:2] != (720, 1280):
         frame = cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA)
-    templates = _load_templates(class_code)
+    # 单纯删掉状态图会让它退而匹配相似的闪避或打断。空标识胜出时留空。
+    color = class_code in _COLOR_CLASSES
+    templates = _color_patches(class_code) if color else _load_templates(class_code) + _excluded_templates(class_code)
     ox, oy = _OFFSET if use_offset else (0, 0)
     out: dict = {"top": [], "bottom": []}
     for top, keys in ((True, TOP_KEYS), (False, BOT_KEYS)):
@@ -500,11 +588,31 @@ def recognize_bar(frame: np.ndarray, class_code: str = CLASS_CODE,
             if templates and tile.shape[:2] == (SLOT, SLOT):
                 # 低饱和的白发宠物会被普通技能的空格判定滤掉，先做通用图案匹配。
                 r = match_common(tile)
-                if not r and _has_icon_crop(tile):
+                if not r and color:
+                    match = _match_color(tile, class_code)
+                    if match:
+                        r = match[:2]
+                        if match[0] == ECHO:
+                            item["ready"] = match[2] and _has_icon_crop(tile)
+                elif not r and _has_icon_crop(tile):
                     r = _match(tile, templates)
                 if r:
                     item["name"], item["score"] = r
             out[row].append(item)
+    if class_code == "NONAME":
+        # 无关图案偶尔会匹配到另一个格子已有的技能，和战斗缓存一样取最高分。
+        best = {}
+        for item in out["top"] + out["bottom"]:
+            name = item["name"]
+            if not name or not name.startswith("NONAME_"):
+                continue
+            other = best.get(name)
+            if other is None or item["score"] > other["score"]:
+                best[name] = item
+            else:
+                other = item
+            if other is not None:
+                other.update(name=None, score=0.0)
     return out
 
 

@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QPushButton, QVBoxLayout, QWidget)
 
 from . import widgets as W, preset_io
+from .skill_names import skill_name
 from .group_strip import GroupStrip, GroupChooser
 from .theme import C, FONT, FS_BASE, FS_SMALL, FS_TITLE
 
@@ -24,7 +25,7 @@ WORKSPACE = app_root()
 sys.path.insert(0, str(WORKSPACE / "poc"))
 import skill_presets as presets
 from .skill_tiles import Tiles, SpeedBoard, tile
-from PySide6.QtWidgets import QTabWidget, QButtonGroup, QSlider
+from PySide6.QtWidgets import QTabWidget, QButtonGroup, QSlider, QSizePolicy
 from .skill_tiles import LABELS, CAST_LABELS, CHOICE_STYLE
 from role_skills import CLASS_BY_NAME, icons, usable_icons, COMMON, PETS, POTIONS  # noqa: E402
 
@@ -384,12 +385,13 @@ class SkillPicker(QWidget):
             btn = QPushButton()
             btn.setCheckable(True)
             btn.setFixedSize(74, 74)
-            btn.setToolTip(name)
+            btn.setToolTip(skill_name(name))
+            btn.setAccessibleName(skill_name(name))
             if pm is not None:
                 btn.setIcon(QIcon(pm))
                 btn.setIconSize(pm.size())
             else:
-                btn.setText(name[:4])
+                btn.setText(skill_name(name)[:4])
             btn.clicked.connect(lambda _c=False, n=name: self.select(n))
             grid.addWidget(btn, i // columns, i % columns)
             self._buttons[name] = btn
@@ -402,7 +404,7 @@ class SkillPicker(QWidget):
         self.current = name
         for nm, b in self._buttons.items():
             b.setChecked(nm == name)
-        self.lbl_sel.setText(f"已选：{name}")
+        self.lbl_sel.setText(f"已选：{skill_name(name)}")
         self.picked.emit(name)
 
 
@@ -425,7 +427,7 @@ class StepDialog(QDialog):
         path = usable_icons(CLASS_BY_NAME.get(character, "")).get(key)
         pic.setPixmap(tile(key, path, None).icon().pixmap(38, 43))
         header.addWidget(pic)
-        header.addWidget(W.label(key, FS_BASE, C["text"], bold=True), 1)
+        header.addWidget(W.label(skill_name(key), FS_BASE, C["text"], bold=True), 1)
         layout.addLayout(header)
 
         def choices(title, labels, current):
@@ -848,8 +850,20 @@ class SkillGroupEditor(_ModelView):
         for grid in self.step_list.sources:
             grid.itemClicked.connect(lambda item: self._append(item.data(Qt.UserRole)))
         lay.addWidget(self.catalog)
-        lay.addWidget(W.label("点击追加 · 拖到中央替换、边缘插入", FS_SMALL, C["text_muted"]))
+        self.default_hint = "点击追加 · 拖到中央替换、边缘插入"
+        self.skill_hint = W.label(self.default_hint, FS_SMALL, C["text_muted"])
+        self.skill_hint.setMinimumWidth(0)
+        self.skill_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        for grid in (self.library, self.step_list, self.pets, self.potions):
+            grid.setMouseTracking(True)
+            grid.itemEntered.connect(self._show_skill_hint)
+            grid.viewportEntered.connect(lambda: self.skill_hint.setText(self.default_hint))
+        self.catalog.currentChanged.connect(lambda: self.skill_hint.setText(self.default_hint))
+        lay.addWidget(self.skill_hint)
         return card
+
+    def _show_skill_hint(self, item):
+        self.skill_hint.setText(item.data(Qt.AccessibleTextRole))
 
     # ------------------------------------------------------------ 读
 
@@ -937,6 +951,7 @@ class SkillGroupEditor(_ModelView):
         # 界面不再编辑这些字段（固定值），这里只保证默认存在。
 
     def _refresh_steps(self) -> None:
+        self.skill_hint.setText(self.default_hint)
         self.step_list.clear()
         for grid in self.step_list.sources:
             grid.clear()

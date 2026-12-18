@@ -300,10 +300,10 @@ def build_code_zip(exe: Path) -> int:
             if f.is_file() and "__pycache__" not in f.parts:
                 z.write(f, f.relative_to(exe_dir).as_posix())
         # poc/ 下：脚本和配置全带；assets/ 只带**识别必需的小模板**，
-        # 大目录（extracted 79M / characters_hd 1.8M）留给完整包。
+        # 角色头像随增量同步，解包图标池仅放入完整包。
         # 2026-12-15 修：以前 assets/ 整个排除，导致增量更新后技能模板丢了，
         # 用户端技能识别会全失效。
-        SMALL_ASSET_DIRS = {"skillbar_named", "skillbar_classes", "characters",
+        SMALL_ASSET_DIRS = {"skillbar_named", "skillbar_classes", "characters", "characters_hd",
                             "catalog_icons", "catalog_icons_new", "pet_skills", "potions",
                             "reward_icons", "ui"}
         for f in (exe_dir / "poc").rglob("*"):

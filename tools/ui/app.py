@@ -46,6 +46,7 @@ from .updater import (UPDATE_REPO, check as check_update,
 from .skills import (TRIGGER_KINDS, SkillGroupEditor, SkillModel,
                      SkillOrderEditor, group_names, per_char_path)
 from .skillbar_page import SkillBarCalibrator, SkillBarDialog
+from .skill_names import skill_role_label
 from .theme import C, FONT, FS_BASE, FS_SMALL, QSS
 
 # 需要「人在城镇」才能跑的任务：在副本里勾它们只会白白失败
@@ -62,7 +63,7 @@ SKILL_CFG = per_char_path(next(iter(CHAR.all_names()), "塞特"))
 OUT_DIR = USER_ROOT / "poc" / "out"
 
 APP_NAME = "安娜小助手"
-APP_VERSION = "v2.0.3"
+APP_VERSION = "v2.0.4"
 LOGO_ICO = WORKSPACE / "poc" / "assets" / "ui" / "logo.ico"
 #: 更新源仓库（"owner/repo"）。发布时填上，用户启动就会收到新版本提示。
 APP_REPO = UPDATE_REPO
@@ -812,7 +813,7 @@ class MainWindow(QWidget):
         self.combo_skill.setFixedHeight(30)
         self.combo_skill.setToolTip("每个角色独立保存技能组和释放顺序")
         for name in CHAR.all_names():
-            self.combo_skill.addItem(name, str(per_char_path(name)))
+            self.combo_skill.addItem(skill_role_label(name), str(per_char_path(name)))
         bl.addWidget(self.combo_skill, 1)
         # 未保存标记放顶部：列内容一长，底部那行状态就滚出视野了
         self.lbl_skill_dirty = W.label("", FS_SMALL, C["text_muted"])
@@ -849,7 +850,7 @@ class MainWindow(QWidget):
         self.combo_skill.setCurrentIndex(idx)
         if idx != 0:
             self.skill_model.switch_to(
-                per_char_path(self.combo_skill.itemText(idx)),
+                self.combo_skill.itemData(idx),
                 ask=False, parent=self)
         self.combo_skill.currentIndexChanged.connect(self._on_skill_target_changed)
         self.skill_model.dirtyChanged.connect(lambda _d: self._refresh_skill_dirty())

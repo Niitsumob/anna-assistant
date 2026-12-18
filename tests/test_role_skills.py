@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QApplication
 import farm_rotate
 import skill_groups as sg
 import skill_recognizer as sr
-from role_skills import CLASS_BY_NAME, icons
+from role_skills import CLASS_BY_NAME, icons, excluded_icons
 from tools.ui import characters, skills
 
 
@@ -29,6 +29,32 @@ class RoleSkillsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_curated_roles_and_rejected_icons(self):
+        for role, code, count, ignored in [
+                ("哲秀", "NONAME", 21, 0), ("李瑟钰", "CASTER", 22, 5),
+                ("尤莉", "RANGER", 22, 4), ("塞特", "BEAST", 22, 0),
+                ("缇娜", "ARMS", 22, 0), ("艾莉", "DEVILISH", 21, 0),
+                ("银河", "KNIVES", 21, 0), ("莫娅", "GATEKEEPER", 22, 0)]:
+            self.assertEqual(CLASS_BY_NAME[role], code)
+            active = icons(code)
+            self.assertEqual(len(active), count)
+            rejected = excluded_icons(code)
+            self.assertEqual(len(rejected), ignored)
+            cases = list(active.items()) + [(None, path) for path in rejected]
+            top = len(sr.TOP_KEYS)
+            size = top + len(sr.BOT_KEYS)
+            for start in range(0, len(cases), size):
+                batch = cases[start:start+size]
+                frame = np.zeros((720, 1280, 3), np.uint8)
+                for i, (_, path) in enumerate(batch):
+                    tile = sr.crop_slot(frame, i if i < top else i-top, i < top, 0, 0)
+                    icon = sr._to_bgr(sr._imread(str(path)))
+                    tile[:] = cv2.resize(icon, (sr.SLOT, sr.SLOT), interpolation=cv2.INTER_AREA)
+                result = sr.recognize_bar(frame, code, use_offset=False)
+                observed = result["top"] + result["bottom"]
+                for (expected, path), item in zip(batch, observed[:len(batch)], strict=True):
+                    self.assertEqual(item["name"], expected, path.name)
 
     def test_picker_matches_recognizer(self):
         self.assertEqual(set(characters.all_names()), set(CLASS_BY_NAME))
@@ -45,6 +71,118 @@ class RoleSkillsTest(unittest.TestCase):
                         self.assertTrue(key.startswith(code + "_"), key)
                 picker.deleteLater()
         self.assertEqual(sr._load_templates(""), [])
+
+    def test_chinese_skill_names_preserve_ids(self):
+        from tools.ui.skill_names import skill_name, skill_role_label
+        from tools.ui.skill_tiles import tile
+        for role in ("尤莉", "李瑟钰", "艾莉", "银河", "哲秀", "莫娅"):
+            self.assertEqual(skill_role_label(role), role)
+            picker = skills.SkillPicker(character=role)
+            for key, path in icons(CLASS_BY_NAME[role]).items():
+                name = skill_name(key)
+                self.assertRegex(name, r"[一-龥]")
+                self.assertEqual(picker._buttons[key].toolTip(), name)
+                item = tile(key, path, 1)
+                self.assertTrue(item.toolTip().startswith(name))
+                self.assertEqual(item.data(skills.Qt.UserRole), key)
+            picker.deleteLater()
+        self.assertEqual(skill_name("RANGER_HISIGHT_FIRE"), "棱镜射手")
+        self.assertEqual(skill_name("Q"), "Q")
+        self.assertEqual(skill_role_label("塞特"), "塞特")
+        self.assertEqual(skill_role_label("缇娜"), "缇娜")
+        self.assertEqual(skill_role_label("露娜"), "露娜 · 待确定")
+        self.assertEqual(skill_name("GATEKEEPER_COMMON"), "特殊技能：警戒圆舞")
+
+    def test_echo_is_a_separate_conditional_slot(self):
+        active = icons("KNIVES")
+        variants = sorted((active[sr.ECHO].parent / "echo").glob("*_STACK.PNG"))
+        self.assertEqual(len(variants), 6)
+
+        def icon(path):
+            return cv2.resize(sr._to_bgr(sr._imread(str(path))),
+                              (sr.SLOT, sr.SLOT), interpolation=cv2.INTER_AREA)
+
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        # 换到非默认键，灰色状态也要能定位，亮起后无须等下次全栏扫描。
+        special = sr.crop_slot(frame, 4, True, 0, 0)
+        normal = sr.crop_slot(frame, 3, False, 0, 0)
+        gray = cv2.cvtColor(cv2.cvtColor(icon(active[sr.ECHO]), cv2.COLOR_BGR2GRAY)//2,
+                            cv2.COLOR_GRAY2BGR)
+        with patch.object(sr, "_OFFSET", [0, 0]), patch("hud_probe.hud_present", return_value=1):
+            for path in variants:
+                base = path.stem.removesuffix("_STACK")
+                self.assertNotIn(path.stem, active)
+                normal[:] = icon(active[base])
+                special[:] = gray
+                tracker = sg.SkillBar(lambda: frame, "KNIVES")
+                self.assertIsNone(tracker.resolve(sr.ECHO, ready=True))
+                self.assertEqual(tracker.slots[sr.ECHO], ("top", 4))
+                special[:] = icon(path)
+                self.assertEqual(tracker.resolve(sr.ECHO, ready=True), sr.TOP_KEYS[4])
+                self.assertEqual(tracker.resolve(base, ready=True), sr.BOT_KEYS[3])
+                bar = sr.recognize_bar(frame, "KNIVES")
+                self.assertTrue(bar["top"][4]["ready"])
+                self.assertEqual(bar["bottom"][3]["name"], base)
+                for off in (gray, normal, icon(active[sr.ECHO]), icon(path)//3):
+                    special[:] = off
+                    self.assertIsNone(tracker.resolve(sr.ECHO, ready=True))
+
+    def test_aeri_green_icons_share_blue_keys_and_cooldown(self):
+        active = icons("DEVILISH")
+        variants = sorted((next(iter(active.values())).parent / "empowered").glob("*_P.PNG"))
+        self.assertEqual(len(variants), 6)
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        with patch.object(sr, "_OFFSET", [0, 0]), patch("hud_probe.hud_present", return_value=1):
+            tracker = sg.SkillBar(lambda: frame, "DEVILISH")
+            for green in (False, True, False):
+                for col, variant in enumerate(variants):
+                    base = variant.stem.removesuffix("_P")
+                    self.assertNotIn(variant.stem, active)
+                    path = variant if green else active[base]
+                    tile = sr.crop_slot(frame, col, True, 0, 0)
+                    icon = sr._to_bgr(sr._imread(str(path)))
+                    tile[:] = cv2.resize(icon, (sr.SLOT, sr.SLOT), interpolation=cv2.INTER_AREA)
+                tracker.sample_at = 0
+                bar = sr.recognize_bar(frame, "DEVILISH")
+                for col, variant in enumerate(variants):
+                    base = variant.stem.removesuffix("_P")
+                    self.assertEqual(bar["top"][col]["name"], base)
+                    self.assertEqual(tracker.resolve(base, ready=True), sr.TOP_KEYS[col])
+            tile[:] = 0
+            tracker.sample_at = 0
+            self.assertIsNone(tracker.resolve(base, ready=True))
+
+    def test_noname_cooldown_and_empowered_variants(self):
+        variants = sorted(sr._STANCE_DIR.glob("*_POWER.PNG"))
+        self.assertEqual(len(variants), 3)
+        special = "NONAME_ANGRY_MODE"
+        icon = sr._to_bgr(sr._imread(str(icons("NONAME")[special])))
+        ready = cv2.resize(icon, (sr.SLOT, sr.SLOT), interpolation=cv2.INTER_AREA)
+        dark = cv2.cvtColor(cv2.cvtColor(ready, cv2.COLOR_BGR2GRAY)//3, cv2.COLOR_GRAY2BGR)
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        with patch.object(sr, "_OFFSET", [0, 0]), patch("hud_probe.hud_present", return_value=1):
+            tile = sr.crop_slot(frame, 3, True, 0, 0)
+            tile[:] = ready
+            tracker = sg.SkillBar(lambda: frame, "NONAME")
+            self.assertEqual(tracker.resolve(special, ready=True), sr.TOP_KEYS[3])
+            tile[:] = dark
+            tracker.sample_at = 0
+            self.assertIsNone(tracker.resolve(special, ready=True))
+            cold = sg.SkillBar(lambda: frame, "NONAME")
+            self.assertIsNone(cold.resolve(special, ready=True))
+            tile[:] = ready
+            for bar in (tracker, cold):
+                bar.sample_at = bar.scan_at = 0
+                self.assertEqual(bar.resolve(special, ready=True), sr.TOP_KEYS[3])
+            for col, path in enumerate(variants):
+                tile = sr.crop_slot(frame, col, True, 0, 0)
+                tile[:] = cv2.resize(sr._to_bgr(sr._imread(str(path))),
+                                     (sr.SLOT, sr.SLOT), interpolation=cv2.INTER_AREA)
+            bar = sr.recognize_bar(frame, "NONAME", use_offset=False)
+            self.assertEqual(bar["top"][3]["name"], "NONAME_ANGRY_MODE")
+            for col, path in enumerate(variants):
+                self.assertEqual(bar["top"][col]["name"], path.stem.removesuffix("_POWER"))
+            self.assertIsNone(bar["bottom"][6]["name"])
 
     def test_switch_same_group_and_empty(self):
         with tempfile.TemporaryDirectory() as tmp:
