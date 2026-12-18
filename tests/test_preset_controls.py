@@ -124,6 +124,47 @@ class PresetControls(unittest.TestCase):
         with self.assertRaises(ValueError):
             editor._candidate(data)
 
+    def test_hold_in_editor_and_preset(self):
+        model = skills.SkillModel(self.path)
+        editor = skills.SkillGroupEditor(model)
+        step = model.cfg["burst"]["steps"][0]
+        dlg = skills.StepDialog(None, step, character="塞特", cfg=model.cfg)
+        dlg.press_mode.button(1).click()
+        dlg.hold.setValue(1.25)
+        dlg.casts.button(1).click()
+        dlg.apply(model, step)
+        data = preset_io.export_data(model)
+        steps = editor._candidate(data)["burst"]["steps"]
+        self.assertEqual(steps[0]["hold_seconds"], 1.25)
+        self.assertEqual(steps[0]["casts"], 2)
+        self.assertNotIn("hold_seconds", steps[1])
+        data["groups"]["burst"]["steps"][0]["hold_seconds"] = 300
+        self.assertRaises(ValueError, editor._candidate, data)
+        dlg.press_mode.button(0).click()
+        dlg.apply(model, step)
+        self.assertNotIn("hold_seconds", step)
+
+    def test_unchecked_order_and_old_blacklist(self):
+        path = self.root / "filter.json"
+        path.write_text(json.dumps({"accept_colors": ["red"], "reject_rewards": ["强化槽类型变更工具"],
+                                    "burn_to_three": True, "other": 7}), encoding="utf8")
+        panel = GateFilterPanel(path)
+        migrated = json.loads(path.read_text(encoding="utf8"))
+        self.assertNotIn("reject_rewards", migrated)
+        self.assertEqual(migrated["other"], 7)
+        self.assertIn("未勾选", panel.burn_hint.text())
+        green = panel._groups["green"]
+        child = green.child(1)
+        name = child.data(0, Qt.UserRole)
+        panel.tree.setCurrentItem(child)
+        panel._move_selected(-1)
+        self.assertTrue(panel.save())
+        cfg = GateFilterPanel(path).config()
+        self.assertNotIn("green", cfg["accept_colors"])
+        self.assertEqual(cfg["rewards_by_color"]["green"], [])
+        self.assertEqual(cfg["order_by_color"]["green"][0], name)
+        self.assertEqual(gates.fallback_config(cfg)["order_by_color"]["green"][0], name)
+
     def test_multiple_casts(self):
         cfg = sg.load_config(self.path)
         for count in (1, 2, 3, 10, 99):

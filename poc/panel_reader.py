@@ -95,6 +95,34 @@ def is_blank(frame, geom: "PG.Geom", row: int) -> bool:
 # ---------------------------------------------------------------- 开面板
 
 
+def town_notice_button(frame):
+    """要求已知公告标题与单个确认按钮相对位置匹配，避免误点普通对话框。"""
+    import task_common as T
+    if not isinstance(frame, np.ndarray) or frame.ndim != 3 or not frame.size:
+        return None
+    if frame.shape[:2] != (720, 1280):
+        frame = cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA)
+    title = T.find(frame, "town_notice_title.png", (450, 0, 420, 160), threshold=0.9)
+    if title:
+        x, y = title
+        return T.find(frame, "town_notice_ok.png", (x-90, y+432, 180, 54), threshold=0.9)
+    snow = T.find(frame, "town_snow_title.png", (550, 95, 460, 205), threshold=0.9)
+    if snow:
+        x, y = snow
+        return T.find(frame, "town_notice_ok.png", (x-190, y+259, 180, 54), threshold=0.9)
+    return None
+
+
+def close_town_notice(c, frame, verbose):
+    button = town_notice_button(frame)
+    if not button:
+        return False
+    if verbose:
+        print(f"  [panel] 关闭城镇公告 {button}", flush=True)
+    ui_coords.click(c, button, settle=1.2)
+    return True
+
+
 def ensure_town(c, verbose: bool = True, tries: int = 2, *,
                 timeout: float = 45.0, prefix: str = "panel") -> tuple[bool, str]:
     """切号与开面板共用。加载不消耗操作次数，连续两帧城镇才放行。"""
@@ -106,8 +134,13 @@ def ensure_town(c, verbose: bool = True, tries: int = 2, *,
     previous = None
     state = "other"
     actions = moves = town_hits = checks = 0
+    notices = 0
     while (now := time.monotonic()) < deadline:
         frame = c.post_screencap().wait().get()
+        if notices < 3 and close_town_notice(c, frame, verbose):
+            notices += 1
+            town_hits = 0
+            continue
         details = []
         state = scene.where(frame, details=details)
         checks += 1
@@ -241,6 +274,20 @@ def scan_page(frame, geom: "PG.Geom", page: int = 1, names=None) -> list[dict]:
 MAX_PAGES = 10
 
 
+def same_page(before, after, geom):
+    """同名号可能连续跨页，不能仅比较第一行头像。"""
+    matches = total = 0
+    for row in range(ROWS):
+        blank = is_blank(before, geom, row)
+        if blank != is_blank(after, geom, row):
+            return False
+        if not blank:
+            total += 1
+            matches += same(geom.portrait(before, row, pad=0),
+                            geom.portrait(after, row, pad=0)) > 0.9
+    return matches >= max(1, total - 1)
+
+
 def read_panel(c, pages: int = 1, verbose: bool = True,
                save_prefix: str = "", keep_open: bool = False):
     """开面板 → 读 pages 页 → 关面板。返回 (rows, geom, error)。
@@ -289,7 +336,6 @@ def read_panel(c, pages: int = 1, verbose: bool = True,
             ui_coords.click(c, geom.point(PREV_BTN), settle=0.7)
         frame = wait_stable(c)
 
-        prev_sig = None
         for page in range(1, MAX_PAGES + 1):
             if pages > 0 and page > pages:
                 break
@@ -303,12 +349,6 @@ def read_panel(c, pages: int = 1, verbose: bool = True,
                 page_rows = scan_page(frame, geom, page)
             got = [x for x in page_rows if x["name"]]
 
-            sig = geom.portrait(frame, 0, pad=0)
-            if prev_sig is not None and same(prev_sig, sig) > 0.9:
-                if verbose:
-                    print(f"  [panel] 第 {page} 页翻不动了，停", flush=True)
-                break
-            prev_sig = sig
             if save_prefix:
                 try:
                     CD._imwrite(Path(f"{save_prefix}{page}.png"), frame)
@@ -321,7 +361,9 @@ def read_panel(c, pages: int = 1, verbose: bool = True,
                 if item["current"] and cur is None:
                     cur = item
 
-            # pages=-1：只有「翻不动」或「这一页空」才停；否则继续往后翻。
+            # 末页未满且空位都集中在末尾，不能再点下一页并重复计数。
+            if len(page_rows) < ROWS and all(r["row"] == i for i, r in enumerate(page_rows)):
+                break
             # pages>0：翻够指定页数就停（老行为）。
             if pages > 0 and page >= pages:
                 break
@@ -331,7 +373,7 @@ def read_panel(c, pages: int = 1, verbose: bool = True,
                 break
             ui_coords.click(c, geom.point(NEXT_BTN), settle=0.9)
             nxt = wait_stable(c)
-            if same(sig, geom.portrait(nxt, 0, pad=0)) > 0.9:
+            if same_page(frame, nxt, geom):
                 if verbose:
                     print("  [panel] 点了翻页但页面没变，停（不再多点，避免误触）",
                           flush=True)
@@ -347,7 +389,7 @@ def read_panel(c, pages: int = 1, verbose: bool = True,
 # ---------------------------------------------------------------- 切角色
 
 
-def _goto_page(c, geom: "PG.Geom", page: int, verbose: bool = True) -> None:
+def _goto_page(c, geom: "PG.Geom", page: int, verbose: bool = True) -> bool:
     """把面板翻到第 page 页（1 基）。
 
     不知道当前在第几页，所以先尽量往前翻（PREV 点到翻不动），再往后翻。
@@ -357,20 +399,19 @@ def _goto_page(c, geom: "PG.Geom", page: int, verbose: bool = True) -> None:
         before = wait_stable(c)
         ui_coords.click(c, geom.point(PREV_BTN), settle=0.7)
         after = wait_stable(c)
-        if same(geom.portrait(before, 0, pad=0),
-                geom.portrait(after, 0, pad=0)) > 0.9:
+        if same_page(before, after, geom):
             break
     for _ in range(max(0, page - 1)):
         before = wait_stable(c)
         ui_coords.click(c, geom.point(NEXT_BTN), settle=0.7)
         after = wait_stable(c)
-        if same(geom.portrait(before, 0, pad=0),
-                geom.portrait(after, 0, pad=0)) > 0.9:
+        if same_page(before, after, geom):
             if verbose:
                 print(f"  [panel] 翻不到第 {page} 页（已经到底了）", flush=True)
-            break
+            return False
     if verbose:
         print(f"  [panel] 已翻到第 {page} 页", flush=True)
+    return True
 
 
 def switch_to(c, geom: "PG.Geom", row: int, verbose: bool = True,
@@ -400,8 +441,8 @@ def switch_to(c, geom: "PG.Geom", row: int, verbose: bool = True,
             return False
         geom = geom2
 
-    if page is not None:
-        _goto_page(c, geom, page, verbose=verbose)
+    if page is not None and not _goto_page(c, geom, page, verbose=verbose):
+        return False
 
     xy = geom.point(CD.row_center(row))
     if verbose:
@@ -424,12 +465,17 @@ def switch_to(c, geom: "PG.Geom", row: int, verbose: bool = True,
 
     gone = 0
     town_hits = 0
+    notices = 0
     t0 = time.time()
     while time.time() - t0 < timeout:
         try:
             f = c.post_screencap().wait().get()
         except Exception:  # noqa: BLE001
             time.sleep(0.5)
+            continue
+        if notices < 3 and close_town_notice(c, f, verbose):
+            notices += 1
+            town_hits = 0
             continue
         if PG.locate(f) is None:
             gone += 1

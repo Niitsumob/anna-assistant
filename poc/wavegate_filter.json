@@ -42,9 +42,7 @@
     "SS固定D重铸零件：时装",
     "EX固定D重铸零件：装备"
   ],
-  "reject_rewards": [
-    "强化槽类型变更工具"
-  ],
+  "burn_mode": "priority",
   "color_priority": [
     "rainbow",
     "purple",

@@ -125,6 +125,8 @@ def merge(model, data, keys, directions):
             require(type(count) is int and 1 <= count <= MAX_CASTS, "步骤连按次数无效")
             if count > 1:
                 entry["casts"] = count
+            if "hold_seconds" in step:
+                entry["hold_seconds"] = number(step["hold_seconds"], 0.1, 10)
             if "dir" in step:
                 require(step["dir"] in directions, "技能方向无效")
                 entry["dir"] = step["dir"]

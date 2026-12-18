@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import time
 from ctypes import wintypes
 
@@ -262,12 +263,18 @@ def _send(vk: int, keyup: bool, with_scancode: bool = True) -> bool:
 
 def down(key, with_scancode: bool = True) -> bool:
     vk = _vk(key)
+    # 子进程被强制终止时 finally 不执行，父进程负责补松未释放的键。
+    if vk and os.environ.get("ANNA_TRACK_KEYS") == "1":
+        print(f"@anna-down {vk}", flush=True)
     return bool(vk) and _send(vk, False, with_scancode)
 
 
 def up(key, with_scancode: bool = True) -> bool:
     vk = _vk(key)
-    return bool(vk) and _send(vk, True, with_scancode)
+    ok = bool(vk) and _send(vk, True, with_scancode)
+    if ok and os.environ.get("ANNA_TRACK_KEYS") == "1":
+        print(f"@anna-up {vk}", flush=True)
+    return ok
 
 
 def tap(key, hold_ms: int = 30, with_scancode: bool = True) -> bool:

@@ -456,6 +456,18 @@ class StepDialog(QDialog):
         self.casts.button(2).clicked.connect(lambda: self.custom_count.setFocus(Qt.MouseFocusReason))
         self.casts.button(2).clicked.connect(self.custom_count.selectAll)
         layout.addWidget(self.custom_count)
+        duration = presets.hold_seconds(step)
+        self.press_mode = choices("每次按键 · 仅本步骤", ("点按", "长按"), int(bool(duration)))
+        self.hold = W.DoubleSpinBox()
+        self.hold.setAccessibleName("每次长按时长")
+        self.hold.setDecimals(2)
+        self.hold.setRange(0.1, 10)
+        self.hold.setSingleStep(0.1)
+        self.hold.setSuffix(" 秒 / 次")
+        self.hold.setValue(duration or 0.5)
+        self.hold.setVisible(bool(duration))
+        self.press_mode.button(1).toggled.connect(self.hold.setVisible)
+        layout.addWidget(self.hold)
         self.speed = None
         if key in COMMON:
             layout.addWidget(W.label("释放速度 · 固定快速档", FS_SMALL, C["text_muted"]))
@@ -484,6 +496,10 @@ class StepDialog(QDialog):
             step.pop("casts", None)
         else:
             step["casts"] = count
+        if self.press_mode.checkedId() == 1:
+            step["hold_seconds"] = self.hold.value()
+        else:
+            step.pop("hold_seconds", None)
         speed = self.speed.checkedId() if self.speed else -1
         if 0 <= speed < len(presets.SPEEDS):
             presets.assign(model.cfg, model.group_names(), [key], speed)
@@ -944,7 +960,7 @@ class SkillGroupEditor(_ModelView):
             i = (5 if "_legacy_delay" in step or key in self.cfg.get("_custom_delays", {})
                  else presets.speed_index(self.cfg, key))
             item = tile(key, images.get(key), i, f"{presets.delay(self.cfg, step):g}s", direction=step.get("dir"),
-                        casts=presets.casts(step))
+                        casts=presets.casts(step), hold=presets.hold_seconds(step))
             item.setData(Qt.UserRole, step)
             self.step_list.addItem(item)
 
@@ -966,6 +982,7 @@ class SkillGroupEditor(_ModelView):
             steps[row] = {**steps[row], "key": key}
             steps[row].pop("_legacy_delay", None)
             steps[row].pop("casts", None)
+            steps[row].pop("hold_seconds", None)
         else:
             steps.insert(row, {"key": key})
         group["steps"] = steps
@@ -1488,7 +1505,7 @@ class SkillOrderEditor(_ModelView):
             for step in _steps(self.cfg[name]):
                 key = step["key"]
                 preview.append(tile(key, images.get(key), None, size=28,
-                                    direction=step.get("dir"), casts=presets.casts(step)).icon())
+                                    direction=step.get("dir"), casts=presets.casts(step), hold=presets.hold_seconds(step)).icon())
             entries.append((name, preview))
         self.chooser.populate(entries)
 

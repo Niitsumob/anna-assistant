@@ -160,7 +160,7 @@ def claim_reward(ctrl, settle: float = 1.5, verbose: bool = True) -> bool:
     return True
 
 
-def claim_pending(ctrl, max_round: int = 6, verbose: bool = True) -> int:
+def claim_pending(ctrl, max_round: int = 6, verbose: bool = True, *, recover=False) -> int:
     """把地图上所有「挂了小宝箱的副本」的奖励都领掉。
 
     用户 2026-12-08 的关键规则：
@@ -170,7 +170,7 @@ def claim_pending(ctrl, max_round: int = 6, verbose: bool = True) -> int:
         看起来就像「进不去副本」
 
     先领当前已选中且按钮高亮的奖励，再按徽章定位其他节点。
-    没找到徽章时逐个选中检查按钮。只返回复查成功的次数。
+    仅进本失败时逐个选中检查按钮。只返回复查成功的次数。
     """
     done = 0
     for _ in range(max_round):
@@ -195,7 +195,9 @@ def claim_pending(ctrl, max_round: int = 6, verbose: bool = True) -> int:
                       f"点节点{target}", flush=True)
             click(ctrl, target, settle=1.4)
         elif not state["claimable"]:
-            # 宝箱一个都没认出来：兜底逐个点节点，看按钮高亮
+            if not recover or done:
+                break
+            # 开始战斗失败后才逐个排查隐藏宝箱。
             if verbose:
                 print("  [gate] 没找到宝箱标记，逐个点节点看「领取奖励」是否高亮",
                       flush=True)

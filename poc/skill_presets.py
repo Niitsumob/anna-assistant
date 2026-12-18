@@ -158,3 +158,8 @@ def forget_group(profile, name):
 def casts(step):
     value = step.get("casts", 1)
     return value if type(value) is int and 1 <= value <= MAX_CASTS else 1
+
+
+def hold_seconds(step):
+    seconds = step.get("hold_seconds", 0)
+    return seconds if type(seconds) in (int, float) and 0.1 <= seconds <= 10 else 0

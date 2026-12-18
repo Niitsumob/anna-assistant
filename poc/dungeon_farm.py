@@ -785,7 +785,7 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
             res.stop_reason = "entry_unconfirmed"
             res.notes.append("进不了副本")
             return res
-        if not gate.claim_pending(ctrl, verbose=verbose):
+        if not gate.claim_pending(ctrl, verbose=verbose, recover=True):
             res.stop_reason = "entry_unconfirmed"
             res.notes.append("仍在选图界面，取消战斗")
             return res

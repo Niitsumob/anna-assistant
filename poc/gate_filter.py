@@ -47,9 +47,6 @@ DEFAULT_CFG: dict = {
     "max_refresh": 10,
     "accept_colors": list(COLORS),
     "accept_rewards": [],
-    #: 黑名单：节点掉的东西**全是**这些的时候就不进（用户 2026-12-12：
-    #: 红色档那个「芯片更改装置」是垃圾，跳过它）
-    "reject_rewards": ["强化槽类型变更工具"],
     "color_priority": ["rainbow", "purple", "red", "yellow", "green", "blue"],
     "reward_priority": [],
 }
@@ -79,11 +76,11 @@ def normalize(cfg: dict | None) -> dict:
     out["accept_colors"] = [c for c in COLORS if c in picked]
 
     out["accept_rewards"] = _str_list(cfg.get("accept_rewards"))
-    # 黑名单：配置里没写这个键时用默认值（想清空就显式写 "reject_rewards": []）
-    if "reject_rewards" in cfg:
-        out["reject_rewards"] = _str_list(cfg.get("reject_rewards"))
-    else:
-        out["reject_rewards"] = list(DEFAULT_CFG["reject_rewards"])
+    # 旧版默认屏蔽的红门奖励也由界面勾选决定。
+    out["burn_mode"] = "quick" if cfg.get("burn_mode") == "quick" else "priority"
+    order = cfg.get("order_by_color")
+    if isinstance(order, dict):
+        out["order_by_color"] = {c: _str_list(order.get(c)) for c in COLORS}
 
     # 旧版开关沿用，剩余次数单独配置。
     out["burn_to_three"] = bool(cfg.get("burn_to_three", False))
@@ -144,9 +141,16 @@ def load_config(path: Path | str | None = None, create: bool = True) -> dict:
     except Exception:  # noqa: BLE001  坏文件：别抛，用默认值继续跑
         data = None
     cfg = normalize(data)
-    if data is None and create:
+    if create and (data is None or (isinstance(data, dict) and "reject_rewards" in data)):
         try:
-            save_config(cfg, path)
+            if data is None:
+                save_config(cfg, path)
+            else:
+                # 迁移只移除旧字段，保留不属于筛选器的额外配置。
+                data.pop("reject_rewards")
+                tmp = path.with_suffix(".migrating")
+                tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                tmp.replace(path)
         except Exception:  # noqa: BLE001  只读目录之类，写不了就算了
             pass
     return cfg
@@ -172,7 +176,9 @@ def describe(node: dict) -> str:
     color = COLOR_LABELS.get(node.get("color", "?"), node.get("color", "?"))
     rewards = node.get("rewards") or []
     tail = f" 奖励{rewards}" if rewards else ""
-    if node.get("rewards_known") is False:
+    if node.get("skipped"):
+        tail = " 已跳过"
+    elif node.get("rewards_known") is False:
         tail = " 奖励未读"
     sel = "（当前选中）" if node.get("selected") else ""
     return f"{color} ({node.get('x')},{node.get('y')}){tail}{sel}"
@@ -203,7 +209,6 @@ def filter_nodes(nodes, cfg: dict) -> tuple[list[dict], list[tuple[dict, str]]]:
     """按配置过滤，返回 (留下的, [(被刷掉的, 原因)])。"""
     accept_colors = set(cfg.get("accept_colors") or [])
     accept_rewards = cfg.get("accept_rewards") or []
-    reject_rewards = set(cfg.get("reject_rewards") or [])
     kept: list[dict] = []
     dropped: list[tuple[dict, str]] = []
     for nd in nodes or []:
@@ -213,17 +218,19 @@ def filter_nodes(nodes, cfg: dict) -> tuple[list[dict], list[tuple[dict, str]]]:
             dropped.append((nd, f"{label}色不在接受范围"))
             continue
         rewards = set(nd.get("rewards") or [])
-        # 黑名单优先：比如红色档里那个「芯片更改装置」是垃圾，看到就当没这个本
-        if reject_rewards and rewards and rewards <= reject_rewards:
-            dropped.append((nd, "奖励是黑名单里不要的"))
+        if nd.get("skipped"):
+            dropped.append((nd, "已有更优候选或该色没有勾选奖励"))
             continue
         if accept_rewards:
+            allowed = cfg.get("rewards_by_color", {}).get(color, accept_rewards)
+            if not allowed:
+                dropped.append((nd, "该门色没有勾选奖励"))
+                continue
             if not rewards:
                 # **认不出来就放行**（用户 2026-12-12：库里缺东西的时候，
                 # 认不出就不打会白白缺资源）。未知只记一笔，不影响进本。
                 kept.append(nd)
                 continue
-            allowed = cfg.get("rewards_by_color", {}).get(color, accept_rewards)
             hits = [r for r in allowed if r in rewards]
             if not hits:
                 dropped.append((nd, "奖励不在勾选范围内"))
@@ -232,13 +239,18 @@ def filter_nodes(nodes, cfg: dict) -> tuple[list[dict], list[tuple[dict, str]]]:
     return kept, dropped
 
 
+def _priority(cfg, color):
+    if "rewards_by_color" in cfg:
+        return cfg["rewards_by_color"].get(color, [])
+    return cfg.get("order_by_color", {}).get(color, cfg.get("reward_priority", []))
+
+
 def rank(nodes, cfg: dict) -> list[dict]:
     """按「颜色优先级 → 奖励优先级」排序（稳定排序，同分保持原顺序）。"""
     priority = cfg.get("color_priority") or list(COLORS)
-    reward_priority = cfg.get("reward_priority") or []
     return sorted(nodes, key=lambda nd: (
         _color_rank(nd.get("color", "?"), priority),
-        _reward_rank(nd, cfg.get("rewards_by_color", {}).get(nd.get("color"), reward_priority)),
+        _reward_rank(nd, _priority(cfg, nd.get("color"))),
     ))
 
 
@@ -270,7 +282,7 @@ def choose(nodes, cfg: dict | None = None, refreshes_used: int = 0) -> dict:
         prio = cfg.get("color_priority") or []
         reasons.append(f"颜色优先级第 {_color_rank(best.get('color'), prio) + 1}"
                        f"（{COLOR_LABELS.get(best.get('color'), best.get('color'))}）")
-        rewards = cfg.get("rewards_by_color", {}).get(best["color"], cfg.get("reward_priority", []))
+        rewards = _priority(cfg, best["color"])
         if rewards:
             rk = _reward_rank(best, rewards)
             if rk < len(rewards):
@@ -300,27 +312,84 @@ def choose(nodes, cfg: dict | None = None, refreshes_used: int = 0) -> dict:
 # ================================================================ 串流程
 
 
-def _scan_candidates(scan_fn, ctrl, cfg: dict, dry_run: bool):
-    """真扫时只读「值得读奖励」的节点，避免把地图上每个副本都点一遍。
+def fallback_config(cfg):
+    """保底沿用完整顺序，不刷新，不受正常模式勾选限制。"""
+    cfg = normalize(cfg)
+    if cfg["burn_mode"] == "quick":
+        return None
+    try:
+        tiers = json.loads((POC_DIR / "wavegate_rewards_by_color.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        tiers = {}
+    order = {}
+    for color in COLORS:
+        old = cfg.get("rewards_by_color", {}).get(color, cfg["reward_priority"])
+        names = cfg.get("order_by_color", {}).get(color) or old
+        order[color] = _str_list(names + [item["name"] for item in tiers.get(color, [])])
+    return normalize({"accept_colors": list(COLORS), "color_priority": cfg["color_priority"],
+                      "max_refresh": 0, "reward_priority": [], "order_by_color": order})
 
-    - `accept_rewards` 为空：奖励不参与筛选，**一个节点都不用点**（只看颜色）；
-    - 否则：只点颜色在接受范围内的节点（其它颜色连候选都不是）。
-    """
-    res = scan_fn(ctrl, dry_run=True)          # 先只读一帧，拿到颜色/选中态
-    nodes = res.get("nodes") or []
-    if dry_run or not res.get("ok"):
+
+def _scan_candidates(scan_fn, ctrl, cfg, dry_run, cache=None):
+    """按门色逐档查找。没有读取的节点不能当作「识别失败」放行。"""
+    import gate_scan as GS
+    if dry_run:
+        return scan_fn(ctrl, dry_run=True)
+    res = scan_fn(ctrl, dry_run=True, read_reward_icons=False)
+    if not res.get("ok"):
         return res
-    accept_rewards = cfg.get("accept_rewards") or []
-    if not accept_rewards:
-        return res                              # 只看颜色，不点
-    accept_colors = set(cfg.get("accept_colors") or [])
-    idxs = [i for i, nd in enumerate(nodes) if nd.get("color") in accept_colors]
-    if not idxs:
-        return res
-    # 真扫：只点这些候选节点读奖励（会沿用第一帧的颜色/选中态）
-    res2 = scan_fn(ctrl, dry_run=False, only_idxs=idxs)
-    if res2.get("ok"):
-        return res2
+    nodes = res["nodes"]
+    selected = next((nd for nd in nodes if nd.get("selected")), None)
+    for nd in nodes:
+        nd["skipped"] = True
+    # 仅复用同一角色、同一批次从正常筛选直接转保底时的结果。
+    # 选中时图标会放大，中心可能偏移几个像素。
+    sig = [(nd["color"], nd["x"], nd["y"]) for nd in nodes]
+    if cache is None:
+        cache = {}
+    old = cache.get("layout", [])
+    if len(old) != len(sig) or any(a != b or abs(x-u) > 8 or abs(y-v) > 8
+                                   for (a, x, y), (b, u, v) in zip(old, sig)):
+        cache.clear()
+        cache["layout"] = sig
+    keys = {(nd["x"], nd["y"]): key for nd, key in zip(nodes, cache["layout"])}
+    for color in cfg["color_priority"]:
+        if color not in cfg["accept_colors"]:
+            continue
+        allowed = cfg.get("rewards_by_color", {}).get(color, cfg["accept_rewards"])
+        if cfg["accept_rewards"] and not allowed:
+            continue
+        order = _priority(cfg, color)
+        batch = [n for n in nodes if n["color"] == color]
+        batch.sort(key=lambda n: n is not selected)
+        found = False
+        for nd in batch:
+            nd["skipped"] = False
+            if not order or (len(batch) == 1 and not cfg["accept_rewards"]):
+                return res
+            key = keys[nd["x"], nd["y"]]
+            if key not in cache:
+                if nd is not selected:
+                    GS.click_node(ctrl, nd)
+                    selected = nd
+                frame = GS.normalize(GS.grab(ctrl))
+                if frame is None or not GS.is_gate(frame):
+                    return {"ok": False, "reason": "读取奖励时选图界面消失"}
+                current = next((n for n in GS.find_nodes(frame) if n.get("selected")), None)
+                if current and (current["color"] != color or abs(current["x"] - nd["x"]) > 25
+                                or abs(current["y"] - nd["y"]) > 25):
+                    return {"ok": False, "reason": "所选节点与预期不符，暂停筛选"}
+                cache[key] = GS._node_reward_names(frame, GS.locate_reward_panel(frame), color=color)
+            nd["rewards"] = cache[key]
+            nd["rewards_known"] = True
+            for n in nodes:
+                n["selected"] = n is selected
+            if filter_nodes([nd], cfg)[0]:
+                found = True
+                if _reward_rank(nd, order) == 0:
+                    return res
+        if found:
+            break
     return res
 
 
@@ -359,8 +428,9 @@ def filter_gate(ctrl, cfg: dict | None = None, verbose: bool = True,
     info = {"reason": "", "refreshes": 0, "elapsed": 0.0, "history": history,
             "cfg": cfg}
 
+    cache = counter.pop("last_scan", {}) if counter is not None else {}
     for _round in range(max_rounds):
-        res = _scan_candidates(scan_fn, ctrl, cfg, dry_run)
+        res = _scan_candidates(scan_fn, ctrl, cfg, dry_run, cache)
         nodes = res.get("nodes") or []
         if not res.get("ok"):
             info["reason"] = res.get("reason") or "不在波动门选图界面"
@@ -380,7 +450,7 @@ def filter_gate(ctrl, cfg: dict | None = None, verbose: bool = True,
 
         if dec["action"] == "enter":
             node = dec["node"]
-            if not dry_run:
+            if not dry_run and not node.get("selected"):
                 GS.click_node(ctrl, node, settle=settle_node)
             info.update(reason=dec["reason"], node=node, refreshes=used,
                         elapsed=round(time.time() - t0, 2))
@@ -391,6 +461,7 @@ def filter_gate(ctrl, cfg: dict | None = None, verbose: bool = True,
                 info.update(reason="干跑：需要刷新，但没有真点", refreshes=used,
                             elapsed=round(time.time() - t0, 2))
                 return False, None, info
+            cache.clear()
             xy = GS.click_refresh(ctrl, settle=settle_refresh)
             if verbose:
                 print(f"  [gate] 已点刷新 @ {xy}（第 {used + 1} 次）", flush=True)
@@ -399,6 +470,8 @@ def filter_gate(ctrl, cfg: dict | None = None, verbose: bool = True,
                 counter["used"] = used
             continue
 
+        if counter is not None and dec.get("exhausted"):
+            counter["last_scan"] = cache
         info.update(reason=dec["reason"], refreshes=used, exhausted=dec.get("exhausted", False),
                     elapsed=round(time.time() - t0, 2))
         return False, None, info
@@ -528,7 +601,8 @@ def selftest(verbose: bool = True) -> int:
             raise AssertionError("干跑时不该截图")
 
     import gate_scan as GS
-    frame = GS._imread(WORKSPACE / "poc" / "out" / "gate_now.png")
+    sample = POC_DIR / "out" / "gate_now.png"
+    frame = GS._imread(sample) if sample.exists() else None
     if frame is not None:
         cfg = normalize({"accept_colors": ["yellow"], "max_refresh": 5})
         ok, node, info = filter_gate(

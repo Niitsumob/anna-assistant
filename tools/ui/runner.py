@@ -175,6 +175,7 @@ class QueueRunner(QThread):
         env["PYTHONUNBUFFERED"] = "1"
         if job.key == "farm":
             env["ANNA_REWARD_EVENTS"] = "1"
+            env["ANNA_TRACK_KEYS"] = "1"
         creationflags = 0
         if os.name == "nt":
             creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -203,10 +204,18 @@ class QueueRunner(QThread):
             return False
 
         self._proc = proc
+        held = set()
         assert proc.stdout is not None
         try:
             for raw in proc.stdout:
                 line = raw.rstrip("\r\n")
+                if job.key == "farm" and line.startswith("@anna-"):
+                    key_event = re.fullmatch(r"@anna-(down|up) ([0-9]{1,3})", line)
+                    if key_event:
+                        vk = int(key_event[2])
+                        if 0 < vk < 256:
+                            (held.add if key_event[1] == "down" else held.discard)(vk)
+                        continue
                 if job.key == "farm" and line.startswith("@anna-reward "):
                     try:
                         event = json.loads(line.partition(" ")[2])
@@ -226,6 +235,10 @@ class QueueRunner(QThread):
                 proc.kill()
                 proc.wait()
             self._proc = None
+            if held:
+                import keys
+                for vk in held:
+                    keys.up(vk)
 
         code = proc.returncode
         if code != 0 and not self._stop:

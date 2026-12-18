@@ -12,7 +12,7 @@ COLORS = ("#13ae73", "#488cf0", "#dca714", "#ee803e", "#e35167", "#88899e")
 LABELS = ("快速", "标准", "较慢", "慢速", "极慢", "原值")
 
 
-def tile(key, path, index, note="", size=38, direction=None, casts=1):
+def tile(key, path, index, note="", size=38, direction=None, casts=1, hold=0):
     item = QListWidgetItem()
     pm = QPixmap(size, size + 5)
     pm.fill(Qt.transparent)
@@ -40,6 +40,14 @@ def tile(key, path, index, note="", size=38, direction=None, casts=1):
         painter.setFont(font)
         painter.drawText(size - badge, 0, badge, 15, Qt.AlignCenter, f"×{casts}")
         note += f" · 连按 {casts} 次"
+    if hold:
+        painter.fillRect(0, size-13, size, 13, QColor("#184786"))
+        painter.setPen(Qt.white)
+        font = painter.font()
+        font.setPixelSize(10)
+        painter.setFont(font)
+        painter.drawText(0, size-13, size, 13, Qt.AlignCenter, f"{hold:g}s")
+        note += f" · 每次长按 {hold:g} 秒"
     painter.end()
     item.setIcon(QIcon(pm))
     item.setToolTip(f"{key} · {LABELS[index]} {note}" if index is not None else key)

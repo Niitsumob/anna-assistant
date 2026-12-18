@@ -28,7 +28,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, QRectF, Qt, Signal, QSize, QMimeData
 from PySide6.QtGui import (QColor, QIcon, QImage, QLinearGradient, QPainter,
                            QPen, QPixmap, QDrag)
-from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QLabel,
                                QHBoxLayout, QPushButton, QSpinBox, QLineEdit, QHeaderView,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
@@ -466,11 +466,35 @@ class GateFilterPanel(QWidget):
         row.addWidget(self.chk_burn)
         row.addWidget(W.label("未命中时打到剩", FS_SMALL, C["text_2"]))
         row.addWidget(self.sp_target)
-        hint = "刷新用尽仍未命中时，改打任意副本，剩余奖励次数达到目标就换号。关闭则直接换号。"
+        hint = "刷新用尽仍未命中时，不再刷新，剩余奖励次数达到目标就换号。关闭则直接换号。"
         self.chk_burn.setToolTip(hint)
         self.sp_target.setToolTip(hint)
         lay.addLayout(row)
+        mode = QHBoxLayout()
+        mode.addWidget(W.label("保底选图", FS_SMALL, C["text_2"]))
+        self.burn_mode = W.ComboBox()
+        self.burn_mode.addItem("按奖励优先级选择", "priority")
+        self.burn_mode.addItem("快速进入任意副本", "quick")
+        mode.addWidget(self.burn_mode, 1)
+        lay.addLayout(mode)
+        self.burn_hint = QLabel()
+        self.burn_hint.setWordWrap(True)
+        self.burn_hint.setStyleSheet("background:#FFF4DB;color:#894600;border:1px solid #F6D38C;"
+                                     "border-radius:6px;padding:7px;font-weight:600;")
+        lay.addWidget(self.burn_hint)
+        self.chk_burn.toggled.connect(self._update_burn)
+        self.burn_mode.currentIndexChanged.connect(self._update_burn)
+        self.burn_mode.currentIndexChanged.connect(lambda: self._touch())
         return card
+
+    def _update_burn(self):
+        enabled = self.chk_burn.isChecked()
+        self.burn_mode.setEnabled(enabled)
+        self.burn_hint.setVisible(enabled)
+        if self.burn_mode.currentData() == "priority":
+            self.burn_hint.setText("注意  ·  保底时，未勾选的门色和奖励也参与排序。先看门色，再看门内奖励，越靠上越优先。可拖动未勾选的奖励调整顺序。")
+        else:
+            self.burn_hint.setText("注意  ·  快速保底会进入任意副本，忽略勾选和优先级，不再刷新。")
 
     def _build_color_card(self) -> QWidget:
         card, lay = self._card("接受的节点颜色", "勾上的才会进")
@@ -846,7 +870,9 @@ class GateFilterPanel(QWidget):
         self.chk_burn.setChecked(bool(cfg.get("burn_to_three")))
         self.sp_target.setValue(cfg.get("burn_target", 3))
         self.sp_target.setEnabled(self.chk_burn.isChecked())
-        self._reject = cfg.get("reject_rewards", [])
+        self.burn_mode.setCurrentIndex(self.burn_mode.findData(cfg.get("burn_mode", "priority")))
+        self._update_burn()
+        self._full_order = cfg.get("order_by_color", {})
 
         accepted = set(cfg.get("accept_colors") or [])
         # 颜色档的勾选在树的顶层节点上（2026-12-12 把独立的颜色卡片并进来了）
@@ -882,7 +908,10 @@ class GateFilterPanel(QWidget):
                               if c in self._groups
                               and self._groups[c].checkState(0) == Qt.Checked],
             "rewards_by_color": selected,
-            "reject_rewards": self._reject,
+            "burn_mode": self.burn_mode.currentData(),
+            "order_by_color": {c: [group.child(i).data(0, Qt.UserRole)
+                                   for i in range(group.childCount())]
+                               for c, group in self._groups.items()},
             "burn_target": self.sp_target.value(),
             "color_priority": self._color_priority(),
             "reward_priority": self._reward_priority(),
@@ -928,7 +957,7 @@ class GateFilterPanel(QWidget):
                 self.tree.takeTopLevelItem(cur)
                 self.tree.insertTopLevelItem(idx, parent)
         for color in COLORS:
-            rorder = self._by_color.get(color, rewards)
+            rorder = self._full_order.get(color) or self._by_color.get(color, rewards)
             parent = self._groups.get(color)
             if parent is None or parent.childCount() == 0:
                 continue
@@ -1043,10 +1072,10 @@ class GateFilterPanel(QWidget):
         if lbl is None:       # 那个小标签在 2026-12-12 的精简里删掉了
             return
         if n:
-            text = f"已选 {n} 项 · 只接勾选门色中命中的奖励"
+            text = f"常规筛选 · 已选 {n} 项，只接勾选门色中命中的奖励"
             color = C["text_2"]
         else:
-            text = f"未勾奖励 = 不筛奖励（共 {len(self._items)} 个可选）"
+            text = f"常规筛选 · 未勾奖励时只看门色（共 {len(self._items)} 个可选）"
             color = C["text_muted"]
         lbl.setText(text)
         lbl.setStyleSheet(
@@ -1128,8 +1157,7 @@ def _selftest() -> int:  # pragma: no cover - 手动跑
     check("重新读回一致",
           cfg2["max_refresh"] == 3 and cfg2["accept_colors"] == ["red", "purple", "rainbow"]
           and len(cfg2["accept_rewards"]) == 2, cfg2)
-    check("黑名单默认带「强化槽类型变更工具」",
-          cfg2.get("reject_rewards") == ["强化槽类型变更工具"], cfg2)
+    check("无隐藏奖励黑名单", "reject_rewards" not in cfg2, cfg2)
     # 恢复默认
     other._on_reset()
     check("恢复默认后 6 色全接受", len(other.config()["accept_colors"]) == 6)

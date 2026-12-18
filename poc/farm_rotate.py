@@ -15,8 +15,7 @@
          还有次数                     → 刷一趟
     3. 直到刷满 --characters 个角色，或者面板里没有可切的角色
 
-    --only / --skip 只作用于「挑下一个角色」：当前已经站在副本里的这个角色
-    不受限制（人都已经进去了），从它往后挑才过滤。
+    --only / --skip 对当前角色和后续角色都生效。
 
 为什么「角色」要在城镇认：
     副本状态面板**只能在城镇打开**（选图界面上点那个图标没反应，实测）。
@@ -116,6 +115,38 @@ def pick_allowed(name: str | None, only: list[str], skip: list[str]) -> bool:
     return not only or name in only
 
 
+def align_used(rows, used, current_id):
+    """游戏把刚登录的角色移到首行，之前排在它前面的号顺延一格。"""
+    positions = [(r.get("page", 1), r["row"]) for r in rows]
+    current = next((r for r in rows if r["current"]), None)
+    if not current or current["name"] != current_id[2] or current_id[:2] not in positions:
+        return None
+    old = positions.index(current_id[:2])
+    new = positions.index((current.get("page", 1), current["row"]))
+    if old == new:
+        return used
+    if new != 0:
+        return None
+    moved = dict(zip(positions[:old], positions[1:old+1]))
+    moved[current_id[:2]] = positions[0]
+    return {(*moved.get((p, r), (p, r)), name) for p, r, name in used}
+
+
+def next_role(rows, used, only, skip, limit):
+    """按面板顺序选择。used 仅记录实际参与的页面、行和角色。"""
+    from collections import Counter
+    counts = Counter(name for _, _, name in used)
+    for row in rows:
+        name = row["name"]
+        if (row["current"] or not row["attempts"] or row.get("blocked")
+                or not pick_allowed(name, only, skip)
+                or (row.get("page", 1), row["row"], name) in used
+                or (limit and counts[name] >= limit)):
+            continue
+        return row
+    return None
+
+
 def use_skills_for(name: str | None, verbose: bool = True) -> str:
     """未识别或未配置时也清掉上一个角色的选择。"""
     path = SKILLS_DIR / f"{name}.json" if name in SG.CLASS_BY_NAME else None
@@ -171,7 +202,7 @@ def _reward_event(kind, **data):
 
 def burn_attempts(c, target: int = 3, fight_seconds: float = 200.0,
                   max_runs: int = 6, verbose: bool = True, run_one=None) -> int | None:
-    """随便打几把，把「奖励可获得次数」耗到 <= target。
+    """按保底策略把「奖励可获得次数」耗到 <= target。
 
     为什么（用户 2026-12-12）：波动门每天恢复 3 次、上限 6。次数还剩 4~6 的时候
     换号会白白亏掉这几次，所以刷不到满意的副本时，先把次数打下去再换号。
@@ -197,10 +228,10 @@ def burn_attempts(c, target: int = 3, fight_seconds: float = 200.0,
                 print(f"  奖励次数已降到 {cur}，不用再打了", flush=True)
             return runs
         if verbose:
-            print(f"  奖励次数 {cur} > {target}，随便打一把（第 {runs + 1} 把）",
+            print(f"  奖励次数 {cur} > {target}，保底选图（第 {runs + 1} 把）",
                   flush=True)
         r = run_one() if run_one else F.run_once(c, fight_seconds)     # 不带筛选：哪个本都能进
-        if r.stop_reason in ("revive_failed", "entry_unconfirmed"):
+        if r.stop_reason in ("revive_failed", "entry_unconfirmed", "filter_error", "claim_pending") or not r.ok:
             return None
         runs += 1
         if verbose:
@@ -278,6 +309,7 @@ def training(fg, role, seconds):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--per-role-limit", type=int, default=0, choices=range(31), metavar="0..30")
     ap.add_argument("--characters", type=int, default=1, help="最多刷几个角色")
     ap.add_argument("--fight-seconds", type=float, default=200)
     ap.add_argument("--dry-run", action="store_true", help="只看会怎么做，不真刷")
@@ -329,7 +361,7 @@ def main() -> int:
     except Exception:  # noqa: BLE001
         pass
 
-    done_chars = 0
+    switches = 0
     total_ok = 0
     run_no = 0
     #: **按面板行号**记录已经打过的角色，不是按名字 ——
@@ -347,10 +379,13 @@ def main() -> int:
             print("回不到城镇，停")
             return 1
         cur_row, cur_name, rows, geom = identify_current(c)
-        if cur_name and cur_row is not None:
-            cur_page = next((rr["page"] for rr in rows
-                             if rr.get("current")), 1)
-            used.add((cur_page, cur_row, cur_name))
+        current = next((row for row in rows if row["current"]), None)
+        if current is None or not cur_name:
+            print("[中止] 无法确认当前角色", flush=True)
+            return 1
+        current_id = (current.get("page", 1), cur_row, cur_name)
+        skip_current = (not current["attempts"] or current.get("blocked")
+                        or not pick_allowed(cur_name, only, skip))
         use_skills_for(cur_name)
 
         # 波动门筛选：挑本、刷新、优先级都在这里（配置在 poc/wavegate_filter.json）
@@ -363,7 +398,7 @@ def main() -> int:
             nonlocal run_no
             run_no += 1
             role = cur_name or "未识别"
-            identity = {"role": role, "slot": done_chars + 1, "run": run_no}
+            identity = {"role": role, "slot": len(used), "run": run_no}
             _reward_event("start", **identity)
             claims = []
 
@@ -386,128 +421,83 @@ def main() -> int:
             return result
 
         abort_reason = ""
-        while done_chars < args.characters:
-            if not F.enter_wavegate(c, verbose=True):
-                abort_reason = "进不了波动门（选图界面走不到）"
-                print(f"\n[中止] {abort_reason}", flush=True)
-                break
+        while True:
+            if not skip_current:
+                if not F.enter_wavegate(c, verbose=True):
+                    abort_reason = "进不了波动门（选图界面走不到）"
+                    break
+                frame = c.post_screencap().wait().get()
+                skip_current = gate.is_gate(frame) and gate.no_attempts_left(frame)
 
-            frame = c.post_screencap().wait().get()
-            if gate.is_gate(frame) and gate.no_attempts_left(frame):
-                print("\n本角色次数已用完，准备切换角色", flush=True)
+            if skip_current:
                 if not back_to_town(c):
                     abort_reason = "换角色前回不到城镇"
-                    print(f"\n[中止] {abort_reason}", flush=True)
                     break
-                # 保持面板开着：后面马上要在面板里点行切角色
-                cur_row, cur_name, rows, geom = identify_current(c, keep_open=True)
+                if len(used) >= args.characters:
+                    break
+                _, _, rows, geom = identify_current(c, keep_open=True)
                 if geom is None:
-                    abort_reason = "切号时读取副本状态面板失败，未能检查候选角色"
-                    print(f"\n[中止] {abort_reason}", flush=True)
+                    abort_reason = "切号时读取副本状态面板失败"
                     break
-                nxt = None
-                for r in rows:
-                    if r["current"] or not r["attempts"] or not r["name"]:
-                        continue
-                    if (r.get("page", 1), r["row"], r["name"]) in used:
-                        continue
-                    # 「勘探中 / 露西申请中 / 解雇审核中」这类状态进不了副本（用户 2026-12-11）
-                    if r.get("blocked"):
-                        print(f"  跳过 {r['name']}（面板状态是"
-                              f"{'红字' if r['blocked'] == 'red' else '橙字'}，进不了副本）",
-                              flush=True)
-                        continue
-                    # 界面勾掉的角色（--skip）和没勾的（--only 之外）都不切。
-                    # 当前角色（r["current"]）不受限制 —— 它已经站在副本里了。
-                    if not pick_allowed(r["name"], only, skip):
-                        print(f"  跳过 {r['name']}（不在这次的轮换名单里）", flush=True)
-                        continue
-                    nxt = r
+                aligned = align_used(rows, used, current_id)
+                if aligned is None:
+                    PR.close_panel(c, geom)
+                    abort_reason = "面板当前角色或位置与预期不符，暂停轮换"
                     break
+                used = aligned
+                nxt = next_role(rows, used, only, skip, args.per_role_limit)
                 if nxt is None:
-                    abort_reason = "面板里没有可切换的角色了（可能都被跳过名单过滤掉）"
-                    print(f"\n[中止] {abort_reason}", flush=True)
+                    print("没有更多符合条件的角色，结束轮换", flush=True)
+                    KB.tap("ESC")
                     break
-                print(f"  切到第 {nxt['row'] + 1} 行：{nxt['name']}", flush=True)
-                if not PR.switch_to(c, geom, nxt["row"],
-                                    page=nxt.get("page", 1)):
+                current_id = (nxt.get("page", 1), nxt["row"], nxt["name"])
+                if not PR.switch_to(c, geom, current_id[1], page=current_id[0]):
                     abort_reason = f"切换到「{nxt['name']}」失败"
-                    print(f"\n[中止] {abort_reason}", flush=True)
                     break
-                done_chars += 1
-                used.add((nxt.get("page", 1), nxt["row"], nxt["name"]))
-                refresh_counter["used"] = 0        # 换角色 → 刷新额度重置
+                switches += 1
+                refresh_counter = {"used": 0}
                 cur_name = nxt["name"]
                 use_skills_for(cur_name)
+                skip_current = False
                 continue
 
-            # 还有次数：刷一趟
-            print(f"\n########## 角色 {cur_name or '(未识别)'} 第 {done_chars + 1} 段 ##########",
-                  flush=True)
+            used.add(current_id)
+            print(f"\n########## 角色 {cur_name} 第 {len(used)} 段 ##########", flush=True)
             if not SG.load_config().get("loop", {}).get("attack_cycle"):
-                abort_reason = f"{cur_name or '未识别角色'} 未配置输出循环，请先在技能组中设置"
-                print(f"[中止] {abort_reason}", flush=True)
+                abort_reason = f"{cur_name} 未配置输出循环，请先在技能组中设置"
                 break
             r = run_one(filter_cfg=fcfg, refresh_counter=refresh_counter)
-
             if r.stop_reason in ("revive_failed", "entry_unconfirmed"):
                 abort_reason = "未确认复活或副本状态，暂停回城和切号"
                 break
             if r.stop_reason == "claim_pending":
                 abort_reason = "宝箱仍未领取，请检查选图界面和领奖日志"
                 break
-
             if r.stop_reason == "filter_error":
                 abort_reason = "无法确认筛选结果，未额外消耗奖励次数"
                 break
             if r.filter_failed:
-                # 筛选把刷新次数用完了也没挑到满意的：
-                # 开了「耗次数」就打到指定剩余次数再换号，否则直接换号
                 if fcfg.get("burn_to_three"):
-                    if burn_attempts(c, target=fcfg["burn_target"],
-                                     fight_seconds=args.fight_seconds, verbose=True,
-                                     run_one=run_one) is None:
-                        abort_reason = "未确认复活或副本状态，暂停回城和切号"
+                    fallback = GF.fallback_config(fcfg)
+                    print("[保底] " + ("按完整优先级选取，包含未勾选项" if fallback else "快速进入任意副本"), flush=True)
+                    extra = burn_attempts(c, target=fcfg["burn_target"],
+                                          fight_seconds=args.fight_seconds,
+                                          run_one=lambda: run_one(filter_cfg=fallback,
+                                                                  refresh_counter=refresh_counter))
+                    if extra is None:
+                        abort_reason = "保底选图或战斗状态异常，暂停后续操作"
                         break
-                print("\n筛选用尽，准备换角色", flush=True)
-                if not back_to_town(c):
-                    abort_reason = "换角色前回不到城镇"
-                    print(f"\n[中止] {abort_reason}", flush=True)
-                    break
-                cur_row, cur_name, rows, geom = identify_current(c, keep_open=True)
-                if geom is None:
-                    abort_reason = "切号时读取副本状态面板失败，未能检查候选角色"
-                    print(f"\n[中止] {abort_reason}", flush=True)
-                    break
-                nxt = next((r2 for r2 in rows
-                            if not r2["current"] and r2["attempts"] and r2["name"]
-                            and (r2.get("page", 1), r2["row"], r2["name"]) not in used
-                            and not r2.get("blocked")
-                            and pick_allowed(r2["name"], only, skip)), None)
-                if nxt is None:
-                    abort_reason = "没有可切换的角色了"
-                    print(f"\n[中止] {abort_reason}", flush=True)
-                    break
-                if not PR.switch_to(c, geom, nxt["row"],
-                                    page=nxt.get("page", 1)):
-                    abort_reason = f"切换到「{nxt['name']}」失败"
-                    print(f"\n[中止] {abort_reason}", flush=True)
-                    break
-                done_chars += 1
-                used.add((nxt.get("page", 1), nxt["row"], nxt["name"]))
-                refresh_counter["used"] = 0        # 换角色 → 刷新额度重置
-                cur_name = nxt["name"]
-                use_skills_for(cur_name)
+                    total_ok += extra
+                skip_current = True
                 continue
-
-            total_ok += 1 if r.ok else 0
+            total_ok += int(r.ok)
             time.sleep(1.5)
 
-    print(f"\n=== 结束：成功 {total_ok} 趟，切换过 {done_chars} 次角色 ===")
+    print(f"\n=== 结束：成功 {total_ok} 趟，切换过 {switches} 次角色 ===")
     if abort_reason:
         print(f"=== 中止原因：{abort_reason} ===")
     else:
-        print("=== 正常完成（达到设定的角色数）===")
+        print("=== 正常完成===")
     return 0 if not abort_reason else 1
 
 

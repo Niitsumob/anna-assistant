@@ -429,6 +429,24 @@ class GroupRunner:
             return step_key
         return self.bar.resolve(step_key) if self.bar and step_key else None
 
+    def _hold(self, key, seconds):
+        if not KB.down(key):
+            return False
+        try:
+            if self.verbose:
+                print(f"  [长按] {key} {seconds:g} 秒", flush=True)
+            end = time.monotonic() + seconds
+            if self.before_key is None:
+                time.sleep(seconds)
+            else:
+                while (left := end - time.monotonic()) > 0:
+                    time.sleep(min(left, 0.12))
+                    if left > 0.12:
+                        self.before_key()
+        finally:
+            released = KB.up(key)
+        return released
+
     def _press(self, step, gap):
         key = step["key"]
         # 旧式纯按键没有图标身份，保持原有直发方式。
@@ -442,7 +460,9 @@ class GroupRunner:
                 break
             if self.before_key:
                 self.before_key()
-            if KB.tap(resolved):
+            duration = presets.hold_seconds(step)
+            sent = self._hold(resolved, duration) if duration else KB.tap(resolved)
+            if sent:
                 self.sent.append(resolved)
                 if tracked and self.bar.slots[key] not in self.bar.guards:
                     self.bar.guards[self.bar.slots[key]] = CastGuard(time.monotonic())

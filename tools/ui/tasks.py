@@ -98,6 +98,7 @@ def _wavegate_args(v: dict) -> list[str]:
     from . import characters as CH
 
     args = ["--characters", str(int(v.get("characters", 2) or 2)),
+            "--per-role-limit", str(int(v.get("per_role_limit", 0) or 0)),
             "--fight-seconds", str(int(v.get("fight_seconds", 200) or 200))]
     skip = CH.skip_list(v.get("skip"))
     if skip:
@@ -114,7 +115,9 @@ def _wavegate_summary(v: dict) -> str:
     if v.get("dry_run"):
         return _muted("训练场 · 仅测试当前编辑角色的技能循环")
     tail = f"跳过 {skip} 个角色" if skip else "全部角色可进入"
-    return _muted(f"{int(v.get('characters', 2) or 2)} 个角色轮换 · {tail}")
+    limit = int(v.get("per_role_limit", 0) or 0)
+    cap = f"同角色最多 {limit} 个 · " if limit else ""
+    return _muted(f"{int(v.get('characters', 2) or 2)} 个角色轮换 · {cap}{tail}")
 
 
 TASKS: dict[str, TaskSpec] = {}
@@ -173,6 +176,8 @@ _add(TaskSpec(
     options=[
         Opt("characters", "轮换角色数", "int", 2, 1, 30, 1, "个",
             hint="达到该数量后停止轮换"),
+        Opt("per_role_limit", "同角色上限", "int", 0, 0, 30, 1, "个",
+            hint="0 不限制。同名角色按面板顺序参与，当前角色也计入上限"),
         Opt("fight_seconds", "单局时长上限", "int", 200, 30, 900, 10, "秒",
             hint="超时则放弃本局"),
         Opt("dry_run", "训练场实测", "bool", False,
