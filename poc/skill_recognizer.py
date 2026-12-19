@@ -259,9 +259,9 @@ def _score_one(tile: np.ndarray, templates) -> tuple[str, float]:
 @lru_cache(maxsize=1)
 def _common_templates():
     """只取中央图案，避开宠物绿框、上方键名、右下 P 标记和药水数量。"""
-    from role_skills import COMMON, PETS
+    from role_skills import PETS, POTIONS
     templates = []
-    for name, path in COMMON.items():
+    for name, path in {**PETS, **POTIONS}.items():
         if not path.is_file():
             continue
         source = _to_bgr(_imread(str(path)))

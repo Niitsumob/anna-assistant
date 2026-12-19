@@ -7,7 +7,7 @@ from . import widgets as W
 from .skill_names import skill_name
 from .theme import C, FS_SMALL
 import skill_presets as presets
-from role_skills import CLASS_BY_NAME, COMMON, icons
+from role_skills import CLASS_BY_NAME, COMMON, CURRENT_PET, PETS, icons
 
 COLORS = ("#13ae73", "#488cf0", "#dca714", "#ee803e", "#e35167", "#88899e")
 LABELS = ("快速", "标准", "较慢", "慢速", "极慢", "原值")
@@ -18,7 +18,11 @@ def tile(key, path, index, note="", size=38, direction=None, casts=1, hold=0):
     pm = QPixmap(size, size + 5)
     pm.fill(Qt.transparent)
     painter = QPainter(pm)
-    if path:
+    if key == CURRENT_PET:
+        half = size // 2
+        for i, icon in enumerate(list(PETS.values())[:4]):
+            painter.drawPixmap((i % 2)*half, (i // 2)*half, half, half, QPixmap(str(icon)))
+    elif path:
         painter.drawPixmap(0, 0, size, size, QPixmap(str(path)))
     else:
         painter.fillRect(0, 0, size, size, QColor("#344256"))
@@ -52,7 +56,16 @@ def tile(key, path, index, note="", size=38, direction=None, casts=1, hold=0):
     painter.end()
     item.setIcon(QIcon(pm))
     name = skill_name(key)
-    item.setToolTip(f"{name} · {LABELS[index]} {note}" if index is not None else name)
+    if key == CURRENT_PET or key in PETS:
+        name = f"当前宠物 · 自动匹配已收录的 {len(PETS)} 种图标"
+    tip = f"{name} · {LABELS[index]} {note}" if index is not None else name
+    if key == CURRENT_PET or key in PETS:
+        previews = [f'<img src="{p.resolve().as_uri()}" width="32" height="32">'
+                    for p in PETS.values() if p.is_file()]
+        gallery = "<br>".join(" ".join(previews[i:i+5]) for i in range(0, len(previews), 5))
+        tip = (f"<b>{tip}</b><br>只需添加一次，换号后无需重设。<br>"
+               f"{gallery}<br>未识别到已收录的宠物时会跳过。")
+    item.setToolTip(tip)
     item.setData(Qt.AccessibleTextRole, name)
     item.setSizeHint(QSize(size + 10, size + 14))
     item.setData(Qt.UserRole, key)

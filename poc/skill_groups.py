@@ -32,7 +32,7 @@ from pathlib import Path
 
 import keys as KB
 import skill_presets as presets
-from role_skills import CLASS_BY_NAME, usable_icons
+from role_skills import CLASS_BY_NAME, usable_icons, CURRENT_PET, PETS
 
 CONFIG: Path | None = None
 
@@ -178,12 +178,21 @@ class SkillBar:
                     name = item["name"]
                     if name and item["score"] > found.get(name, (0,))[0]:
                         found[name] = (item["score"], (row, item["col"]))
+            # 每场重新定位。旧预设优先用同名图标，缺失时共用当前宠物的格子和冷却。
+            pet_slots = sorted((v for k, v in found.items() if k in PETS and v[0] >= .60),
+                               reverse=True)
             occupied = set(self.slots.values())
             for name, (score, slot) in found.items():
                 if name in self.slots or slot in occupied or score < 0.60:
                     continue
                 self.slots[name] = slot
                 self.base[slot] = max(1, values[slot[0]][slot[1]])
+            if pet_slots and CURRENT_PET not in self.slots:
+                slot = pet_slots[0][1]
+                if any(self.slots.get(k) == slot for k in PETS):
+                    self.slots[CURRENT_PET] = slot
+                    for alias in PETS:
+                        self.slots.setdefault(alias, slot)
         for slot, baseline in self.base.items():
             row, col = slot
             if self.code == "KNIVES" and slot == self.slots.get(sr.ECHO):

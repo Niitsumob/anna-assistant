@@ -16,7 +16,7 @@ import skill_recognizer as sr
 import skill_groups as sg
 import skill_presets as presets
 import hud_probe
-from role_skills import COMMON, PETS, POTIONS, CLASS_BY_NAME, usable_icons
+from role_skills import COMMON, PETS, POTIONS, CLASS_BY_NAME, usable_icons, CURRENT_PET, CAPSULE
 from tools.ui import skills, preset_io
 
 
@@ -49,27 +49,44 @@ class CommonIcons(unittest.TestCase):
             self.assertEqual([c.args[0] for c in tap.call_args_list], sr.TOP_KEYS[:2] + sr.BOT_KEYS[9:12])
             self.assertEqual([c.args[0] for c in wait.call_args_list], [.17]*5)
 
+    def test_pet_per_dungeon_and_capsule(self):
+        for name, col in [("宠物·GOMORY", 10), ("宠物·ZeroTwo", 7), (CAPSULE, 11)]:
+            frame = np.zeros((720, 1280, 3), np.uint8)
+            img = sr._to_bgr(sr._imread(str(COMMON[name])))
+            sr.crop_slot(frame, col, False)[:] = cv2.resize(img, (40, 40))
+            bar = sg.SkillBar(lambda: frame, "WITCH")
+            with patch.object(hud_probe, "hud_present", return_value=.4):
+                expected = sr.slot_key(col, False)
+                for alias in (CURRENT_PET, "宠物·ZeroTwo", "宠物·迷你红心女王"):
+                    self.assertEqual(bar.resolve(alias, ready=True), expected if name in PETS else None)
+                self.assertEqual(bar.resolve(CAPSULE, ready=True), expected if name == CAPSULE else None)
+                bar.guards[("bottom", col)] = sg.CastGuard(sg.time.monotonic())
+                self.assertIsNone(bar.resolve(CURRENT_PET, ready=True))
+
     def test_catalog_and_share(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "塞特.json"
             p.write_text(json.dumps({"combo":{"steps":["A"]}}), encoding="utf8")
             model = skills.SkillModel(p)
             e = skills.SkillGroupEditor(model)
-            self.assertEqual((e.pets.count(), e.potions.count()), (len(PETS), len(POTIONS)))
+            self.assertEqual((e.pets.count(), e.potions.count()), (1, len(POTIONS)))
+            hint = e.pets.item(0).toolTip()
+            self.assertIn("只需添加一次", hint)
+            self.assertEqual(hint.count("<img "), len(PETS))
             for grid in (e.pets, e.potions):
                 e.catalog.setCurrentIndex(1)
                 grid.itemClicked.emit(grid.item(0))
                 self.assertEqual(e.catalog.currentIndex(), 1)
             data = e._candidate(preset_io.export_data(model))
             self.assertEqual([st["key"] for st in data["combo"]["steps"]],
-                             ["A", next(iter(PETS)), next(iter(POTIONS))])
+                             ["A", CURRENT_PET, next(iter(POTIONS))])
             self.assertTrue(model.save())
             self.assertEqual(sg.validate(p), [])
             for code in CLASS_BY_NAME.values():
                 self.assertTrue(set(COMMON) <= set(usable_icons(code)))
             for name, path in COMMON.items():
                 img = cv2.resize(sr._to_bgr(sr._imread(str(path))), (40,40))
-                self.assertEqual(sr.match_common(img)[0], name)
+                self.assertEqual(sr.match_common(img)[0], "宠物·ZeroTwo" if name == CURRENT_PET else name)
                 st = {"key": name, "_legacy_delay": 2}
                 self.assertEqual(presets.delay(model.cfg, st), model.cfg["_seconds"][0])
                 self.assertIsNone(skills.StepDialog(e, st, character="塞特", cfg=model.cfg).speed)

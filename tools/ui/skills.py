@@ -27,7 +27,7 @@ import skill_presets as presets
 from .skill_tiles import Tiles, SpeedBoard, tile
 from PySide6.QtWidgets import QTabWidget, QButtonGroup, QSlider, QSizePolicy
 from .skill_tiles import LABELS, CAST_LABELS, CHOICE_STYLE
-from role_skills import CLASS_BY_NAME, icons, usable_icons, COMMON, PETS, POTIONS  # noqa: E402
+from role_skills import CLASS_BY_NAME, icons, usable_icons, COMMON, PETS, POTIONS, CURRENT_PET  # noqa: E402
 
 SKILLS_DIR = user_root() / "poc" / "skills"
 
@@ -840,7 +840,8 @@ class SkillGroupEditor(_ModelView):
         rows.setSpacing(4)
         self.pets = Tiles("library", 48)
         self.potions = Tiles("library", 48)
-        for label, grid in (("宠物技能", self.pets), ("药水", self.potions)):
+        pet_hint = f"当前宠物 · 只需添加一次，进本自动匹配已收录的 {len(PETS)} 种图标"
+        for label, grid in ((pet_hint, self.pets), ("药水", self.potions)):
             rows.addWidget(W.label(label, FS_SMALL, C["text_2"], bold=True))
             grid.setFixedHeight(74)
             rows.addWidget(grid)
@@ -960,11 +961,13 @@ class SkillGroupEditor(_ModelView):
         images = usable_icons(CLASS_BY_NAME.get(self.model.path.stem, ""))
         self.catalog.setEnabled(bool(self.current))
         for key, path in images.items():
+            if key in PETS:
+                continue
             i = presets.speed_index(self.cfg, key)
             if key in self.cfg.get("_custom_delays", {}):
                 i = 5
             seconds = presets.delay(self.cfg, {"key": key})
-            grid = self.pets if key in PETS else self.potions if key in POTIONS else self.library
+            grid = self.pets if key == CURRENT_PET else self.potions if key in POTIONS else self.library
             grid.addItem(tile(key, path, i, f"{seconds:g}s", size=grid.iconSize().width()))
         if not self.current:
             return

@@ -13,17 +13,25 @@ ASSETS = Path(__file__).resolve().parent / "assets"
 
 
 # 所有职业共用同一份原图，药水以资源编号区分，避免猜测具体效果。
+CURRENT_PET = "宠物·当前宠物"
 PETS = {
     "宠物·迷你红心女王": ASSETS / "pet_skills/HQ_ICON_SKILL_PET_MINI_REDQUEEN_ACTIVE.PNG",
     "宠物·格莫瑞": ASSETS / "pet_skills/HQ_ICON_SKILL_PET_ADULT_GREMORY_ACTIVE.PNG",
     "宠物·ZeroTwo": ASSETS / "pet_skills/HQ_ICON_SKILL_PET_ZEROTWO_ACTIVE.PNG",
 }
+# 保留旧预设的三个标识。新增的主动技模板只需放入专用目录。
+for path in sorted((ASSETS / "pet_skills").glob("HQ_ICON_SKILL_PET_*_ACTIVE.PNG")):
+    if path not in PETS.values():
+        PETS["宠物·" + path.stem.removeprefix("HQ_ICON_SKILL_PET_").removesuffix("_ACTIVE")] = path
 POTIONS = {
     f"药水·{label} {number}": ASSETS / f"potions/HQ_{number}_CONSUMABLE.PNG"
     for number, label in ((140041, "金色"), (140102, "绿色"), (140122, "金色星光"),
                           (140123, "绿色星光"), (140129, "紫色"))
 }
-COMMON = {**PETS, **POTIONS}
+# 500011 与 501060 的原图逐字节相同，技能栏无法区分。
+CAPSULE = "药水·紫色胶囊"
+POTIONS[CAPSULE] = ASSETS / "potions/HQ_500011_CASH_ITEM.PNG"
+COMMON = {**PETS, **POTIONS, CURRENT_PET: PETS["宠物·ZeroTwo"]}
 
 # 旧版增量更新会保留磁盘上的旧图。按技能标识筛选，让选择器和识别器使用同一份列表。
 _SHARED = {"强制打断", "紧急闪避", "超能爆发"}
