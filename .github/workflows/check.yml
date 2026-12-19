@@ -1,0 +1,39 @@
+name: check
+
+on:
+  push:
+    branches:
+      - "**"
+    paths:
+      - ".github/workflows/check.yml"
+      - "closers-maa/**"
+      - "tools/**"
+  pull_request:
+    branches:
+      - "**"
+    paths:
+      - ".github/workflows/check.yml"
+      - "closers-maa/**"
+      - "tools/**"
+  workflow_dispatch:
+
+jobs:
+  resource:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r closers-maa/requirements.txt -r tools/requirements.txt
+
+      - name: Validate pipelines, templates, interface.json and agent registry
+        run: python tools/validate_pipeline.py
+
+      - name: Run agent unit tests
+        run: python -m pytest closers-maa/tests/agent -v

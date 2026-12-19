@@ -1,79 +1,506 @@
 {
     "Daily_Mail": {
-        "recognition": "DirectHit",
-        "action": "Custom",
-        "custom_action": "EnvCheck",
-        "custom_action_param": {"base_width": 1280, "base_height": 720},
-        "next": ["Daily_Mail_Run"],
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "EnvCheck",
+                "custom_action_param": {
+                    "base_width": 1280,
+                    "base_height": 720
+                }
+            }
+        },
+        "next": ["Daily_Mail_ToTown"],
         "on_error": ["Fatal_Stop"],
-        "pre_delay": 0,
-        "post_delay": 0,
         "max_hit": 1,
         "focus": "邮件：环境自检"
     },
-    "Daily_Mail_Run": {
-        "recognition": "DirectHit",
-        "action": "Custom",
-        "custom_action": "MailTask",
-        "custom_action_param": {"do_receive": true},
-        "next": ["Scene_Town"],
-        "on_error": ["[JumpBack]Goto_Town"],
-        "pre_delay": 0,
-        "post_delay": 500,
-        "max_hit": 1,
-        "timeout": 90000,
-        "focus": "邮件：ESC→第2页→邮件→全选→选择接收→关闭"
+    "Daily_Mail_ToTown": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "next": [
+            "Daily_Mail_AlreadyOpen",
+            "Daily_Mail_QuickMenuReady",
+            "Daily_Mail_OpenQuickMenu",
+            "[JumpBack]Popup_TownNotice",
+            "[JumpBack]Goto_Town_WaitLoading"
+        ],
+        "timeout": 45000,
+        "on_error": ["Fatal_Stop"],
+        "focus": "邮件：纯后台鼠标流程（已开邮箱 / 已开快捷菜单 / 点右下角「菜单」）"
+    },
+    "Daily_Mail_AlreadyOpen": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_Mail"]
+            }
+        },
+        "next": [
+            "Daily_Mail_CheckAll",
+            "Daily_Mail_Receive"
+        ],
+        "focus": "邮件：邮箱已打开，直接勾选接收"
+    },
+    "Daily_Mail_QuickMenuReady": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_QuickMenu"]
+            }
+        },
+        "next": ["Daily_Mail_FindIcon"],
+        "focus": "邮件：快捷菜单已打开，直接定位邮件图标"
+    },
+    "Daily_Mail_OpenQuickMenu": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [1300, 860, 620, 220],
+                "expected": "菜单"
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": true
+            }
+        },
+        "next": ["Daily_Mail_FindIcon"],
+        "max_hit": 3,
+        "post_delay": 1000,
+        "focus": "邮件：纯后台点击城镇右下角「菜单」打开快捷菜单（不依赖键盘 ESC）"
+    },
+    "Daily_Mail_FindIcon": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "next": [
+            "Daily_Mail_ClickIcon",
+            "[JumpBack]Daily_Mail_NextMenuPage"
+        ],
+        "timeout": 15000,
+        "focus": "邮件：在快捷菜单内定位「邮件」（必要时右翻页）"
+    },
+    "Daily_Mail_NextMenuPage": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    {
+                        "sub_name": "qm_title",
+                        "recognition": "OCR",
+                        "roi": [0, 0, 1920, 800],
+                        "expected": "快捷菜单"
+                    },
+                    {
+                        "recognition": "TemplateMatch",
+                        "template": ["Menu/arrow_right_1080.png"],
+                        "roi": "qm_title",
+                        "roi_offset": [360, 160, 140, 140],
+                        "threshold": 0.78,
+                        "method": 5
+                    }
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": true
+            }
+        },
+        "max_hit": 3,
+        "post_delay": 900,
+        "focus": "邮件：相对快捷菜单标题定位右箭头并翻页（抗拖动）"
+    },
+    "Daily_Mail_ClickIcon": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "Scene_QuickMenu",
+                    {
+                        "recognition": "OCR",
+                        "roi": [0, 100, 1920, 800],
+                        "expected": "邮件"
+                    }
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": true,
+                "target_offset": [0, -35, 0, 0]
+            }
+        },
+        "next": ["Daily_Mail_WaitOpened"],
+        "max_hit": 3,
+        "post_delay": 1500,
+        "focus": "邮件：OCR 定位「邮件」文字并点击上方信封图标"
+    },
+    "Daily_Mail_WaitOpened": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_Mail"]
+            }
+        },
+        "next": [
+            "Daily_Mail_CheckAll",
+            "Daily_Mail_Receive"
+        ],
+        "timeout": 8000,
+        "focus": "邮件：邮箱已打开（未见未勾选框时直接接收）"
+    },
+    "Daily_Mail_CheckAll": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [0, 460, 200, 100],
+                "expected": "全部选中"
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": true,
+                "target_offset": [-50, 0, 0, 0]
+            }
+        },
+        "next": ["Daily_Mail_Receive"],
+        "post_delay": 600,
+        "focus": "邮件：点击「全部选中」左侧勾选框（绝不点击删除）"
+    },
+    "Daily_Mail_Receive": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [120, 460, 220, 100],
+                "expected": "选择接收"
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": true
+            }
+        },
+        "next": ["Daily_Mail_Close"],
+        "post_delay": 1500,
+        "focus": "邮件：点击「选择接收」"
+    },
+    "Daily_Mail_Close": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "next": [
+            "Daily_Mail_Done",
+            "[JumpBack]Daily_Mail_CloseByX"
+        ],
+        "timeout": 12000,
+        "focus": "邮件：点击邮箱右上角 X 关闭并确认邮箱消失"
+    },
+    "Daily_Mail_CloseByX": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "Scene_Mail",
+                    {
+                        "recognition": "TemplateMatch",
+                        "template": ["Daily/mail_close_x_1080.png"],
+                        "roi": [330, 0, 100, 60],
+                        "threshold": 0.78,
+                        "method": 5
+                    }
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": true
+            }
+        },
+        "max_hit": 3,
+        "post_delay": 1000,
+        "focus": "邮件：纯后台点击邮箱右上角关闭按钮 X"
+    },
+    "Daily_Mail_Done": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_Mail"]
+            }
+        },
+        "inverse": true,
+        "action": {
+            "type": "DoNothing"
+        },
+        "focus": "邮件：确认邮箱窗口已关闭，任务完成"
     },
 
     "Daily_SignIn": {
-        "recognition": "DirectHit",
-        "action": "Custom",
-        "custom_action": "EnvCheck",
-        "custom_action_param": {"base_width": 1280, "base_height": 720},
-        "next": ["Daily_SignIn_Run"],
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "EnvCheck",
+                "custom_action_param": {
+                    "base_width": 1280,
+                    "base_height": 720
+                }
+            }
+        },
+        "next": ["Daily_SignIn_OpenNotice"],
         "on_error": ["Fatal_Stop"],
-        "pre_delay": 0,
-        "post_delay": 0,
         "max_hit": 1,
         "focus": "签到：环境自检"
     },
-    "Daily_SignIn_Run": {
-        "recognition": "DirectHit",
-        "action": "Custom",
-        "custom_action": "SignInTask",
-        "custom_action_param": {"do_claim": false},
-        "next": ["Scene_Town"],
-        "on_error": ["[JumpBack]Goto_Town"],
-        "pre_delay": 0,
+    "Daily_SignIn_OpenNotice": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "next": [
+            "Daily_SignIn_GotoPage",
+            "[JumpBack]Daily_SignIn_ClickEV",
+            "[JumpBack]Popup_TownNotice",
+            "[JumpBack]Goto_Town_CloseQuickMenu",
+            "[JumpBack]Goto_Town_CloseOverlay"
+        ],
+        "timeout": 20000,
+        "focus": "签到：回城并点击角色栏上方第 5 个按钮「EV」"
+    },
+    "Daily_SignIn_ClickEV": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_CleanTown"]
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": [470, 598, 20, 20]
+            }
+        },
+        "max_hit": 2,
+        "post_delay": 2400,
+        "focus": "签到：点击 EV 按钮 (480, 608)"
+    },
+    "Daily_SignIn_GotoPage": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_Notice"]
+            }
+        },
+        "next": [
+            "Daily_SignIn_VerifyPage",
+            "Daily_SignIn_ClickItem"
+        ],
+        "timeout": 10000,
+        "focus": "签到：活动面板已打开，定位每日签到奖励页"
+    },
+    "Daily_SignIn_ClickItem": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": ["Daily/notice_signin_item.png"],
+                "roi": [215, 90, 340, 500],
+                "threshold": 0.80,
+                "method": 5
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": true
+            }
+        },
+        "next": ["Daily_SignIn_VerifyPage"],
+        "max_hit": 2,
+        "post_delay": 2200,
+        "focus": "签到：点击左侧「每日签到奖励」"
+    },
+    "Daily_SignIn_VerifyPage": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_SignInPage"]
+            }
+        },
+        "next": ["Daily_SignIn_Close"],
         "post_delay": 500,
-        "max_hit": 1,
-        "timeout": 90000,
-        "focus": "签到：EV 按钮→活动面板→每日签到奖励→关闭"
+        "focus": "签到：确认签到日历页已打开（自动累积机制，无需点击领取）"
+    },
+    "Daily_SignIn_Close": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "next": [
+            "Scene_CleanTown",
+            "[JumpBack]Daily_SignIn_CloseByX",
+            "[JumpBack]Daily_SignIn_CloseByESC"
+        ],
+        "timeout": 12000,
+        "focus": "签到：关闭活动面板（右上角 X 优先，ESC 兜底）"
+    },
+    "Daily_SignIn_CloseByX": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": ["Daily/notice_close_x.png"],
+                "roi": [1000, 0, 120, 60],
+                "threshold": 0.85,
+                "method": 5
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": true
+            }
+        },
+        "max_hit": 2,
+        "post_delay": 1400,
+        "focus": "签到：点击活动面板右上角 X"
+    },
+    "Daily_SignIn_CloseByESC": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_Notice"]
+            }
+        },
+        "action": {
+            "type": "ClickKey",
+            "param": {
+                "key": 27
+            }
+        },
+        "max_hit": 3,
+        "post_delay": 1400,
+        "focus": "签到：按 ESC 关闭活动面板"
     },
 
     "Daily_Reward": {
-        "recognition": "DirectHit",
-        "action": "Custom",
-        "custom_action": "EnvCheck",
-        "custom_action_param": {"base_width": 1280, "base_height": 720},
-        "next": ["Daily_Reward_Run"],
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "EnvCheck",
+                "custom_action_param": {
+                    "base_width": 1280,
+                    "base_height": 720
+                }
+            }
+        },
+        "next": ["Daily_Reward_OpenPanel"],
         "on_error": ["Fatal_Stop"],
-        "pre_delay": 0,
-        "post_delay": 0,
         "max_hit": 1,
         "focus": "日常奖励：环境自检"
     },
-    "Daily_Reward_Run": {
-        "recognition": "DirectHit",
-        "action": "Custom",
-        "custom_action": "RewardTask",
-        "custom_action_param": {"do_claim": true},
-        "next": ["Scene_Town"],
-        "on_error": ["[JumpBack]Goto_Town"],
-        "pre_delay": 0,
-        "post_delay": 500,
-        "max_hit": 1,
-        "timeout": 90000,
-        "focus": "日常奖励：角色栏第3按钮→每日任务→全部领取→关闭"
+    "Daily_Reward_OpenPanel": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "next": [
+            "Daily_Reward_ClaimAll",
+            "[JumpBack]Daily_Reward_ClickButton",
+            "[JumpBack]Popup_TownNotice",
+            "[JumpBack]Goto_Town_CloseQuickMenu",
+            "[JumpBack]Goto_Town_CloseOverlay"
+        ],
+        "timeout": 20000,
+        "focus": "日常奖励：回城并点击角色栏上方第 3 个按钮（每日任务）"
+    },
+    "Daily_Reward_ClickButton": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_CleanTown"]
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": [393, 598, 20, 20]
+            }
+        },
+        "max_hit": 2,
+        "post_delay": 2200,
+        "focus": "日常奖励：点击彩色圆盘按钮 (403, 608)"
+    },
+    "Daily_Reward_ClaimAll": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "Scene_DailyTask",
+                    {
+                        "recognition": "TemplateMatch",
+                        "template": ["Daily/daily_claim_all.png"],
+                        "roi": [950, 600, 260, 90],
+                        "threshold": 0.85,
+                        "method": 5
+                    }
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": true
+            }
+        },
+        "next": ["Daily_Reward_Close"],
+        "post_delay": 2200,
+        "focus": "日常奖励：点击「全部领取」"
+    },
+    "Daily_Reward_Close": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "next": [
+            "Scene_CleanTown",
+            "[JumpBack]Daily_Reward_ClosePopupOrPanel"
+        ],
+        "timeout": 12000,
+        "focus": "日常奖励：按 ESC 关闭奖励弹窗和每日任务面板"
+    },
+    "Daily_Reward_ClosePopupOrPanel": {
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": [
+                    "Scene_DailyRewardPopup",
+                    "Scene_DailyTask"
+                ]
+            }
+        },
+        "action": {
+            "type": "ClickKey",
+            "param": {
+                "key": 27
+            }
+        },
+        "max_hit": 5,
+        "post_delay": 1300,
+        "focus": "日常奖励：ESC 关闭当前弹窗/面板"
     }
 }

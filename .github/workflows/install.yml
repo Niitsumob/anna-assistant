@@ -1,0 +1,136 @@
+name: install
+
+on:
+  push:
+    tags:
+      - "v*"
+    branches:
+      - "main"
+    paths:
+      - ".github/workflows/install.yml"
+      - "closers-maa/**"
+      - "tools/**"
+  pull_request:
+    branches:
+      - "main"
+    paths:
+      - ".github/workflows/install.yml"
+      - "closers-maa/**"
+      - "tools/**"
+  workflow_dispatch:
+
+jobs:
+  meta:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: set_tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          is_release=${{ startsWith(github.ref, 'refs/tags/v') }}
+          tag=$(git describe --tags --match "v*" "${{ github.ref }}" 2>/dev/null || true)
+          if [[ $tag != v* ]]; then
+            tag=$(gh api "repos/${{ github.repository }}/releases/latest" --jq '.tag_name' 2>/dev/null || true)
+            if [[ $tag != v* ]]; then
+              tag="v0.0.0"
+            fi
+            tag=$(date "+$tag-%y%m%d-$(git rev-parse --short HEAD)")
+          fi
+          if ! $is_release; then
+            prefix=${tag%-*-*}
+            suffix=${tag#$prefix-}
+            tag="$prefix-ci.$suffix"
+          fi
+          is_prerelease=false
+          if [[ $tag =~ .*(alpha|beta|rc|dev|-ci).* ]]; then
+            is_prerelease=true
+          fi
+          echo "tag=$tag" | tee -a "$GITHUB_OUTPUT"
+          echo "is_release=$is_release" | tee -a "$GITHUB_OUTPUT"
+          echo "is_prerelease=$is_prerelease" | tee -a "$GITHUB_OUTPUT"
+
+      - id: dependencies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest_release() {
+            gh api "repos/$1/releases" | jq -er 'first(.[] | select(.draft == false) | .tag_name)'
+          }
+          maafw=$(latest_release MaaXYZ/MaaFramework)
+          mxu=$(latest_release MistEO/MXU)
+          echo "maafw_version=$maafw" | tee -a "$GITHUB_OUTPUT"
+          echo "mxu_version=$mxu" | tee -a "$GITHUB_OUTPUT"
+    outputs:
+      maafw_version: ${{ steps.dependencies.outputs.maafw_version }}
+      mxu_version: ${{ steps.dependencies.outputs.mxu_version }}
+      tag: ${{ steps.set_tag.outputs.tag }}
+      is_release: ${{ steps.set_tag.outputs.is_release }}
+      is_prerelease: ${{ steps.set_tag.outputs.is_prerelease }}
+
+  install:
+    needs: meta
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        os: [win]
+        arch: [x86_64]
+      fail-fast: false
+    env:
+      PLATFORM: ${{ matrix.os }}-${{ matrix.arch }}
+      TAG: ${{ needs.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download MaaFramework and MXU
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAAFW_TAG: ${{ needs.meta.outputs.maafw_version }}
+          MXU_TAG: ${{ needs.meta.outputs.mxu_version }}
+        run: |
+          gh release download "$MAAFW_TAG" -R MaaXYZ/MaaFramework -p "MAA-$PLATFORM-*.zip"
+          unzip -q MAA-*.zip "bin/*" "share/MaaAgentBinary/*" -d deps
+          gh release download "$MXU_TAG" -R MistEO/MXU -p "MXU-$PLATFORM-*.zip"
+          mkdir -p install
+          unzip -q MXU-*.zip mxu.exe -d install
+
+      - name: Package with MXU
+        run: |
+          python -m pip install -r tools/requirements.txt
+          python tools/install.py "$TAG" "${{ matrix.os }}" "${{ matrix.arch }}"
+          cd install
+          zip -qry "../ClosersMAA-$PLATFORM-$TAG.zip" .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClosersMAA-${{ env.PLATFORM }}
+          path: ClosersMAA-*.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: ${{ needs.meta.outputs.is_release == 'true' }}
+    needs: [meta, install]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: assets/*
+          tag_name: ${{ needs.meta.outputs.tag }}
+          generate_release_notes: true
+          draft: false
+          prerelease: ${{ needs.meta.outputs.is_prerelease == 'true' }}

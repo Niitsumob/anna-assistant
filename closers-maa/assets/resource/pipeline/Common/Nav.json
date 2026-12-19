@@ -1,80 +1,274 @@
 {
+    "Env_Check": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "EnvCheck",
+                "custom_action_param": {
+                    "base_width": 1280,
+                    "base_height": 720
+                }
+            }
+        },
+        "on_error": ["Fatal_Stop"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "focus": "自检：分辨率 / 黑图 / 场景 / 致命弹窗"
+    },
     "Goto_Town": {
-        "recognition": "DirectHit",
+        "recognition": {
+            "type": "DirectHit"
+        },
         "next": [
-            "Goto_Town_Check",
-            "[JumpBack]Goto_Town_LeaveDungeon",
-            "[JumpBack]Goto_Town_CloseMenu",
-            "[JumpBack]Goto_Town_ClosePopup",
+            "Scene_CleanTown",
+            "[JumpBack]Popup_TownNotice",
+            "[JumpBack]Goto_Town_ResultToTown",
+            "[JumpBack]Goto_Town_CloseQuickMenu",
+            "[JumpBack]Goto_Town_CloseOverlay",
             "[JumpBack]Goto_Town_WaitLoading"
         ],
         "timeout": 60000,
         "on_error": ["Fatal_Stop"],
         "pre_delay": 0,
         "post_delay": 0,
-        "max_hit": 1,
-        "focus": "回城：开始"
+        "focus": "回城：确认干净城镇（先清公告/结算/快捷菜单/浮层/加载，修正原 inverse 逻辑）"
     },
-    "Goto_Town_Check": {
-        "recognition": "And",
-        "all_of": ["Scene_Town"],
-        "inverse": true,
-        "next": [],
-        "pre_delay": 0,
-        "post_delay": 0,
-        "timeout": 200,
-        "focus": "回城：已不在城镇，继续处理"
+    "Goto_Town_ResultToTown": {
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": [
+                    "Scene_ResultMoveTown",
+                    "Scene_ResultMenu"
+                ]
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": true
+            }
+        },
+        "next": [
+            "Goto_Town_WaitLoading",
+            "Goto_Town_ResultToTown_KeyF3"
+        ],
+        "timeout": 4000,
+        "post_delay": 1500,
+        "focus": "回城：结算浮层点「移动到区域城市」"
     },
-    "Goto_Town_CloseMenu": {
-        "recognition": "And",
-        "all_of": ["Scene_QuickMenu"],
-        "action": "ClickKey",
-        "key": 27,
-        "max_hit": 3,
-        "pre_delay": 0,
-        "post_delay": 500,
-        "focus": "回城：关闭快捷菜单"
+    "Goto_Town_ResultToTown_KeyF3": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_ResultMenu"]
+            }
+        },
+        "action": {
+            "type": "ClickKey",
+            "param": {
+                "key": 114
+            }
+        },
+        "max_hit": 2,
+        "post_delay": 2400,
+        "focus": "回城：结算浮层仍存在时改按 F3"
     },
-    "Goto_Town_LeaveDungeon": {
-        "recognition": "OCR",
-        "expected": ".*(结算|退出|放弃).*",
-        "roi": [400, 500, 480, 200],
-        "action": "Click",
-        "max_hit": 3,
-        "enabled": false,
-        "pre_delay": 0,
-        "post_delay": 500,
-        "focus": "回城：离开副本"
+    "Goto_Town_CloseQuickMenu": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_QuickMenu"]
+            }
+        },
+        "action": {
+            "type": "ClickKey",
+            "param": {
+                "key": 27
+            }
+        },
+        "max_hit": 4,
+        "post_delay": 1200,
+        "focus": "回城：按 ESC 关闭快捷菜单"
     },
-    "Goto_Town_ClosePopup": {
-        "recognition": "And",
-        "all_of": ["Popup_Closable"],
-        "action": "Click",
-        "max_hit": 5,
-        "pre_delay": 0,
-        "post_delay": 400,
-        "focus": "回城：关闭弹窗"
+    "Goto_Town_CloseOverlay": {
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": [
+                    "Scene_Gate",
+                    "Scene_EntrySystem",
+                    "Scene_Panel"
+                ]
+            }
+        },
+        "action": {
+            "type": "ClickKey",
+            "param": {
+                "key": 27
+            }
+        },
+        "max_hit": 6,
+        "post_delay": 1600,
+        "focus": "回城：按 ESC 关闭选图/整合入场/副本状态面板"
     },
     "Goto_Town_WaitLoading": {
-        "recognition": "And",
-        "all_of": ["Scene_Loading"],
-        "action": "DoNothing",
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_Loading"]
+            }
+        },
+        "action": {
+            "type": "DoNothing"
+        },
         "post_wait_freezes": {
             "time": 600,
             "target": [200, 200, 880, 320],
             "threshold": 0.9
         },
-        "max_hit": 10,
-        "pre_delay": 0,
-        "post_delay": 300,
-        "focus": "回城：等待加载"
+        "max_hit": 15,
+        "post_delay": 500,
+        "focus": "回城：等待加载画面结束"
+    },
+    "Revive_InDungeon": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_Dead"]
+            }
+        },
+        "action": {
+            "type": "ClickKey",
+            "param": {
+                "key": 116
+            }
+        },
+        "next": ["Revive_ConfirmGone"],
+        "timeout": 6000,
+        "post_delay": 800,
+        "focus": "复活：副本内阵亡弹窗按 F5 立即复活"
+    },
+    "Revive_ConfirmGone": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_Dead"]
+            }
+        },
+        "inverse": true,
+        "action": {
+            "type": "DoNothing"
+        },
+        "post_delay": 500,
+        "focus": "复活：确认死亡弹窗已消失"
+    },
+    "Exit_Dungeon": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "next": [
+            "Scene_Gate",
+            "Scene_CleanTown",
+            "[JumpBack]Goto_Town_ResultToTown",
+            "[JumpBack]Exit_Dungeon_Confirm",
+            "[JumpBack]Exit_Dungeon_ClickLeave",
+            "[JumpBack]Exit_Dungeon_CloseTownMenu",
+            "[JumpBack]Exit_Dungeon_OpenMenu"
+        ],
+        "timeout": 45000,
+        "on_error": ["Fatal_Stop"],
+        "focus": "退出副本：结算回城或 ESC -> 脱离作战 -> 确认"
+    },
+    "Exit_Dungeon_Confirm": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_LeaveConfirm"]
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": true
+            }
+        },
+        "post_delay": 3000,
+        "focus": "退出副本：点「确认」脱离作战"
+    },
+    "Exit_Dungeon_ClickLeave": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_QuickMenu_LeaveBattle"]
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": true
+            }
+        },
+        "post_delay": 2000,
+        "focus": "退出副本：点副本快捷菜单底排「脱离作战」"
+    },
+    "Exit_Dungeon_CloseTownMenu": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "Scene_QuickMenu",
+                    "Scene_Town"
+                ]
+            }
+        },
+        "action": {
+            "type": "ClickKey",
+            "param": {
+                "key": 27
+            }
+        },
+        "max_hit": 3,
+        "post_delay": 1200,
+        "focus": "退出副本：若误识别为城镇快捷菜单则按 ESC 关闭"
+    },
+    "Exit_Dungeon_OpenMenu": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "Scene_QuickMenu",
+                    "Scene_Loading",
+                    "Scene_ResultMenu"
+                ]
+            }
+        },
+        "inverse": true,
+        "action": {
+            "type": "ClickKey",
+            "param": {
+                "key": 27
+            }
+        },
+        "max_hit": 6,
+        "post_delay": 1500,
+        "focus": "退出副本：按 ESC 打开副本快捷菜单"
     },
     "Fatal_Stop": {
-        "recognition": "DirectHit",
-        "action": "Custom",
-        "custom_action": "FatalStop",
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "FatalStop"
+            }
+        },
         "pre_delay": 0,
         "post_delay": 0,
-        "focus": "致命错误：停止后续任务"
+        "focus": "致命错误：停止整条任务队列"
     }
 }

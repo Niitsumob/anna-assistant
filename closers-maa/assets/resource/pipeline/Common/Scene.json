@@ -1,63 +1,485 @@
 {
     "Scene_Town": {
-        "recognition": "TemplateMatch",
-        "template": ["Common/town_hud_photo.png"],
-        "roi": [1205, 590, 70, 70],
-        "threshold": 0.86,
-        "method": 5,
-        "pre_delay": 0,
-        "post_delay": 0,
-        "focus": "识别：城镇（右下角 HUD 的「拍照」图标）。不透明、位置固定，跨会话稳定 0.92~1.00"
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": [
+                    "Scene_Town_MenuBtnOCR",
+                    {
+                        "recognition": "TemplateMatch",
+                        "template": ["Common/town_hud_photo.png"],
+                        "roi": [1205, 590, 70, 70],
+                        "threshold": 0.86,
+                        "method": 5
+                    }
+                ]
+            }
+        },
+        "focus": "识别：城镇（右下角 OCR「菜单」优先，兼容旧 720p 拍照图标）"
+    },
+    "Scene_Town_MenuBtnOCR": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [1300, 860, 620, 220],
+                "expected": "菜单"
+            }
+        },
+        "focus": "识别：1080p 城镇右下角「菜单」按钮"
+    },
+    "Scene_TownByTitleOCR": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [1560, 0, 360, 72],
+                "expected": "(ch\\s*\\d+|第\\s*\\d+\\s*[季章]|诺亚的博物馆|博物馆|新首尔|首尔|九老|永登浦|江南)"
+            }
+        },
+        "focus": "识别：1080p 城镇右上角标题 OCR"
+    },
+    "Scene_Town_NotDungeonOCR": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [1560, 0, 360, 72],
+                "expected": "进攻"
+            }
+        },
+        "inverse": true,
+        "focus": "识别：1080p 右上角不含「进攻」（排除副本标题）"
+    },
+    "Scene_Town_Any": {
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": [
+                    "Scene_Town",
+                    {
+                        "recognition": "And",
+                        "all_of": [
+                            "Scene_Town_NotDungeonOCR",
+                            "Scene_TownByTitleOCR"
+                        ]
+                    }
+                ]
+            }
+        },
+        "focus": "识别：处于城镇（HUD 模板或右上角标题 OCR）"
+    },
+    "Scene_CleanTown": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "Scene_Town_Any",
+                    {
+                        "recognition": "Or",
+                        "inverse": true,
+                        "any_of": [
+                            "Scene_QuickMenu",
+                            "Scene_ResultMenu",
+                            "Scene_Panel",
+                            "Scene_Gate",
+                            "Scene_EntrySystem",
+                            "Scene_TownNotice",
+                            "Scene_Dead"
+                        ]
+                    }
+                ]
+            }
+        },
+        "focus": "识别：干净的城镇（无快捷菜单/结算/副本状态面板/波动门/入场系统/公告/死亡弹窗）"
     },
     "Scene_QuickMenu": {
-        "recognition": "TemplateMatch",
-        "template": ["Common/quickmenu_settings.png"],
-        "roi": [100, 380, 1080, 340],
-        "threshold": 0.90,
-        "method": 5,
-        "pre_delay": 0,
-        "post_delay": 0,
-        "focus": "识别：快捷菜单已打开（底排「设置」图标）。菜单可拖动，所以 ROI 给得很宽"
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": [
+                    {
+                        "recognition": "OCR",
+                        "roi": [0, 0, 1920, 800],
+                        "expected": "快捷菜单"
+                    },
+                    {
+                        "recognition": "TemplateMatch",
+                        "template": ["Common/quickmenu_title.png"],
+                        "roi": [185, 0, 910, 345],
+                        "threshold": 0.90,
+                        "method": 5
+                    },
+                    {
+                        "recognition": "TemplateMatch",
+                        "template": ["Common/quickmenu_title_full.png"],
+                        "roi": [448, 72, 384, 72],
+                        "threshold": 0.85,
+                        "method": 5
+                    }
+                ]
+            }
+        },
+        "focus": "识别：快捷菜单已打开（OCR「快捷菜单」优先，兼容菜单被拖动及多分辨率）"
     },
-    "Scene_Mail": {
-        "recognition": "TemplateMatch",
-        "template": ["Common/mail_title.png"],
-        "roi": [0, 0, 200, 90],
-        "threshold": 0.90,
-        "method": 5,
-        "pre_delay": 0,
-        "post_delay": 0,
-        "focus": "识别：邮件窗口已打开（左上角「邮箱」标题）"
+    "Scene_ResultMenu": {
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": [
+                    "Scene_ResultMoveTown",
+                    {
+                        "recognition": "TemplateMatch",
+                        "template": ["Dungeon/result_menu_title.png"],
+                        "roi": [1040, 370, 240, 80],
+                        "threshold": 0.85,
+                        "method": 5
+                    }
+                ]
+            }
+        },
+        "focus": "识别：副本结算浮层（再次战斗 F2 / 移动到区域城市 F3）"
+    },
+    "Scene_ResultMoveTown": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": ["Dungeon/result_move_town.png"],
+                "roi": [1040, 455, 240, 80],
+                "threshold": 0.78,
+                "method": 5
+            }
+        },
+        "focus": "识别：结算浮层「移动到区域城市 F3」按钮"
+    },
+    "Scene_Panel": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": ["Panel/panel_title.png"],
+                "roi": [0, 0, 1280, 160],
+                "threshold": 0.82,
+                "method": 5
+            }
+        },
+        "focus": "识别：副本状态面板已打开"
+    },
+    "Scene_Gate_ByOCR": {
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": [
+                    {
+                        "recognition": "And",
+                        "all_of": [
+                            {
+                                "recognition": "OCR",
+                                "roi": [0, 500, 400, 220],
+                                "expected": "操作员变更"
+                            },
+                            {
+                                "recognition": "OCR",
+                                "roi": [780, 360, 440, 120],
+                                "expected": "开始战斗"
+                            }
+                        ]
+                    },
+                    {
+                        "recognition": "And",
+                        "all_of": [
+                            {
+                                "recognition": "OCR",
+                                "roi": [780, 360, 440, 120],
+                                "expected": "开始战斗"
+                            },
+                            {
+                                "recognition": "OCR",
+                                "roi": [640, 460, 280, 120],
+                                "expected": "刷新"
+                            }
+                        ]
+                    },
+                    {
+                        "recognition": "And",
+                        "all_of": [
+                            {
+                                "recognition": "OCR",
+                                "roi": [0, 500, 400, 220],
+                                "expected": "操作员变更"
+                            },
+                            {
+                                "recognition": "OCR",
+                                "roi": [640, 460, 280, 120],
+                                "expected": "刷新"
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        "focus": "识别：波动门选图界面 OCR 兜底（三锚点任二命中）"
+    },
+    "Scene_Gate": {
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": [
+                    {
+                        "recognition": "TemplateMatch",
+                        "template": ["Dungeon/gate_start_btn.png"],
+                        "roi": [780, 375, 440, 100],
+                        "threshold": 0.90,
+                        "method": 5
+                    },
+                    {
+                        "recognition": "TemplateMatch",
+                        "template": ["Dungeon/gate_refresh.png"],
+                        "roi": [640, 460, 260, 110],
+                        "threshold": 0.85,
+                        "method": 5
+                    },
+                    {
+                        "recognition": "TemplateMatch",
+                        "template": ["Dungeon/wavegate_title.png"],
+                        "roi": [0, 0, 1280, 140],
+                        "threshold": 0.85,
+                        "method": 5
+                    },
+                    {
+                        "recognition": "TemplateMatch",
+                        "template": ["Dungeon/gate_no_attempts.png"],
+                        "roi": [700, 180, 580, 200],
+                        "threshold": 0.85,
+                        "method": 5
+                    },
+                    "Scene_Gate_ByOCR"
+                ]
+            }
+        },
+        "focus": "识别：波动门选图界面（模板优先，OCR 三选二兜底）"
     },
     "Scene_EntrySystem": {
-        "recognition": "TemplateMatch",
-        "template": ["Common/entry_system_title.png"],
-        "roi": [40, 40, 260, 90],
-        "threshold": 0.90,
-        "method": 5,
-        "pre_delay": 0,
-        "post_delay": 0,
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": [
+                    {
+                        "recognition": "TemplateMatch",
+                        "template": ["Common/entry_title.png"],
+                        "roi": [0, 0, 500, 120],
+                        "threshold": 0.80,
+                        "method": 5
+                    },
+                    {
+                        "recognition": "TemplateMatch",
+                        "template": ["Common/entry_system_title.png"],
+                        "roi": [40, 40, 260, 90],
+                        "threshold": 0.85,
+                        "method": 5
+                    }
+                ]
+            }
+        },
         "focus": "识别：整合入场系统已打开"
     },
-    "Scene_Bag": {
-        "recognition": "TemplateMatch",
-        "template": ["Common/bag_tabbar.png"],
-        "roi": [860, 110, 320, 80],
-        "threshold": 0.90,
-        "method": 5,
-        "pre_delay": 0,
-        "post_delay": 0,
-        "focus": "识别：背包已打开"
+    "Scene_Dead": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": ["Dungeon/dead_revive_btn.png"],
+                "roi": [300, 200, 680, 360],
+                "threshold": 0.90,
+                "method": 5
+            }
+        },
+        "focus": "识别：副本内角色阵亡弹窗（立即复活 F5）"
+    },
+    "Scene_TownNotice": {
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": [
+                    {
+                        "recognition": "TemplateMatch",
+                        "template": ["Daily/town_notice_title.png"],
+                        "roi": [450, 0, 420, 160],
+                        "threshold": 0.90,
+                        "method": 5
+                    },
+                    {
+                        "recognition": "TemplateMatch",
+                        "template": ["Daily/town_snow_title.png"],
+                        "roi": [550, 95, 460, 205],
+                        "threshold": 0.90,
+                        "method": 5
+                    }
+                ]
+            }
+        },
+        "focus": "识别：城镇迟到公告弹窗"
     },
     "Scene_Loading": {
-        "recognition": "ColorMatch",
-        "lower": [[0, 0, 0]],
-        "upper": [[18, 18, 18]],
-        "method": 40,
-        "roi": [0, 0, 1280, 720],
-        "count": 700000,
-        "pre_delay": 0,
-        "post_delay": 0,
-        "focus": "识别：加载中（近乎全黑）"
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": [
+                    {
+                        "recognition": "And",
+                        "all_of": [
+                            {
+                                "recognition": "ColorMatch",
+                                "method": 4,
+                                "roi": [0, 60, 1280, 16],
+                                "lower": [[150, 125, 0]],
+                                "upper": [[255, 255, 85]],
+                                "count": 5000
+                            },
+                            {
+                                "recognition": "ColorMatch",
+                                "method": 4,
+                                "roi": [0, 570, 1280, 16],
+                                "lower": [[150, 125, 0]],
+                                "upper": [[255, 255, 85]],
+                                "count": 5000
+                            }
+                        ]
+                    },
+                    {
+                        "recognition": "ColorMatch",
+                        "method": 4,
+                        "roi": [0, 0, 1280, 720],
+                        "lower": [[0, 0, 0]],
+                        "upper": [[18, 18, 18]],
+                        "count": 700000
+                    }
+                ]
+            }
+        },
+        "focus": "识别：加载中（上下两条黄色警戒线 RGB 匹配，或黑屏兜底）"
+    },
+    "Scene_Bag": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": ["Common/bag_tabbar.png"],
+                "roi": [860, 110, 320, 80],
+                "threshold": 0.90,
+                "method": 5
+            }
+        },
+        "focus": "识别：背包已打开"
+    },
+    "Scene_Mail": {
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": [
+                    {
+                        "recognition": "OCR",
+                        "roi": [0, 0, 420, 80],
+                        "expected": "邮箱"
+                    },
+                    {
+                        "recognition": "TemplateMatch",
+                        "template": ["Daily/mail_title.png"],
+                        "roi": [0, 0, 420, 160],
+                        "threshold": 0.85,
+                        "method": 5
+                    }
+                ]
+            }
+        },
+        "focus": "识别：邮件窗口已打开（OCR「邮箱」优先，模板兜底）"
+    },
+    "Scene_Notice": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": ["Daily/notice_title.png"],
+                "roi": [280, 5, 180, 70],
+                "threshold": 0.85,
+                "method": 5
+            }
+        },
+        "focus": "识别：活动面板（NOTICE）已打开"
+    },
+    "Scene_SignInPage": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": ["Daily/signin_title.png"],
+                "roi": [500, 60, 600, 200],
+                "threshold": 0.85,
+                "method": 5
+            }
+        },
+        "focus": "识别：每日签到日历页已打开"
+    },
+    "Scene_DailyTask": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": ["Daily/daily_task_title.png"],
+                "roi": [80, 50, 220, 70],
+                "threshold": 0.85,
+                "method": 5
+            }
+        },
+        "focus": "识别：每日任务面板已打开"
+    },
+    "Scene_DailyRewardPopup": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": ["Daily/daily_reward_title.png"],
+                "roi": [350, 120, 580, 220],
+                "threshold": 0.85,
+                "method": 5
+            }
+        },
+        "focus": "识别：每日任务领取奖励结果弹窗"
+    },
+    "Scene_LeaveConfirm": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": ["Dungeon/leave_confirm_btn.png"],
+                "roi": [420, 280, 440, 200],
+                "threshold": 0.90,
+                "method": 5
+            }
+        },
+        "focus": "识别：是否立刻退出作战区域确认框"
+    },
+    "Scene_QuickMenu_LeaveBattle": {
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": [
+                    {
+                        "recognition": "TemplateMatch",
+                        "template": ["Dungeon/menu_leave_label.png"],
+                        "roi": [300, 500, 660, 80],
+                        "threshold": 0.94,
+                        "method": 5
+                    },
+                    {
+                        "recognition": "TemplateMatch",
+                        "template": ["Dungeon/menu_leave_battle.png"],
+                        "roi": [300, 500, 660, 80],
+                        "threshold": 0.94,
+                        "method": 5
+                    }
+                ]
+            }
+        },
+        "focus": "识别：副本快捷菜单底排「脱离作战」"
+    },
+    "Scene_TrainingTitle": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [1040, 0, 240, 48],
+                "expected": "训练场"
+            }
+        },
+        "focus": "识别：右上角标题为训练场"
     }
 }

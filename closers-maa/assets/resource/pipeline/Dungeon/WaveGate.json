@@ -1,0 +1,587 @@
+{
+    "WaveGate_Rotate": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "EnvCheck",
+                "custom_action_param": {
+                    "base_width": 1280,
+                    "base_height": 720
+                }
+            }
+        },
+        "next": ["WaveGate_Rotate_ToTown"],
+        "on_error": ["Fatal_Stop"],
+        "max_hit": 1,
+        "focus": "波动门轮换：环境自检入口"
+    },
+    "WaveGate_Rotate_ToTown": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "anchor": "WaveGate_LoopAnchor",
+        "next": [
+            "WaveGate_Rotate_OpenPanel",
+            "[JumpBack]Popup_TownNotice",
+            "[JumpBack]Goto_Town_ResultToTown",
+            "[JumpBack]Goto_Town_CloseQuickMenu",
+            "[JumpBack]Goto_Town_CloseOverlay",
+            "[JumpBack]Goto_Town_WaitLoading"
+        ],
+        "timeout": 60000,
+        "on_error": ["Fatal_Stop"],
+        "focus": "波动门轮换：回到干净城镇后打开面板（设置锚点供切号/耗尽次数后回跳）"
+    },
+    "WaveGate_Rotate_OpenPanel": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_CleanTown"]
+            }
+        },
+        "next": [
+            "Panel_ReadAndPickNext",
+            "[JumpBack]Panel_ClickIcon",
+            "[JumpBack]Popup_TownNotice",
+            "[JumpBack]Goto_Town_CloseQuickMenu"
+        ],
+        "timeout": 20000,
+        "on_error": ["Fatal_Stop"],
+        "focus": "波动门轮换：确认干净城镇后打开副本状态面板"
+    },
+    "Panel_ClickIcon": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_CleanTown"]
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": [1175, 610, 20, 20]
+            }
+        },
+        "max_hit": 3,
+        "post_wait_freezes": {
+            "time": 400,
+            "target": [0, 0, 1280, 720],
+            "threshold": 0.95
+        },
+        "post_delay": 800,
+        "focus": "副本状态面板：点击城镇右下角紫色六边形图标 (1185, 620)"
+    },
+    "Panel_ReadAndPickNext": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "PanelRoleManager",
+                "roi": [0, 0, 1280, 720]
+            }
+        },
+        "action": {
+            "type": "DoNothing"
+        },
+        "next": [
+            "Panel_SwitchRow",
+            "WaveGate_Enter"
+        ],
+        "on_error": ["Fatal_Stop"],
+        "focus": "副本状态面板：占位（自定义识别：头像识别/次数/受限状态/同名昵称核验/选下一角）"
+    },
+    "Panel_SwitchRow": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "PanelSwitchAction"
+            }
+        },
+        "next": ["Panel_SwitchConfirm"],
+        "on_error": ["Fatal_Stop"],
+        "focus": "副本状态面板：占位（自定义动作：翻页并点击目标角色行）"
+    },
+    "Panel_SwitchConfirm": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": [584, 316, 20, 20]
+            }
+        },
+        "next": ["Panel_WaitSwitched"],
+        "post_delay": 1200,
+        "focus": "副本状态面板：点击「是否要以所选角色进入？」确认按钮 (594, 326)"
+    },
+    "Panel_WaitSwitched": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "next": [
+            "Scene_CleanTown",
+            "[JumpBack]Popup_TownNotice",
+            "[JumpBack]Goto_Town_WaitLoading"
+        ],
+        "timeout": 90000,
+        "on_error": ["Fatal_Stop"],
+        "focus": "副本状态面板：等待切号加载完成并回到城镇"
+    },
+    "Panel_Close": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_Panel"]
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": [1249, 687, 20, 20]
+            }
+        },
+        "max_hit": 2,
+        "post_delay": 1000,
+        "focus": "副本状态面板：点击右下角红色退出图标 (1259, 697)"
+    },
+
+    "WaveGate_Single": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "EnvCheck",
+                "custom_action_param": {
+                    "base_width": 1280,
+                    "base_height": 720
+                }
+            }
+        },
+        "next": ["WaveGate_Enter"],
+        "on_error": ["Fatal_Stop"],
+        "max_hit": 1,
+        "focus": "波动门单角色：环境自检入口"
+    },
+    "WaveGate_Enter": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "next": [
+            "WaveGate_Ready",
+            "[JumpBack]WaveGate_Entry_OpenByOCR",
+            "[JumpBack]WaveGate_Entry_FallbackCoords",
+            "[JumpBack]Goto_Town_CloseQuickMenu",
+            "[JumpBack]Revive_InDungeon",
+            "[JumpBack]WaveGate_OpenFromTown",
+            "[JumpBack]Exit_Dungeon"
+        ],
+        "timeout": 45000,
+        "on_error": ["Fatal_Stop"],
+        "focus": "进波动门：整合入场 OCR 导航（失败退回固定坐标），同时处理快捷菜单/死亡/城镇/残留副本"
+    },
+    "WaveGate_OpenFromTown": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_CleanTown"]
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": [1185, 640, 30, 30]
+            }
+        },
+        "max_hit": 6,
+        "post_delay": 2400,
+        "focus": "进波动门：城镇点击右下角「剧本快速入口」 (1200, 655)"
+    },
+    "WaveGate_Entry_OpenByOCR": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "Scene_EntrySystem",
+                    {
+                        "recognition": "OCR",
+                        "roi": [60, 0, 360, 120],
+                        "expected": "副本分类"
+                    }
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": true
+            }
+        },
+        "next": ["WaveGate_Entry_ClickSpecial"],
+        "timeout": 6000,
+        "post_delay": 1000,
+        "focus": "整合入场：OCR 点击顶部「副本分类」"
+    },
+    "WaveGate_Entry_ClickSpecial": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [0, 100, 260, 600],
+                "expected": "特殊"
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": true
+            }
+        },
+        "next": ["WaveGate_Entry_ClickCard"],
+        "max_hit": 3,
+        "timeout": 6000,
+        "post_delay": 1000,
+        "focus": "整合入场：OCR 点击左侧分类「特殊」"
+    },
+    "WaveGate_Entry_ClickCard": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [220, 50, 1060, 620],
+                "expected": "(逆战波动|逆戰波動)"
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": true,
+                "target_offset": [0, 70, 0, 0]
+            }
+        },
+        "next": ["WaveGate_Entry_PressF5"],
+        "post_delay": 1000,
+        "focus": "整合入场：OCR 点击「逆战波动」卡片中部"
+    },
+    "WaveGate_Entry_PressF5": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "action": {
+            "type": "ClickKey",
+            "param": {
+                "key": 116
+            }
+        },
+        "next": ["Scene_Gate"],
+        "timeout": 15000,
+        "post_delay": 1000,
+        "focus": "整合入场：按 F5 打开波动门选图界面并等待就绪"
+    },
+    "WaveGate_Entry_FallbackCoords": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_EntrySystem"]
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": [132, 117, 20, 20]
+            }
+        },
+        "next": ["WaveGate_Entry_FallbackTile"],
+        "post_delay": 800,
+        "focus": "整合入场兜底：点击收藏夹1 (142, 127)"
+    },
+    "WaveGate_Entry_FallbackTile": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": [368, 440, 30, 30]
+            }
+        },
+        "next": ["WaveGate_Entry_PressF5"],
+        "post_delay": 1000,
+        "focus": "整合入场兜底：点击波动门瓦片 (383, 455)"
+    },
+
+    "WaveGate_Ready": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_Gate"]
+            }
+        },
+        "next": [
+            "WaveGate_NoAttempts",
+            "WaveGate_ClaimPending"
+        ],
+        "focus": "波动门选图：先查次数是否用完，再清理待领奖宝箱"
+    },
+    "WaveGate_NoAttempts": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": ["Dungeon/gate_no_attempts.png"],
+                "roi": [700, 180, 580, 200],
+                "threshold": 0.85,
+                "method": 5
+            }
+        },
+        "action": {
+            "type": "DoNothing"
+        },
+        "next": ["[Anchor]WaveGate_LoopAnchor"],
+        "focus": "波动门选图：今日进本次数已用完（0/6），回城镇切角或结束"
+    },
+    "WaveGate_ClaimPending": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "next": [
+            "[JumpBack]WaveGate_Claim_ClickHighlight",
+            "[JumpBack]WaveGate_Claim_SelectChestNode",
+            "WaveGate_FilterAndEnter"
+        ],
+        "timeout": 20000,
+        "focus": "波动门领奖：优先领已高亮节点，再点挂宝箱徽章节点；领完进入筛选"
+    },
+    "WaveGate_Claim_ClickHighlight": {
+        "recognition": {
+            "type": "ColorMatch",
+            "param": {
+                "method": 40,
+                "roi": [1115, 286, 65, 22],
+                "lower": [[0, 0, 170]],
+                "upper": [[180, 80, 255]],
+                "count": 20
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": [1130, 287, 34, 20]
+            }
+        },
+        "max_hit": 6,
+        "post_delay": 1800,
+        "focus": "波动门领奖：「领取奖励」按钮高亮（HSV 亮白像素>=20）时点击领取"
+    },
+    "WaveGate_Claim_SelectChestNode": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": ["Dungeon/wavegate_chest_badge.png"],
+                "roi": [120, 40, 740, 500],
+                "threshold": 0.82,
+                "method": 5
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": true,
+                "target_offset": [0, -25, 0, 0]
+            }
+        },
+        "next": ["WaveGate_Claim_ClickHighlight"],
+        "max_hit": 6,
+        "post_delay": 1400,
+        "focus": "波动门领奖：点击挂着小宝箱徽章的副本节点"
+    },
+
+    "WaveGate_FilterAndEnter": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "next": [
+            "WaveGate_SelectDungeon",
+            "WaveGate_Refresh_Click",
+            "WaveGate_StartBattle"
+        ],
+        "on_error": ["Fatal_Stop"],
+        "focus": "波动门筛选：由自定义识别决定选本/刷新；占位留空期间可直接接开始战斗"
+    },
+    "WaveGate_SelectDungeon": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "WaveGateFilterReco",
+                "roi": [120, 40, 1100, 540]
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": true
+            }
+        },
+        "next": ["WaveGate_StartBattle"],
+        "post_delay": 600,
+        "focus": "波动门筛选：占位（自定义识别：节点颜色识别/奖励图标识别/优先级决策）"
+    },
+    "WaveGate_Refresh_Click": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": ["Dungeon/gate_refresh.png"],
+                "roi": [640, 460, 260, 110],
+                "threshold": 0.85,
+                "method": 5
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": true
+            }
+        },
+        "next": ["WaveGate_Refresh_Guard"],
+        "enabled": false,
+        "post_delay": 400,
+        "focus": "波动门刷新：点击刷新按钮（待 WaveGateRefreshGuard 接入后启用）"
+    },
+    "WaveGate_Refresh_Guard": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "WaveGateRefreshGuard"
+            }
+        },
+        "next": ["WaveGate_Refresh_Confirm"],
+        "on_error": ["WaveGate_Refresh_Cancel"],
+        "focus": "波动门刷新：占位（自定义动作：OCR 核对弹窗刷新次数与角色上限）"
+    },
+    "WaveGate_Refresh_Confirm": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": ["Dungeon/gate_confirm.png"],
+                "roi": [350, 200, 580, 320],
+                "threshold": 0.85,
+                "method": 5
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": true
+            }
+        },
+        "next": ["WaveGate_FilterAndEnter"],
+        "post_delay": 1600,
+        "focus": "波动门刷新：确认刷新并回到筛选"
+    },
+    "WaveGate_Refresh_Cancel": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "action": {
+            "type": "ClickKey",
+            "param": {
+                "key": 27
+            }
+        },
+        "next": ["Scene_Gate"],
+        "post_delay": 500,
+        "focus": "波动门刷新：达上限或识别失败时取消刷新"
+    },
+
+    "WaveGate_StartBattle": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": ["Dungeon/gate_start_btn.png"],
+                "roi": [780, 375, 440, 100],
+                "threshold": 0.85,
+                "method": 5
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": true
+            }
+        },
+        "next": [
+            "WaveGate_WaitCombatReady",
+            "[JumpBack]Revive_InDungeon"
+        ],
+        "timeout": 90000,
+        "post_delay": 3000,
+        "focus": "波动门开战：点击「开始战斗 F5」并等待进入副本"
+    },
+    "WaveGate_WaitCombatReady": {
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "CombatHudReady",
+                "roi": [0, 0, 1280, 720]
+            }
+        },
+        "action": {
+            "type": "DoNothing"
+        },
+        "next": ["WaveGate_Combat"],
+        "post_delay": 4000,
+        "focus": "波动门入场：占位（自定义识别：连续确认非城镇且血条/HUD 可见，预留入场动画等待）"
+    },
+    "WaveGate_Combat": {
+        "recognition": {
+            "type": "DirectHit"
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "CombatLoop"
+            }
+        },
+        "next": [
+            "WaveGate_PostClaim",
+            "[JumpBack]Revive_InDungeon"
+        ],
+        "on_error": ["Exit_Dungeon"],
+        "focus": "波动门战斗：占位（自定义动作留空：开局BUFF / 技能循环 / 卡墙换向 / 前进识别）"
+    },
+    "WaveGate_PostClaim": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_Gate"]
+            }
+        },
+        "next": ["WaveGate_ClaimPending"],
+        "focus": "波动门结算后：回到选图界面并领取通关宝箱"
+    },
+
+    "Training_Verify": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["Scene_TrainingTitle"]
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "TrainingCombatLoop"
+            }
+        },
+        "on_error": ["Fatal_Stop"],
+        "focus": "训练场实测：OCR 确认「训练场」标题后执行占位战斗循环"
+    }
+}

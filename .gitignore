@@ -11,6 +11,9 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
+deps/
+install/
+closers-maa/assets/resource/model/ocr/
 
 # ---- 运行产物 ----
 debug/

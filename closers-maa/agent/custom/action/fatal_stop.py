@@ -24,7 +24,7 @@ def _log(msg: str) -> None:
 
 class FatalStop(CustomAction):
     def run(self, context: Context, argv: CustomAction.RunArg) -> bool:
-        param = json.loads(argv.custom_action_param) if argv.custom_action_param else {}
+        param = (json.loads(argv.custom_action_param) if argv.custom_action_param else None) or {}
         reason = param.get("reason", "未指明")
 
         _log(f"触发（{reason}），停止整个任务队列")

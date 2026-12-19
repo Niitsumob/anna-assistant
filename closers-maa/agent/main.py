@@ -1,9 +1,8 @@
 """Agent 入口。
 
 顺序很重要：
-  1. 版本校验要在 start_up 之前做。Agent 与框架版本不匹配时根本连不上，
-     等到连不上再报错，错误信息没用。
-  2. 注册所有 Custom Action / Recognition。
+  1. 版本校验要在 start_up 之前做。Agent 与框架版本不匹配时根本连不上。
+  2. 注册所有 Custom Action 与 Custom Recognition（留空占位待下阶段实现）。
   3. start_up(sys.argv[-1])。
 """
 
@@ -12,15 +11,47 @@ from __future__ import annotations
 import os
 import sys
 
-# ---------------------------------------------------------------- 版本校验
+
+def is_admin() -> bool:
+    """检查当前进程是否以管理员权限运行（非 Windows 返回 True）。"""
+    if sys.platform != "win32":
+        return True
+    try:
+        import ctypes
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def ensure_admin(has_socket: bool) -> bool:
+    """确保启动时申请管理员权限。
+
+    - 通过 PI V2 客户端启动时（带 socket_id），宿主 UI 依据 interface.json 的
+      `permission_required: true` 负责提权；这里若仍非管理员，打印明确告警并拒绝静默脱离 socket。
+    - 独立启动 agent/main.py 时，若非管理员则通过 UAC（ShellExecuteW runas）重启自身。
+    """
+    if is_admin():
+        return True
+    if has_socket:
+        print("[agent] ERROR: 当前未以管理员权限运行。请在宿主 UI 以管理员身份启动（已配置 permission_required: true）。", flush=True)
+        return False
+    try:
+        import ctypes
+        params = " ".join(f'"{a}"' if " " in a else a for a in [os.path.abspath(__file__), *sys.argv[1:]])
+        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, params, None, 1)
+        if rc > 32:
+            print("[agent] 已通过 UAC 申请管理员权限重启", flush=True)
+            raise SystemExit(0)
+        print(f"[agent] UAC 提权被取消或失败（rc={rc}）", flush=True)
+    except SystemExit:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        print(f"[agent] UAC 提权失败：{exc}", flush=True)
+    return False
 
 
 def check_version() -> bool:
-    """比较本机 maafw 与通用 UI 传来的框架版本。
-
-    PI_CLIENT_MAAFW_VERSION 由 PI v2.11.0 约定，带 `v` 前缀，例如 "v5.16.1"。
-    取不到就跳过（开发期直接跑 main.py 时没有这个变量）。
-    """
+    """比较本机 maafw 与通用 UI 传来的框架版本。"""
     client_version = os.environ.get("PI_CLIENT_MAAFW_VERSION", "").strip()
     if not client_version:
         print("[agent] PI_CLIENT_MAAFW_VERSION 未设置，跳过版本校验")
@@ -48,44 +79,60 @@ def check_version() -> bool:
     return True
 
 
-# ---------------------------------------------------------------- 注册
-
-
 def register_custom() -> None:
-    """注册所有 Custom Action。
-
-    注意：register_custom_action 收的是**实例**而不是类。
-    """
+    """注册所有 Custom Action 与 Custom Recognition（传入实例，不是类）。"""
     from maa.agent.agent_server import AgentServer
 
     from custom.action.combat_runner import CombatRunner
-    from custom.action.daily.ui_tasks import MailTask, RewardTask, SignInTask
     from custom.action.env_check import EnvCheck
     from custom.action.fatal_stop import FatalStop
-    from custom.action.hold_until import HoldUntil
     from custom.action.rotation_runner import RotationRunner
+    from custom.action.wavegate_stubs import (
+        CombatLoop,
+        PanelSwitchAction,
+        TrainingCombatLoop,
+        WaveGateRefreshGuard,
+    )
+    from custom.recognition.wavegate_stubs import (
+        CombatHudReady,
+        PanelRoleManager,
+        WaveGateFilterReco,
+    )
 
-    registry = {
+    actions = {
         "EnvCheck": EnvCheck(),
         "FatalStop": FatalStop(),
-        "HoldUntil": HoldUntil(),
         "CombatRunner": CombatRunner(),
         "RotationRunner": RotationRunner(),
-        "MailTask": MailTask(),
-        "SignInTask": SignInTask(),
-        "RewardTask": RewardTask(),
+        "CombatLoop": CombatLoop(),
+        "TrainingCombatLoop": TrainingCombatLoop(),
+        "WaveGateRefreshGuard": WaveGateRefreshGuard(),
+        "PanelSwitchAction": PanelSwitchAction(),
     }
-    for name, inst in registry.items():
+    for name, inst in actions.items():
         if not AgentServer.register_custom_action(name, inst):
             raise RuntimeError(f"注册 Custom Action 失败：{name}")
-    print(f"[agent] Custom Action 注册完成：{', '.join(registry)}")
+
+    recognitions = {
+        "WaveGateFilterReco": WaveGateFilterReco(),
+        "CombatHudReady": CombatHudReady(),
+        "PanelRoleManager": PanelRoleManager(),
+    }
+    for name, inst in recognitions.items():
+        if not AgentServer.register_custom_recognition(name, inst):
+            raise RuntimeError(f"注册 Custom Recognition 失败：{name}")
+
+    print(f"[agent] Custom Action 注册完成：{', '.join(actions)}")
+    print(f"[agent] Custom Recognition 注册完成：{', '.join(recognitions)}")
 
 
 def main() -> int:
+    has_socket = len(sys.argv) > 1 and not sys.argv[-1].startswith("-")
+    if not ensure_admin(has_socket=has_socket):
+        return 1
     if not check_version():
         return 1
 
-    # 让 `python ..\agent\main.py` 也能 import 到同目录下的包
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
     from maa.agent.agent_server import AgentServer
