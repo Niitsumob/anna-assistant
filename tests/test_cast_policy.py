@@ -59,9 +59,12 @@ class CastPolicy(unittest.TestCase):
                     farm.ui_state, "detect", return_value=("world", {"town": 0})), patch.object(
                     farm, "hud_present", return_value=.21), patch.object(
                     farm, "hp_ratio", side_effect=[0, 0] + [1] * hits) as hp, patch.object(
-                    farm.time, "sleep"):
+                    farm.time, "monotonic", return_value=1), patch.object(
+                    farm.time, "sleep") as sleep:
                 self.assertTrue(method(ctrl, verbose=False))
                 self.assertEqual(hp.call_count, hits + 2)
+                waits = [c.args[0] for c in sleep.call_args_list if c.args[0] >= 1]
+                self.assertEqual(waits, [4.0] if hits == 3 else [])
 
     def test_condition_recheck_after_cast(self):
         cfg = {"restore": {"steps": ["A"]},

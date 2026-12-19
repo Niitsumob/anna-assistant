@@ -19,6 +19,21 @@ from tools.ui.skillbar_page import SkillBarCanvas, _qt_key_to_name
 
 
 class Numpad(unittest.TestCase):
+    def test_numlock_uses_plain_scan_for_press_and_release(self):
+        events = []
+
+        def capture(count, ptr, size):
+            key = ptr._obj.ki
+            events.append((key.wVk, key.wScan, key.dwFlags))
+            return 1
+
+        with patch.object(keys, "ensure_focus"), patch.object(keys, "_SendInput", side_effect=capture):
+            self.assertTrue(keys.tap("NUMLOCK", hold_ms=0))
+            self.assertTrue(keys.up(0x90))
+            self.assertTrue(keys.tap("NUMPAD_DIV", hold_ms=0))
+        self.assertEqual(events, [(0, 0x45, 8), (0, 0x45, 10), (0, 0x45, 10),
+                                  (0x6F, 0x35, 1), (0x6F, 0x35, 3)])
+
     def test_binding_to_input(self):
         labels = [_qt_key_to_name(QKeyEvent(QEvent.KeyPress, Qt.Key_0 + i,
                                             Qt.KeypadModifier)) for i in range(10)]

@@ -150,10 +150,15 @@ class ForegroundController:
 
     def __init__(self, hwnd: int, screencap: str = SCREENCAP_FG,
                  mouse: str = MOUSE_FG, key: str = KEY_FG,
-                 hold_ms: int = DEFAULT_HOLD_MS):
+                 hold_ms: int = DEFAULT_HOLD_MS, *, recover=False):
         self.hwnd = hwnd
         self.hold_ms = hold_ms
-        self._ctrl = H.make_ctrl(hwnd, mouse, key, screencap)
+        self.recover = recover
+        if recover:
+            from capture_recovery import CaptureSession
+            self._ctrl = CaptureSession(hwnd, mouse, key, screencap)
+        else:
+            self._ctrl = H.make_ctrl(hwnd, mouse, key, screencap)
 
     def __enter__(self):
         return self
@@ -163,6 +168,9 @@ class ForegroundController:
         return False
 
     def close(self):
+        if self.recover:
+            self._ctrl.close()
+            return
         try:
             self._ctrl.post_inactive().wait()
         except Exception:  # noqa: BLE001

@@ -537,23 +537,27 @@ class GroupRunner:
 
         pressed = 0
         for _ in range(repeat):
-            if self.wall and base_dir in ("LEFT", "RIGHT"):
+            # 战斗期间横向键由整场战斗持有。冷却/无可用技能已在上方返回，
+            # 只有真正要执行的原地组才需要松开行走键。
+            walking = self.wall is not None and base_dir in ("LEFT", "RIGHT")
+            if walking:
                 base_dir = self.wall.direction
+                self.start_walk(base_dir)
+            elif self.wall:
+                self.stop_run()
             dir_held = base_dir
             # **关键**：如果这个方向键已经被 start_run() 按住了，
             # 这里就绝对不能再 press/release —— 否则会把跑步状态打断，
             # 角色停下来，技能全部原地放（2026-12-08 实测踩过）。
-            own_key = (dir_held is not None and self._dir_held != dir_held)
+            own_key = not walking and dir_held is not None and self._dir_held != dir_held
 
             def check_turn(frame):
                 nonlocal dir_held
                 if self.wall.observe(frame):
-                    KB.up(dir_held)
                     dir_held = self.wall.direction
-                    KB.down(dir_held)
+                    self.start_walk(dir_held)
 
-            watch = (self.wall and self.wall.cfg["enabled"] and own_key
-                     and dir_held in ("LEFT", "RIGHT"))
+            watch = walking and self.wall.cfg["enabled"] and self.running() == dir_held
             if own_key:
                 KB.down(dir_held)
                 time.sleep(0.03)
@@ -570,7 +574,9 @@ class GroupRunner:
                            if "_seconds" in self.cfg else legacy_gap)
                     step_dir = st.get("dir") if st.get("dir") in ("UP", "DOWN") else None
                     if step_dir in DIR_KEYS and step_dir != dir_held:
-                        if own_key:
+                        if walking:
+                            self.stop_run()
+                        elif own_key:
                             KB.up(dir_held)
                         if self.before_key:
                             self.before_key()
@@ -580,7 +586,9 @@ class GroupRunner:
                             pressed += self._press(st, gap)
                         finally:
                             KB.up(step_dir)
-                            if own_key:
+                            if walking:
+                                self.start_walk(dir_held)
+                            elif own_key:
                                 KB.down(dir_held)
                                 time.sleep(0.03)
                         if watch:
@@ -659,19 +667,23 @@ class GroupRunner:
         """
         if direction not in DIR_KEYS:
             return False
-        vk = VK[direction]
         if self._dir_held == direction:
             return True
         self.stop_run()
-        KB.down(direction)
-        time.sleep(0.05)
+        if not KB.down(direction):
+            return False
         self._dir_held = direction
+        if self.wall and direction in ("LEFT", "RIGHT"):
+            self.wall.resume()
+        time.sleep(0.05)
         return True
 
     def stop_run(self):
         if self._dir_held:
             KB.up(self._dir_held)
             self._dir_held = None
+        if self.wall:
+            self.wall.pause()
 
     def running(self) -> str | None:
         return self._dir_held

@@ -43,6 +43,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bg  # noqa: E402
+from capture_recovery import CaptureWatch
 import dungeon_death  # noqa: E402
 import dungeon_gate as gate  # noqa: E402
 import entry_ui  # noqa: E402
@@ -70,7 +71,7 @@ HUD_ENTER_MIN = 0.15
 
 #: HUD 出现后再等多久，让入场动画走完（之后按键才有效）。
 #: 2026-12-13 加；太短会把 C→A 发在动画里（C 生效、A 被吃 → BUFF 没开）。
-ANIM_WAIT = 1.6
+ANIM_WAIT = 4.0  # 首次连续看到血条后，给入场动画留出可操作前的等待时间
 
 # ---- 整合入场系统
 FAV_1 = (142, 127)               # 收藏夹1
@@ -191,14 +192,22 @@ def _wait_gate(ctrl, timeout: float = 15.0, verbose: bool = True) -> bool:
 
     F5 之后有一段加载，模板判据要等 UI 画完才成立；OCR 更早能认出来。
     """
-    t0 = time.time()
-    while time.time() - t0 < timeout:
-        frame = ctrl.post_screencap().wait().get()
-        if in_gate(frame):
+    watch = CaptureWatch(ctrl, "gate")
+    watch.transition()
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout:
+        frame = watch.read()
+        if frame is not None and in_gate(frame):
+            watch.known()
             if verbose:
-                print(f"  选图界面已就绪（{time.time()-t0:.1f}s）", flush=True)
+                print(f"  选图界面已就绪（{time.monotonic()-t0:.1f}s）", flush=True)
             return True
+        if frame is not None and entry_ui.is_entry(frame):
+            watch.known()
+        else:
+            watch.unknown()
         time.sleep(0.6)
+    watch.timeout()
     if verbose:
         print(f"  {timeout:.0f}s 内没等到选图界面", flush=True)
     return False
@@ -207,26 +216,32 @@ def _wait_gate(ctrl, timeout: float = 15.0, verbose: bool = True) -> bool:
 def open_after_switch(ctrl, timeout=60, verbose=True):
     """切号后的加载、迟到公告和吞点击只在城镇内恢复，绝不走脱离副本。"""
     import panel_reader as panel
+    watch = CaptureWatch(ctrl, "entrance")
     start = next_click = time.monotonic()
     clicks = notices = 0
     last = None
     while time.monotonic() - start < timeout:
-        frame = ctrl.post_screencap().wait().get()
+        frame = watch.read()
         now = time.monotonic()
         if frame is None or not frame.size:
+            watch.unknown()
             stage = "等待截图"
         elif gate.is_gate(frame) or entry_ui.is_entry(frame):
+            watch.known()
             if verbose:
                 print(f"  [town] 入口已响应 +{now-start:.1f}s，点击 {clicks} 次", flush=True)
             return True
         elif notices < 3 and panel.close_town_notice(ctrl, frame, verbose):
+            watch.known()
             notices += 1
             stage = "关闭迟到公告"
         elif scene.quickmenu_open(frame):
+            watch.known()
             KB.tap("ESC")
             time.sleep(1)
             stage = "关闭快捷菜单"
         elif panel.town_ready(frame):
+            watch.known()
             stage = "等待入口响应"
             if now >= next_click and clicks < 6:
                 clicks += 1
@@ -235,11 +250,13 @@ def open_after_switch(ctrl, timeout=60, verbose=True):
                 click(ctrl, HUD_ENTRY, settle=0.45)
                 next_click = time.monotonic() + min(8, 2 * clicks)
         else:
+            watch.unknown()
             stage = "等待城镇加载"
         if verbose and stage != last:
             print(f"  [town] +{now-start:.1f}s {stage}", flush=True)
         last = stage
         time.sleep(0.35)
+    watch.timeout()
     if verbose:
         print(f"  [town] 等入口超时，最后状态 {last}，点击 {clicks} 次", flush=True)
     return False
@@ -255,10 +272,21 @@ def enter_wavegate(ctrl, verbose=True) -> bool:
       4. **角色死了**    -> 先复活（不然一切操作都是空按）
       5. 还留在副本里    -> 先走退出流程
     """
-    for _ in range(6):
-        frame = ctrl.post_screencap().wait().get()
+    watch = CaptureWatch(ctrl, "navigate")
+    attempts = 0
+    deadline = time.monotonic() + 45
+    while attempts < 6:
+        frame = watch.read()
+        if frame is None:
+            watch.unknown()
+            if time.monotonic() >= deadline:
+                watch.timeout()
+                return False
+            time.sleep(.4)
+            continue
 
         if in_gate(frame):
+            watch.known()
             if verbose:
                 print("  已在波动门选图界面", flush=True)
             return True
@@ -266,12 +294,15 @@ def enter_wavegate(ctrl, verbose=True) -> bool:
         # 这些文字一直在（用户 2026-12-16 建议）。不加这一步会在过渡帧
         # 掉进「尝试退出副本」把自己打断。
         if entry_ui.is_gate_by_ocr(frame):
+            watch.known()
             if verbose:
                 print("  已在波动门选图界面（OCR 判定）", flush=True)
             return True
 
+        attempts += 1
         # 整合入场系统：按窗口标题认（不依赖 ui_state，那个跟标签页高亮状态有关）
         if entry_ui.is_entry(frame):
+            watch.known()
             if verbose:
                 print("  在整合入场系统：副本分类 → 特殊 → 波动门", flush=True)
             if entry_ui.prepare_wavegate(ctrl, verbose=verbose):
@@ -301,6 +332,7 @@ def enter_wavegate(ctrl, verbose=True) -> bool:
         # （城镇右下那排 HUD 图标跟菜单模板撞了），照它的结果按 ESC 会
         # 「关菜单 → 开菜单 → 关菜单」无限循环，看起来就是一直在按 ESC。
         if scene.quickmenu_open(frame):
+            watch.known()
             if verbose:
                 print("  快捷菜单开着，先关掉", flush=True)
             KB.tap("ESC")
@@ -309,6 +341,7 @@ def enter_wavegate(ctrl, verbose=True) -> bool:
 
         # 死了就复活，否则后面的每一次按键都没有意义
         if dungeon_death.is_dead(frame):
+            watch.known()
             if verbose:
                 print("  角色死了，先复活", flush=True)
             if not dungeon_death.revive(ctrl, verbose=verbose):
@@ -316,6 +349,7 @@ def enter_wavegate(ctrl, verbose=True) -> bool:
             continue
 
         if st == "entry":
+            watch.known()
             # 兜底：上面用标题模板没认出来、但 ui_state 认成 entry 的情况
             if verbose:
                 print("  在整合入场系统（ui_state 判定），走三步导航", flush=True)
@@ -334,12 +368,22 @@ def enter_wavegate(ctrl, verbose=True) -> bool:
             continue
 
         if scene.is_free_town(frame):
+            watch.known()
             if verbose:
                 print("  在城镇，打开剧本快速入口", flush=True)
             click(ctrl, HUD_ENTRY, settle=2.4)
             continue
 
-        # 其他情况（还在副本里 / 副本内菜单开着）-> 走退出流程
+        # 未确认副本时只恢复截图，避免加载期间误开菜单。
+        if watch.enabled and not scene.result_menu_open(frame) and hud_present(frame) < HUD_ENTER_MIN:
+            watch.unknown()
+            if time.monotonic() >= deadline:
+                watch.timeout()
+                return False
+            attempts -= 1
+            time.sleep(.4)
+            continue
+        watch.known()
         if verbose:
             print(f"  当前 {st}，尝试退出副本回到城镇", flush=True)
         if gate.exit_dungeon(ctrl, timeout=40, verbose=verbose):
@@ -348,8 +392,8 @@ def enter_wavegate(ctrl, verbose=True) -> bool:
         KB.tap("ESC")
         time.sleep(1.4)
 
-    frame = ctrl.post_screencap().wait().get()
-    ok = in_gate(frame)
+    frame = watch.read()
+    ok = frame is not None and in_gate(frame)
     if verbose and not ok:
         print("  最终没能到选图界面", flush=True)
     return ok
@@ -447,7 +491,17 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True, runner=None) -> FarmRe
 
     def still_fighting():
         current = ctrl.post_screencap().wait().get()
-        return not gate.is_gate(current) and not dungeon_death.is_dead(current)
+        return combat_frame(current)
+
+    def combat_frame(current):
+        if gate.is_gate(current) or dungeon_death.is_dead(current):
+            runner.stop_run()
+            return False
+        return True
+
+    def observe_walk(current):
+        if wall.observe(current):
+            runner.start_walk(wall.direction)
 
     # 每组之间检查条件。触发组执行后刷新画面，再判断下一条。
     def conditions(current=None):
@@ -466,6 +520,10 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True, runner=None) -> FarmRe
         return True
 
     wall = WallTurn(runner.stuck_config(), verbose)
+    if Path(__file__).with_name("walk_observer.enabled").is_file():
+        import walk_observer
+        wall.observer = walk_observer
+    wall.pause()  # 实际按下横向键后才开始累计受阻时间
     runner.wall = wall
     stuck_floor, stuck_ratio = wall.cfg["floor"], wall.cfg["ratio"]
     if verbose and wall.cfg["enabled"]:
@@ -509,11 +567,12 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True, runner=None) -> FarmRe
                 adv = detect_advance_multi(frames)
                 if adv.side in ("left", "right"):
                     want = DIR_TO_KEY[adv.side]
-                    if want != wall.direction:
+                    if wall.advance(want):
+                        if runner.running():
+                            runner.start_walk(want)
                         if verbose:
                             print(f"  [advance] {time.time()-t0:.0f}s 前进标识在"
                                   f"{adv.side} -> 方向改成 {want}", flush=True)
-                        wall.advance(want)
             res.direction = wall.direction.lower()
 
             rnd += 1
@@ -532,9 +591,9 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True, runner=None) -> FarmRe
             # 不根据组名加塞位移技能。按用户设置的顺序推进。
             runner.wait(0.10)
             quiet = ctrl.post_screencap().wait().get()
-            if gate.is_gate(quiet) or dungeon_death.is_dead(quiet):
+            if not combat_frame(quiet):
                 continue
-            wall.observe(quiet)
+            observe_walk(quiet)
 
             # 组内技能间隙和组间共用同一个换向判定。
             cleared = False
@@ -560,19 +619,19 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True, runner=None) -> FarmRe
                     cleared = True
                     break
                 if dungeon_death.is_dead(shot):
+                    runner.stop_run()
                     interrupted = True
                     break
-                wall.observe(shot)
+                observe_walk(shot)
 
             if cleared:
                 break
             if interrupted:
                 continue
             if res.keys == before:
-                # 全部在冷却时短走一步，下一轮重新判断，不擅自释放位移组。
+                # 冷却期间跨轮保持普通行走，不双击，不额外释放位移技能。
                 runner.start_walk(wall.direction)
                 runner.wait(0.10)
-                runner.stop_run()
 
             # 注意：这里**不再**硬编码「每 N 轮放一次闪避/打断/回蓝」。
             # 2026-12-09 用户反馈「我没把闪避和打断编进循环，它自己还在放」——
@@ -706,7 +765,8 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
             break
         if res.stop_reason == "revive_failed":
             return res
-        if attempt or not gate.is_gate(ctrl.post_screencap().wait().get()):
+        retry_frame = None if attempt else CaptureWatch(ctrl, "entry").read()
+        if retry_frame is None or not gate.is_gate(retry_frame):
             res.stop_reason = "entry_unconfirmed"
             res.notes.append("进不了副本")
             return res
@@ -783,19 +843,28 @@ def run_once(ctrl, fight_seconds: float = 180, verbose=True,
 def _wait_combat_hud(ctrl, timeout, verbose, result, *, entering):
     """进本后高频采样只用当前帧模板，避免整屏 OCR 阻塞和旧选图缓存。"""
     start = time.monotonic()
+    watch = CaptureWatch(ctrl, "entry" if entering else "buff")
+    if entering:
+        watch.transition()
     last_log = -10.0
     hits = 0
     gate_since = None
     first = None
     while time.monotonic() - start < timeout:
-        frame = ctrl.post_screencap().wait().get()
+        frame = watch.read()
         now = time.monotonic()
-        if gate.is_gate(frame):
+        if frame is None:
+            watch.unknown()
+            hits = 0
+            gate_since = None
+        elif gate.is_gate(frame):
+            watch.known()
             gate_since = now if gate_since is None else gate_since
             if now - gate_since >= 6.0:
                 return False
             hits = 0
         elif dungeon_death.is_dead(frame):
+            watch.known()
             if result is not None:
                 result.deaths += 1
             if not dungeon_death.revive(ctrl, verbose=verbose):
@@ -811,6 +880,7 @@ def _wait_combat_hud(ctrl, timeout, verbose, result, *, entering):
             hud = hud_present(frame)
             hp = hp_ratio(frame)
             if st != "town" and town < 0.35 and hud >= HUD_ENTER_MIN and hp > 0:
+                watch.known()
                 if not hits:
                     first = now
                     if verbose and entering:
@@ -820,19 +890,27 @@ def _wait_combat_hud(ctrl, timeout, verbose, result, *, entering):
                 if hits >= (3 if entering else 2):
                     if entering:
                         # 连续确认的时间计入入场动画，避免叠加固定等待。
-                        time.sleep(max(0.0, ANIM_WAIT - (time.monotonic() - first)))
+                        delay = max(0.0, ANIM_WAIT - (time.monotonic() - first))
+                        if verbose:
+                            print(f"  [entry] 入场动画再等 {delay:.2f}s，随后复核战斗界面", flush=True)
+                        time.sleep(delay)
                     if verbose:
                         tag = "entry" if entering else "buff"
                         print(f"  [{tag}] 画面就绪，耗时 {time.monotonic()-start:.2f}s "
                               f"hp={hp:.2f}", flush=True)
                     return True
             else:
+                if st == "town" or town >= 0.5:
+                    watch.known()
+                else:
+                    watch.unknown()
                 hits = 0
                 if verbose and now - start - last_log >= 10:
                     last_log = now - start
                     print(f"  [entry] 等待 {last_log:.1f}s state={st} town={town:.2f} "
                           f"hud={hud:.2f} hp={hp:.2f}", flush=True)
         time.sleep(0.12)
+    watch.timeout()
     if verbose:
         print(f"  [entry] 等 {timeout:.0f}s 画面仍未就绪", flush=True)
     return False
@@ -870,7 +948,7 @@ def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
 
     results = []
-    with bg.ForegroundController(win.hwnd) as fg:
+    with bg.ForegroundController(win.hwnd, recover=True) as fg:
         for i in range(args.runs):
             print(f"\n########## 第 {i+1} 趟 ##########", flush=True)
             if args.stuck_debug:

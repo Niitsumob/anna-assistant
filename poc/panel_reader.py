@@ -30,6 +30,7 @@ import panel_geom as PG
 import panel_status as PS
 import ui_coords
 import ui_state
+from capture_recovery import CaptureWatch
 
 # 面板底部分页 / 退出按钮（1280×720 规范坐标，实际位置靠 geom 映射）
 PREV_BTN = (569, 665)
@@ -135,32 +136,36 @@ def ensure_town(c, verbose: bool = True, tries: int = 2, *,
     # 给末帧才出现的城镇一次独立复核机会，绝不靠一帧放行。
     grace_used = False
     last_report = start
-    focused = False
+    watch = CaptureWatch(c, "town")
     previous = None
     state = "other"
     actions = moves = town_hits = checks = 0
     notices = 0
     while (now := time.monotonic()) < deadline:
-        try:
-            frame = c.post_screencap().wait().get()
-        except Exception:
-            frame = None
+        frame = watch.read()
         if notices < 3 and close_town_notice(c, frame, verbose):
+            watch.known()
             notices += 1
             town_hits = 0
             continue
         details = []
         state = scene.where(frame, details=details)
         checks += 1
-        if state == "other" and not focused and KB.target() is not None:
-            focused = True
-            KB.ensure_focus(force=True)
+        if state == "other":
+            watch.unknown()
+        else:
+            watch.known()
         if verbose and (state != previous or (state == "result" and moves == 1)
                         or now - last_report >= 10):
             last_report = now
             if state == "other":
-                if frame is None or not frame.size:
-                    details.append("截图为空")
+                if watch.loading:
+                    details.append("加载过渡")
+                elif frame is None or not frame.size:
+                    if watch.enabled:
+                        details.append(watch.reason)
+                    else:
+                        details.append("截图为空")
                 else:
                     small = frame[::12, ::12, :3]
                     details.append(f"亮度 {small.mean():.0f}±{small.std():.0f}，"
@@ -196,6 +201,7 @@ def ensure_town(c, verbose: bool = True, tries: int = 2, *,
             moves += 1
             # 回城后留出独立加载时间。只在首次发出回城操作时计算。
             if sent and load_timeout is not None:
+                watch.transition()
                 deadline = time.monotonic() + load_timeout
                 load_timeout = None  # F3 重试不再延长等待
             time.sleep(1.2)
@@ -207,6 +213,7 @@ def ensure_town(c, verbose: bool = True, tries: int = 2, *,
             print(f"  [{prefix}] 按 ESC 关闭 {state}", flush=True)
         KB.tap("ESC")
         time.sleep(1.6)
+    watch.timeout()
     if verbose:
         print(f"  [{prefix}] 未确认回城，最后场景 {state}，检查 {checks} 次，"
               f"回城操作 {moves} 次，ESC {actions} 次，停止打开面板", flush=True)
@@ -510,25 +517,29 @@ def town_ready(frame):
 
 def wait_switched(c, timeout, verbose):
     start = time.monotonic()
+    watch = CaptureWatch(c, "switch")
+    watch.transition()
     hits = notices = 0
     last = None
     while time.monotonic() - start < timeout:
-        try:
-            f = c.post_screencap().wait().get()
-        except Exception:
-            f = None
+        f = watch.read()
         ready = False
         if f is None or not f.size:
+            watch.unknown()
             stage = "等待截图"
         elif PG.locate(f) is not None:
+            watch.known()
             stage = "等待面板关闭"
         elif notices < 3 and close_town_notice(c, f, verbose):
+            watch.known()
             notices += 1
             stage = "关闭城镇公告"
         elif town_ready(f):
+            watch.known()
             ready = True
             stage = "城镇和角色界面已出现"
         else:
+            watch.unknown()
             stage = "等待加载"
         hits = hits + 1 if ready else 0
         if verbose and last != stage:
@@ -537,6 +548,7 @@ def wait_switched(c, timeout, verbose):
         if hits >= 3:
             return True
         time.sleep(0.4)
+    watch.timeout()
     if verbose:
         print(f"  [panel] 切号超时，最后状态 {last}", flush=True)
     return False

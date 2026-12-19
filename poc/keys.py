@@ -112,6 +112,15 @@ def target() -> int | None:
     return _TARGET_HWND
 
 
+def window_exists(hwnd: int) -> bool:
+    return bool(_user32.IsWindow(wintypes.HWND(hwnd)))
+
+
+def is_foreground(hwnd: int) -> bool:
+    return bool(hwnd and _user32.GetForegroundWindow() == hwnd
+                and not _user32.IsIconic(wintypes.HWND(hwnd)))
+
+
 def ensure_focus(force: bool = False) -> bool:
     """确保游戏窗口在前台。返回当前是否在前台。"""
     global _LAST_FOCUS
@@ -255,10 +264,15 @@ def _send(vk: int, keyup: bool, with_scancode: bool = True) -> bool:
     flags = 0
     if keyup:
         flags |= KEYEVENTF_KEYUP
-    if vk in _EXTENDED:
-        flags |= KEYEVENTF_EXTENDEDKEY
-
-    scan = _scancode(vk) if with_scancode else 0
+    # 训练场 ZeroTwo 实测：带 E0 的 NumLock 只切换系统状态，
+    # 游戏技能栏接受无 E0 的 0x45 扫描码。按下和松开使用同一编码。
+    if vk == VK["NUMLOCK"] and with_scancode:
+        flags |= KEYEVENTF_SCANCODE
+        vk, scan = 0, 0x45
+    else:
+        if vk in _EXTENDED:
+            flags |= KEYEVENTF_EXTENDEDKEY
+        scan = _scancode(vk) if with_scancode else 0
     inp = INPUT()
     inp.type = INPUT_KEYBOARD
     inp.ki = KEYBDINPUT(wVk=vk, wScan=scan, dwFlags=flags,

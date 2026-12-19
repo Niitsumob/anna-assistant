@@ -42,7 +42,7 @@ DEFAULTS = {
     "ratio": 0.5,         # 相对判据：低于「最近平时值」的这个比例就算没动
     "window_s": 0.8,      # 和多少秒前的帧比
     "hold_s": 0.6,        # 连续「没动」这么久就回头
-    "cooldown_s": 1.5,    # 换完方向至少隔这么久再判，免得来回抖
+    "cooldown_s": 2.5,    # 撞墙和前进箭头共用换向冷却
     "count": 2,           # 还要连续几次读数都低才算数
     "region": [0.25, 0.08, 0.92, 0.80],   # 世界区域（相对坐标 x0,y0,x1,y1）
     "grid": [64, 36],     # 把世界区域缩成多少格
@@ -109,6 +109,8 @@ def world_score(a, b, region=None, grid=None) -> float:
 class WallTurn:
     """同一场战斗只保留一个前进方向。组内和组间共用采样时钟和历史。"""
     period = 0.30
+    turn_window = 8.0
+    protection = 5.0
 
     def __init__(self, settings, verbose=False):
         self.cfg = config(settings)
@@ -116,8 +118,11 @@ class WallTurn:
         self.verbose = verbose
         self.start = time.monotonic()
         self.last_turn = float("-inf")
+        self.blocked_until = float("-inf")
+        self.paused_at = None
         self.turns = 0
         self.scores = []
+        self.observer = None
         self.reset()
 
     def reset(self):
@@ -128,15 +133,45 @@ class WallTurn:
         self.next_sample = 0.0
         self.base = None
 
-    def advance(self, direction):
-        if direction in ("LEFT", "RIGHT") and direction != self.direction:
-            self.direction = direction
+    def pause(self):
+        if self.paused_at is None:
+            self.paused_at = time.monotonic()
+
+    def resume(self):
+        """短暂松键只冻结采样历史，换向保护仍按真实时间计算。"""
+        if self.paused_at is None:
+            return
+        gap = time.monotonic() - self.paused_at
+        self.paused_at = None
+        if gap > self.cfg["window_s"] + self.period:
             self.reset()
+        elif self.history:
+            self.history = [(t + gap, grid, probe) for t, grid, probe in self.history]
+            self.next_sample += gap
+            if self.since is not None:
+                self.since += gap
+
+    def advance(self, direction):
+        if direction not in ("LEFT", "RIGHT") or direction == self.direction:
+            return False
+        now = time.monotonic()
+        if now < self.blocked_until or now - self.last_turn < self.cfg["cooldown_s"]:
+            return False
+        if now - self.last_turn < self.turn_window:
+            # 第二次以后至少保护 5 秒，同时保证滚动 8 秒内不出现第三次。
+            self.blocked_until = max(now + self.protection, self.last_turn + self.turn_window)
+            if self.verbose:
+                print(f"  [turn] 连续换向，保持 {direction} "
+                      f"{self.blocked_until-now:.1f}s", flush=True)
+        self.last_turn = now
+        self.direction = direction
+        self.reset()
+        return True
 
     def observe(self, frame):
         now = time.monotonic()
         cfg = self.cfg
-        if not cfg["enabled"] or now < self.next_sample:
+        if self.paused_at is not None or not cfg["enabled"] or now < self.next_sample:
             return False
         grid = _world_grid(frame, cfg["region"], cfg["grid"])
         if grid is None:
@@ -145,14 +180,29 @@ class WallTurn:
         if self.history and now - self.history[-1][0] > window + self.period:
             self.reset()  # 长按、过场、掉帧期间不累计静止时间
         self.next_sample = now + self.period
-        self.history = [(t, g) for t, g in self.history if now - t <= window + self.period]
-        self.history.append((now, grid))
+        self.history = [row for row in self.history if now - row[0] <= window + self.period]
+        probe = None
+        if self.observer is not None:
+            try:
+                probe = self.observer.sample(frame)
+            except Exception as exc:
+                self.observer = None
+                print(f"  [位移对照] 采样已关闭 {type(exc).__name__}", flush=True)
+        self.history.append((now, grid, probe))
         if len(self.history) < 2:
             return False
-        stamp, ref = min(self.history[:-1], key=lambda item: abs(now - item[0] - window))
+        stamp, ref, previous = min(self.history[:-1], key=lambda item: abs(now - item[0] - window))
         if now - stamp < min(window, max(self.period, cfg["hold_s"])):
             return False
         diff = float(np.median(cv2.absdiff(ref, grid)))
+        if previous is not None and probe is not None:
+            try:
+                state, dx, bg = self.observer.compare(previous, probe)
+                print(f"  [位移对照] {now-self.start:.2f}s {self.direction} 旧差值={diff:.1f} "
+                      f"角色dx={dx} 背景dx={bg} {state}", flush=True)
+            except Exception as exc:
+                self.observer = None
+                print(f"  [位移对照] 比较已关闭 {type(exc).__name__}", flush=True)
         self.scores.append(diff)
         self.base = sorted(self.recent)[len(self.recent)//2] if len(self.recent) >= 3 else None
         self.recent.append(diff)
@@ -168,12 +218,11 @@ class WallTurn:
             return False
         if self.since is None:
             self.since = stamp
-        if (self.hits < cfg["count"] or now - self.since < cfg["hold_s"]
-                or now - self.last_turn < cfg["cooldown_s"]):
+        if self.hits < cfg["count"] or now - self.since < cfg["hold_s"]:
             return False
-        self.last_turn = now
+        if not self.advance("LEFT" if self.direction == "RIGHT" else "RIGHT"):
+            return False
         self.turns += 1
-        self.advance("LEFT" if self.direction == "RIGHT" else "RIGHT")
         if self.verbose:
             print(f"  [stuck] {now-self.start:.2f}s 画面变化={diff:.1f}，"
                   f"窗口={now-stamp:.2f}s，换方向 -> {self.direction}", flush=True)

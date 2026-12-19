@@ -44,6 +44,7 @@ import harness as H  # noqa: E402
 import keys as KB  # noqa: E402
 import panel_reader as PR  # noqa: E402
 import skill_groups as SG  # noqa: E402
+from capture_recovery import CaptureWatch
 
 WORKSPACE = Path(__file__).resolve().parent.parent
 SKILLS_DIR = WORKSPACE / "poc" / "skills"
@@ -391,32 +392,40 @@ def restore_positions(state, rows):
 def recover_scene(c):
     """暂停期间游戏仍在运行。只在连续确认战斗界面后尝试退出。"""
     import scene
+    watch = CaptureWatch(c, "resume")
     hits = 0
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
-        frame = c.post_screencap().wait().get()
+        frame = watch.read()
         if frame is None or not frame.size:
+            watch.unknown()
             hits = 0
             time.sleep(.4)
             continue
         if GS.has_refresh_dialog(frame):
+            watch.known()
             KB.tap("ESC")
             time.sleep(.6)
             continue
         if F.dungeon_death.is_dead(frame):
+            watch.known()
             if not F.dungeon_death.revive(c):
                 return False
             hits = 0
             continue
         if scene.where(frame) != "other":
+            watch.known()
             return True
         if F.hud_present(frame) >= F.HUD_ENTER_MIN and F.hp_ratio(frame) > 0:
+            watch.known()
             hits += 1
             if hits >= 3:
                 return gate.exit_dungeon(c)
         else:
+            watch.unknown()
             hits = 0
         time.sleep(.35)
+    watch.timeout()
     return False
 
 
@@ -498,7 +507,7 @@ def main() -> int:
     #: **进本不重置、换角色才重置**。字典以便传引用给 filter_gate 累加。
     refresh_counter: dict = {"used": 0}
 
-    with bg.ForegroundController(win.hwnd) as fg:
+    with bg.ForegroundController(win.hwnd, recover=True) as fg:
         c = fg._ctrl
 
         if saved and not recover_scene(c):
