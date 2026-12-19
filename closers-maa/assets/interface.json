@@ -7,47 +7,17 @@
     "license": "自用，不公开分发",
     "controller": [
         {
-            "name": "Win32-Background",
-            "label": "后台（推荐，不抢焦点）",
-            "description": "参考 MaaFW 文档 2.4 节及实测：Background (FramePool|PrintWindow) 穿透遮挡并支持伪最小化；CLOSERS 检测实际光标位置，因此鼠标使用 SendMessageWithCursorPos + PostMessage 键盘。",
+            "name": "win32-Default",
+            "label": "默认（前台，保持游戏置顶）",
+            "description": "保持游戏前台运行（管理员权限），win32 参数已按实测配置。",
             "type": "Win32",
             "display_short_side": 1080,
             "permission_required": true,
             "win32": {
                 "class_regex": "Direct3DWindowClass",
                 "window_regex": "CLOSERS",
-                "screencap": "Background",
+                "screencap": "ScreenDC",
                 "mouse": "SendMessageWithCursorPos",
-                "keyboard": "PostMessage"
-            }
-        },
-        {
-            "name": "Win32-Background-CursorPos",
-            "label": "后台（兼容，短暂移光标）",
-            "description": "用于检测实际光标位置的界面（如悬停提示框）：Background 截图 + SendMessageWithCursorPos 鼠标 + PostMessage 键盘。",
-            "type": "Win32",
-            "display_short_side": 720,
-            "permission_required": true,
-            "win32": {
-                "class_regex": "Direct3DWindowClass",
-                "window_regex": "CLOSERS",
-                "screencap": "Background",
-                "mouse": "SendMessageWithCursorPos",
-                "keyboard": "PostMessage"
-            }
-        },
-        {
-            "name": "Win32-Front",
-            "label": "前台（战斗兜底，抢占键盘）",
-            "description": "当目标游戏拦截后台消息键盘时使用：Foreground (DXGI_DesktopDup_Window|ScreenDC) 截图 + SendMessage 鼠标 + Seize 键盘。",
-            "type": "Win32",
-            "display_short_side": 720,
-            "permission_required": true,
-            "win32": {
-                "class_regex": "Direct3DWindowClass",
-                "window_regex": "CLOSERS",
-                "screencap": "Foreground",
-                "mouse": "SendMessage",
                 "keyboard": "Seize"
             }
         }
@@ -68,53 +38,80 @@
             "name": "WaveGate_Rotate",
             "label": "波动门（多角色轮换）",
             "entry": "WaveGate_Rotate",
-            "controller": ["Win32-Background", "Win32-Background-CursorPos", "Win32-Front"],
+            "controller": ["win32-Default"],
             "group": ["轮换"]
         },
         {
             "name": "WaveGate_Single",
             "label": "波动门（单角色）",
             "entry": "WaveGate_Single",
-            "controller": ["Win32-Background", "Win32-Background-CursorPos", "Win32-Front"],
+            "controller": ["win32-Default"],
             "group": ["日常副本"]
         },
         {
             "name": "Training_Verify",
             "label": "训练场实测",
             "entry": "Training_Verify",
-            "controller": ["Win32-Background", "Win32-Background-CursorPos", "Win32-Front"],
+            "controller": ["win32-Default"],
             "group": ["诊断"]
         },
         {
-            "name": "Daily_Mail",
-            "label": "邮件领取",
-            "entry": "Daily_Mail",
-            "controller": ["Win32-Background", "Win32-Background-CursorPos", "Win32-Front"],
-            "group": ["界面日常"]
-        },
-        {
-            "name": "Daily_SignIn",
-            "label": "每日签到（EV 活动面板）",
-            "entry": "Daily_SignIn",
-            "controller": ["Win32-Background", "Win32-Background-CursorPos", "Win32-Front"],
-            "group": ["界面日常"]
-        },
-        {
-            "name": "Daily_Reward",
-            "label": "每日任务奖励（全部领取）",
-            "entry": "Daily_Reward",
-            "controller": ["Win32-Background", "Win32-Background-CursorPos", "Win32-Front"],
-            "group": ["界面日常"]
+            "name": "Daily_Task",
+            "label": "每日任务",
+            "entry": "Daily_Task",
+            "controller": ["win32-Default"],
+            "group": ["界面日常"],
+            "option": ["Daily_SubTasks"]
         },
         {
             "name": "Env_Check",
             "label": "环境自检",
             "entry": "Env_Check",
-            "controller": ["Win32-Background", "Win32-Background-CursorPos", "Win32-Front"],
+            "controller": ["win32-Default"],
             "group": ["诊断"]
         }
     ],
-    "option": {},
+    "option": {
+        "Daily_SubTasks": {
+            "type": "checkbox",
+            "label": "子任务",
+            "description": "勾选要执行的每日子任务（按 邮件 → 签到 → 每日任务奖励 顺序执行）",
+            "min_count": 1,
+            "default_case": ["mail", "signin", "reward"],
+            "cases": [
+                {
+                    "name": "mail",
+                    "label": "邮件领取",
+                    "description": "打开快捷菜单 → 邮件 → 全选 → 选择接收 → 关闭",
+                    "pipeline_override": {
+                        "Daily_Mail_Slot": {
+                            "enabled": true
+                        }
+                    }
+                },
+                {
+                    "name": "signin",
+                    "label": "每日签到（EV 活动面板）",
+                    "description": "打开 EV 活动面板 → 每日签到奖励 → 关闭",
+                    "pipeline_override": {
+                        "Daily_SignIn_Slot": {
+                            "enabled": true
+                        }
+                    }
+                },
+                {
+                    "name": "reward",
+                    "label": "每日任务奖励（全部领取）",
+                    "description": "打开每日任务面板 → 全部领取 → 关闭",
+                    "pipeline_override": {
+                        "Daily_Reward_Slot": {
+                            "enabled": true
+                        }
+                    }
+                }
+            ]
+        }
+    },
     "group": [
         { "name": "界面日常" },
         { "name": "日常副本" },

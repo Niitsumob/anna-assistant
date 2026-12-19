@@ -1,0 +1,259 @@
+{
+    "Daily_Reward_Flow": {
+      "timeout": 20000,
+      "focus": "每日任务奖励：先 OCR 确认窗口是否已开；未开则点击固定 UI 按钮打开",
+      "next": [
+        "Daily_Reward_CheckOpen",
+        "[JumpBack]Daily_Reward_ClickButton"
+      ],
+      "on_error": [
+        "[Anchor]Daily_After_Reward"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 0,
+          "y": 389
+        }
+      }
+    },
+    "Daily_Reward_ClickButton": {
+      "max_hit": 3,
+      "action": {
+        "type": "Click",
+        "param": {
+          "target": [
+            675,
+            943,
+            17,
+            16
+          ]
+        }
+      },
+      "post_delay": 1200,
+      "focus": "每日任务奖励：点击 UI 固定位置的每日任务按钮",
+      "$__mpe_code": {
+        "position": {
+          "x": 320,
+          "y": 0
+        }
+      }
+    },
+    "Daily_Reward_CheckOpen": {
+      "recognition": {
+        "type": "OCR",
+        "param": {
+          "roi": [
+            341,
+            198,
+            87,
+            27
+          ],
+          "expected": [
+            "每日任务"
+          ]
+        }
+      },
+      "timeout": 5000,
+      "focus": "每日任务奖励：OCR 确认每日任务窗口已打开；若无可领取则直接关闭",
+      "on_error": [
+        "Daily_Reward_Close"
+      ],
+      "next": [
+        "[JumpBack]Daily_Reward_skip"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 320,
+          "y": 360
+        }
+      }
+    },
+    "Daily_Reward_ClaimAll": {
+      "recognition": {
+        "type": "OCR",
+        "param": {
+          "roi": [
+            1380,
+            852,
+            171,
+            43
+          ],
+          "expected": [
+            "全部领取"
+          ]
+        }
+      },
+      "action": {
+        "type": "Click",
+        "param": {
+          "target": true
+        }
+      },
+      "post_delay": 2000,
+      "focus": "每日任务奖励：仅 OCR「领取全部」按钮并点击，领取后延迟 2 秒",
+      "next": [
+        "Daily_Reward_PressESC_Popup"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 643,
+          "y": 292
+        }
+      }
+    },
+    "Daily_Reward_PressESC_Popup": {
+      "action": {
+        "type": "ClickKey",
+        "param": {
+          "key": 27
+        }
+      },
+      "post_delay": 1000,
+      "focus": "每日任务奖励：领取后按第一次 ESC 关闭奖励弹窗，再延迟 1 秒",
+      "next": [
+        "Daily_Reward_PressESC_Panel"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 965,
+          "y": 318
+        }
+      }
+    },
+    "Daily_Reward_PressESC_Panel": {
+      "action": {
+        "type": "ClickKey",
+        "param": {
+          "key": 27
+        }
+      },
+      "post_delay": 800,
+      "focus": "每日任务奖励：按第二次 ESC 退出每日任务菜单",
+      "next": [
+        "Daily_Reward_Close"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 1280,
+          "y": 332
+        }
+      }
+    },
+    "Daily_Reward_Close": {
+      "timeout": 12000,
+      "focus": "每日任务奖励：确认窗口是否已关闭；未关闭则补按 ESC",
+      "next": [
+        "Daily_Reward_Done",
+        "[JumpBack]Daily_Reward_PressESC_Retry"
+      ],
+      "on_error": [
+        "[Anchor]Daily_After_Reward"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 1609,
+          "y": 354
+        }
+      }
+    },
+    "Daily_Reward_PressESC_Retry": {
+      "max_hit": 4,
+      "action": {
+        "type": "ClickKey",
+        "param": {
+          "key": 27
+        }
+      },
+      "post_delay": 800,
+      "focus": "每日任务奖励：窗口仍未关闭时补按 ESC（max_hit=3）",
+      "$__mpe_code": {
+        "position": {
+          "x": 1973,
+          "y": 566
+        }
+      }
+    },
+    "Daily_Reward_Done": {
+      "recognition": {
+        "type": "And",
+        "param": {
+          "all_of": [
+            "Daily_Reward_CheckOpen"
+          ]
+        }
+      },
+      "inverse": true,
+      "focus": "每日任务奖励：确认窗口已关闭，回调后续锚点",
+      "next": [
+        "[Anchor]Daily_After_Reward"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 1920,
+          "y": 242
+        }
+      }
+    },
+    "$__mpe_config_Reward.json": {
+      "$__mpe_code": {
+        "prefix": "",
+        "coordinateMode": "absolute-v1",
+        "savedViewport": {
+          "x": -126,
+          "y": 116,
+          "zoom": 1.14
+        },
+        "filename": "Reward.json",
+        "version": "v2.2.0"
+      }
+    },
+    "$__mpe_anchor_Daily_After_Reward_Reward.json": {
+      "$__mpe_code": {
+        "position": {
+          "x": 2248,
+          "y": 475
+        }
+      }
+    },
+    "Daily_Reward_skip": {
+      "recognition": {
+        "type": "ColorMatch",
+        "param": {
+          "roi": [
+            1382,
+            853,
+            168,
+            41
+          ],
+          "lower": [
+            [
+              11,
+              0,
+              0
+            ]
+          ],
+          "upper": [
+            [
+              38,
+              23,
+              12
+            ]
+          ]
+        }
+      },
+      "inverse": true,
+      "focus": "规避重复领取每日奖励",
+      "next": [
+        "Daily_Reward_PressESC_Panel"
+      ],
+      "on_error": [
+        "Daily_Reward_ClaimAll"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 655,
+          "y": -83
+        }
+      }
+    }
+}

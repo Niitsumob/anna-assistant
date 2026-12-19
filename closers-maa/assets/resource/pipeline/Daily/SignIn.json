@@ -1,0 +1,378 @@
+{
+    "Daily_SignIn_Flow": {
+      "anchor": {
+        "Notice_After_MonthlySignIn": "Daily_SignIn_Close"
+      },
+      "timeout": 20000,
+      "focus": "活动面板总入口：先 OCR 确认窗口是否已开；未开则点击固定位置打开（后续新增活动可扩展 anchor 链）",
+      "next": [
+        "Daily_SignIn_CheckWindow",
+        "[JumpBack]Daily_SignIn_ClickOpen"
+      ],
+      "on_error": [
+        "[Anchor]Daily_After_SignIn"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 0,
+          "y": 1145
+        }
+      }
+    },
+    "Daily_SignIn_ClickOpen": {
+      "max_hit": 3,
+      "action": {
+        "type": "Click",
+        "param": {
+          "target": [
+            763,
+            943,
+            17,
+            18
+          ]
+        }
+      },
+      "post_delay": 1500,
+      "focus": "活动面板：点击固定 UI 位置打开活动窗口（待手动校准 target）",
+      "$__mpe_code": {
+        "position": {
+          "x": 320,
+          "y": 788
+        }
+      }
+    },
+    "Daily_SignIn_CheckWindow": {
+      "recognition": {
+        "type": "OCR",
+        "param": {
+          "roi": [
+            585,
+            135,
+            106,
+            32
+          ],
+          "expected": [
+            "NOTICE"
+          ]
+        }
+      },
+      "focus": "活动面板：OCR 确认窗口标题字段存在（待手动校准 roi 与 expected）",
+      "next": [
+        "Daily_SignIn_FindBanner"
+      ],
+      "on_error": [
+        "Daily_SignIn_Close"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 320,
+          "y": 1148
+        }
+      }
+    },
+    "Daily_SignIn_FindBanner": {
+      "timeout": 15000,
+      "focus": "活动列表：先识别一次；未命中则下滚 5 格并重试（最多滚动 3 次，均未命中则跳过本活动）",
+      "next": [
+        "Daily_SignIn_ClickBanner",
+        "[JumpBack]Daily_SignIn_ScrollList"
+      ],
+      "on_error": [
+        "[Anchor]Notice_After_MonthlySignIn"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 640,
+          "y": 18
+        }
+      }
+    },
+    "Daily_SignIn_ClickBanner": {
+      "max_hit": 2,
+      "recognition": {
+        "type": "OCR",
+        "param": {
+          "roi": [
+            464,
+            169,
+            333,
+            686
+          ],
+          "expected": [
+            "每日签到奖励"
+          ]
+        }
+      },
+      "action": {
+        "type": "Click",
+        "param": {
+          "target": true
+        }
+      },
+      "post_delay": 1200,
+      "focus": "活动列表：OCR 命中左侧活动页标签并点击（待手动校准 roi 与 expected）",
+      "next": [
+        "Daily_SignIn_CheckMonthlyPage"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 960,
+          "y": 409
+        }
+      }
+    },
+    "Daily_SignIn_ScrollList": {
+      "max_hit": 3,
+      "action": {
+        "type": "Scroll",
+        "param": {
+          "target": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "dx": 0,
+          "dy": -600
+        }
+      },
+      "post_delay": 800,
+      "focus": "活动列表：鼠标移至列表区域向下滚动 5 格（dy=-600，待手动校准 target）",
+      "$__mpe_code": {
+        "position": {
+          "x": 972,
+          "y": -3
+        }
+      }
+    },
+    "Daily_SignIn_CheckMonthlyPage": {
+      "recognition": {
+        "type": "OCR",
+        "param": {
+          "roi": [
+            841,
+            155,
+            674,
+            101
+          ],
+          "expected": [
+            "月签到"
+          ]
+        }
+      },
+      "timeout": 8000,
+      "focus": "月签到：OCR 识别「月签到」确认已打开签到页（待手动校准 roi）",
+      "next": [
+        "Daily_SignIn_ClaimLoop"
+      ],
+      "on_error": [
+        "[Anchor]Notice_After_MonthlySignIn"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 1271,
+          "y": 422
+        }
+      }
+    },
+    "Daily_SignIn_ClaimLoop": {
+      "timeout": 5000,
+      "focus": "月签到循环（方案 A）：逐个点击高亮可领格并确认，直到无高亮格",
+      "next": [
+        "[JumpBack]Daily_SignIn_FindBrightSlot",
+        "Daily_SignIn_NoBrightSlot"
+      ],
+      "on_error": [
+        "[Anchor]Notice_After_MonthlySignIn"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 1600,
+          "y": 145
+        }
+      }
+    },
+    "Daily_SignIn_FindBrightSlot": {
+      "max_hit": 25,
+      "recognition": {
+        "type": "ColorMatch",
+        "param": {
+          "roi": [
+            858,
+            281,
+            637,
+            426
+          ],
+          "method": 40,
+          "lower": [
+            [
+              0,
+              0,
+              190
+            ]
+          ],
+          "upper": [
+            [
+              180,
+              255,
+              255
+            ]
+          ],
+          "connected": true,
+          "count": 100
+        }
+      },
+      "action": {
+        "type": "Click",
+        "param": {
+          "target": true
+        }
+      },
+      "post_delay": 600,
+      "focus": "月签到：HSV 找高亮可领格并点击（待手动校准 roi 与 count/lower 阈值）",
+      "next": [
+        "Daily_SignIn_ConfirmClaim"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 1920,
+          "y": 460
+        }
+      }
+    },
+    "Daily_SignIn_ConfirmClaim": {
+      "recognition": {
+        "type": "OCR",
+        "param": {
+          "roi": [
+            835,
+            502,
+            119,
+            27
+          ],
+          "expected": [
+            "确认"
+          ]
+        }
+      },
+      "action": {
+        "type": "Click",
+        "param": {
+          "target": true
+        }
+      },
+      "post_delay": 800,
+      "focus": "月签到：点击弹出窗口中的确认按钮（待手动校准 roi 与 expected，无二次确认）",
+      "$__mpe_code": {
+        "position": {
+          "x": 2241,
+          "y": 526
+        }
+      }
+    },
+    "Daily_SignIn_NoBrightSlot": {
+      "recognition": {
+        "type": "And",
+        "param": {
+          "all_of": [
+            "Daily_SignIn_FindBrightSlot"
+          ]
+        }
+      },
+      "inverse": true,
+      "focus": "月签到：已无高亮可领格，结束签到活动并回调",
+      "next": [
+        "[Anchor]Notice_After_MonthlySignIn"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 1927,
+          "y": -45
+        }
+      }
+    },
+    "Daily_SignIn_Close": {
+      "timeout": 12000,
+      "focus": "活动面板：确认窗口已关闭；未关闭则按 ESC",
+      "next": [
+        "Daily_SignIn_Done",
+        "[JumpBack]Daily_SignIn_PressESC"
+      ],
+      "on_error": [
+        "[Anchor]Daily_After_SignIn"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 640,
+          "y": 1212
+        }
+      }
+    },
+    "Daily_SignIn_PressESC": {
+      "max_hit": 3,
+      "action": {
+        "type": "ClickKey",
+        "param": {
+          "key": 27
+        }
+      },
+      "post_delay": 800,
+      "focus": "活动面板：按 ESC 键关闭窗口（VK 27）",
+      "$__mpe_code": {
+        "position": {
+          "x": 960,
+          "y": 1216
+        }
+      }
+    },
+    "Daily_SignIn_Done": {
+      "recognition": {
+        "type": "And",
+        "param": {
+          "all_of": [
+            "Daily_SignIn_CheckWindow"
+          ]
+        }
+      },
+      "inverse": true,
+      "focus": "活动面板：确认窗口已关闭，回调后续锚点",
+      "next": [
+        "[Anchor]Daily_After_SignIn"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 960,
+          "y": 868
+        }
+      }
+    },
+    "$__mpe_config_SignIn.json": {
+      "$__mpe_code": {
+        "prefix": "",
+        "coordinateMode": "absolute-v1",
+        "savedViewport": {
+          "x": 265,
+          "y": 23,
+          "zoom": 0.62
+        },
+        "filename": "SignIn.json",
+        "version": "v2.2.0"
+      }
+    },
+    "$__mpe_anchor_Daily_After_SignIn_SignIn.json": {
+      "$__mpe_code": {
+        "position": {
+          "x": 1280,
+          "y": 1457
+        }
+      }
+    },
+    "$__mpe_anchor_Notice_After_MonthlySignIn_SignIn.json": {
+      "$__mpe_code": {
+        "position": {
+          "x": 2285,
+          "y": 253
+        }
+      }
+    }
+}

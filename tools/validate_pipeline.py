@@ -127,12 +127,28 @@ def main() -> int:
     # 2. interface.json checks
     task_names = {t["name"] for t in iface.get("task", [])}
     ctrl_names = {c["name"] for c in iface.get("controller", [])}
+    options = iface.get("option", {})
     for t in iface.get("task", []):
         if t["entry"] not in nodes:
             errors.append(f"interface.json task entry '{t['entry']}' missing")
         for cn in t.get("controller", []):
             if cn not in ctrl_names:
                 errors.append(f"interface.json task '{t['name']}' references unknown controller '{cn}'")
+        for oname in t.get("option", []):
+            if oname not in options:
+                errors.append(f"interface.json task '{t['name']}' references unknown option '{oname}'")
+    for oname, opt in options.items():
+        if opt.get("type") in ("select", "checkbox", "switch"):
+            case_names = {c["name"] for c in opt.get("cases", [])}
+            default_case = opt.get("default_case")
+            if opt.get("type") == "checkbox" and isinstance(default_case, list):
+                for dc in default_case:
+                    if dc not in case_names:
+                        errors.append(f"option '{oname}' default_case '{dc}' not in cases")
+            for case in opt.get("cases", []):
+                for target_node in (case.get("pipeline_override") or {}).keys():
+                    if target_node not in nodes:
+                        errors.append(f"option '{oname}' case '{case['name']}' overrides unknown node '{target_node}'")
     for pr in iface.get("preset", []):
         if pr.get("controller") and pr["controller"] not in ctrl_names:
             errors.append(f"interface.json preset '{pr['name']}' references unknown controller '{pr['controller']}'")

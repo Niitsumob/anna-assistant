@@ -1,0 +1,249 @@
+{
+    "Daily_Mail_Flow": {
+      "timeout": 20000,
+      "focus": "邮件领取：先 OCR 检测邮箱是否已开；未识别到则按 M 键并再次识别",
+      "next": [
+        "Daily_Mail_CheckOpen",
+        "[JumpBack]Daily_Mail_PressM"
+      ],
+      "on_error": [
+        "[Anchor]Daily_After_Mail"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 0,
+          "y": 473
+        }
+      }
+    },
+    "Daily_Mail_CheckOpen": {
+      "recognition": {
+        "type": "OCR",
+        "param": {
+          "roi": [
+            28,
+            13,
+            73,
+            31
+          ],
+          "expected": [
+            "邮箱"
+          ]
+        }
+      },
+      "focus": "邮件：OCR 识别邮箱界面已打开",
+      "next": [
+        "Daily_Mail_ClaimLoop"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 320,
+          "y": 472
+        }
+      }
+    },
+    "Daily_Mail_PressM": {
+      "max_hit": 3,
+      "action": {
+        "type": "ClickKey",
+        "param": {
+          "key": 77
+        }
+      },
+      "post_delay": 800,
+      "focus": "邮件：按 M 键打开邮箱界面（VK 77）",
+      "$__mpe_code": {
+        "position": {
+          "x": 320,
+          "y": 127
+        }
+      }
+    },
+    "Daily_Mail_ClaimLoop": {
+      "timeout": 8000,
+      "focus": "邮件循环：先识别剩余邮件是否为空；否则重复全选并接收（max_hit=3，达到上限后正常关闭）",
+      "next": [
+        "Daily_Mail_IsEmpty",
+        "[JumpBack]Daily_Mail_CheckAll"
+      ],
+      "on_error": [
+        "Daily_Mail_Close"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 640,
+          "y": 161
+        }
+      }
+    },
+    "Daily_Mail_IsEmpty": {
+      "recognition": {
+        "type": "OCR",
+        "param": {
+          "roi": [
+            178,
+            468,
+            47,
+            26
+          ],
+          "expected": [
+            "0/0"
+          ]
+        }
+      },
+      "focus": "邮件：OCR 识别剩余邮件数量为无邮件对应值",
+      "next": [
+        "Daily_Mail_Close"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 960,
+          "y": 23
+        }
+      }
+    },
+    "Daily_Mail_CheckAll": {
+      "max_hit": 3,
+      "recognition": {
+        "type": "OCR",
+        "param": {
+          "roi": [
+            50,
+            511,
+            66,
+            21
+          ],
+          "expected": ""
+        }
+      },
+      "action": {
+        "type": "Click",
+        "param": {
+          "target": [
+            28,
+            518,
+            12,
+            12
+          ]
+        }
+      },
+      "post_delay": 500,
+      "focus": "邮件：勾选「全部选中」",
+      "next": [
+        "Daily_Mail_Receive"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 960,
+          "y": 389
+        }
+      }
+    },
+    "Daily_Mail_Receive": {
+      "max_hit": 3,
+      "recognition": {
+        "type": "OCR",
+        "param": {
+          "roi": [
+            170,
+            508,
+            118,
+            31
+          ],
+          "expected": [
+            "选择接收"
+          ]
+        }
+      },
+      "action": {
+        "type": "Click",
+        "param": {
+          "target": true
+        }
+      },
+      "post_delay": 1200,
+      "focus": "邮件：点击「选择接收」",
+      "$__mpe_code": {
+        "position": {
+          "x": 1280,
+          "y": 424
+        }
+      }
+    },
+    "Daily_Mail_Close": {
+      "timeout": 12000,
+      "focus": "邮件：确认邮箱关闭；若仍打开则按 ESC 键关闭",
+      "next": [
+        "Daily_Mail_Done",
+        "[JumpBack]Daily_Mail_PressESC"
+      ],
+      "on_error": [
+        "[Anchor]Daily_After_Mail"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 1280,
+          "y": 64
+        }
+      }
+    },
+    "Daily_Mail_PressESC": {
+      "max_hit": 3,
+      "action": {
+        "type": "ClickKey",
+        "param": {
+          "key": 27
+        }
+      },
+      "post_delay": 800,
+      "focus": "邮件：按 ESC 键关闭邮箱界面（VK 27）",
+      "$__mpe_code": {
+        "position": {
+          "x": 1600,
+          "y": 289
+        }
+      }
+    },
+    "Daily_Mail_Done": {
+      "recognition": {
+        "type": "And",
+        "param": {
+          "all_of": [
+            "Daily_Mail_CheckOpen"
+          ]
+        }
+      },
+      "inverse": true,
+      "focus": "邮件：确认邮箱界面已关闭，回调后续锚点",
+      "next": [
+        "[Anchor]Daily_After_Mail"
+      ],
+      "$__mpe_code": {
+        "position": {
+          "x": 1609,
+          "y": -24
+        }
+      }
+    },
+    "$__mpe_config_Mail.json": {
+      "$__mpe_code": {
+        "prefix": "",
+        "coordinateMode": "absolute-v1",
+        "savedViewport": {
+          "x": -125,
+          "y": 251,
+          "zoom": 1
+        },
+        "filename": "Mail.json",
+        "version": "v2.2.0"
+      }
+    },
+    "$__mpe_anchor_Daily_After_Mail_Mail.json": {
+      "$__mpe_code": {
+        "position": {
+          "x": 1928,
+          "y": 276
+        }
+      }
+    }
+}
