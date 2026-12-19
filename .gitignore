@@ -13,7 +13,7 @@ __pycache__/
 venv/
 deps/
 install/
-closers-maa/assets/resource/model/ocr/
+**/assets/resource/model/ocr/
 
 # ---- 运行产物 ----
 debug/
@@ -52,8 +52,8 @@ closers-maa/tests/screens/
 /build/
 *.spec
 
-# ---- 开发机界面配置（含本机绝对路径） ----
-tools/ui/ui_config.json
+# ---- 编辑器配置 ----
+.vscode/
 
 # ---- 本会话临时/用户私有 ----
 .scratch/
