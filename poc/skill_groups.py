@@ -196,6 +196,7 @@ class SkillBar:
             if guard and guard.recovered(now, bright):
                 del self.guards[slot]
         self.valid = True
+        return frame
 
     def allow_combo_reset(self, key):
         """只在同组已成功按过其他键后调用。重置技能可能提前结束冷却。"""
@@ -222,7 +223,7 @@ class SkillBar:
             return None
         return sr.slot_key(slot[1], slot[0] == "top") or None
 
-    def wait(self, seconds):
+    def wait(self, seconds, observe=None):
         end = time.monotonic() + seconds
         while True:
             now = time.monotonic()
@@ -231,7 +232,9 @@ class SkillBar:
                 return
             if self.sample_at > now:
                 time.sleep(self.sample_at - now)
-            self.sample()
+            frame = self.sample()
+            if observe is not None and frame is not None:
+                observe(frame)
 
 
 class GroupRunner:
@@ -251,6 +254,7 @@ class GroupRunner:
         # 每个组下一次可用的时间戳（time.monotonic）
         self._ready_at: dict[str, float] = {}
         self.before_key = None
+        self.wall = None
         self.sent = []
         self._priority_at: float = 0.0
         self._dir_held: str | None = None
@@ -452,7 +456,7 @@ class GroupRunner:
             released = KB.up(key)
         return released
 
-    def _press(self, step, gap):
+    def _press(self, step, gap, observe=None):
         key = step["key"]
         # 旧式纯按键没有图标身份，保持原有直发方式。
         tracked = self.bar is not None and key not in VK
@@ -460,7 +464,8 @@ class GroupRunner:
         if not resolved or resolved not in VK:
             return 0
         pressed = 0
-        for _ in range(presets.casts(step)):
+        casts = presets.casts(step)
+        for i in range(casts):
             if tracked and not self.bar.valid:
                 break
             if self.before_key:
@@ -472,8 +477,28 @@ class GroupRunner:
                 if tracked and self.bar.slots[key] not in self.bar.guards:
                     self.bar.guards[self.bar.slots[key]] = CastGuard(time.monotonic())
                 pressed += 1
-            self.wait(gap)
+            # 整个连按和长按完成后才允许变更方向。
+            if observe is not None and i == casts - 1:
+                self._moving_wait(gap, observe)
+            else:
+                self.wait(gap)
         return pressed
+
+    def _moving_wait(self, seconds, observe):
+        if self.bar and self.bar.slots:
+            self.bar.wait(seconds, observe)
+            return
+        # 纯键位旧组没有技能栏采样，仅到检测时间才截图。
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if time.monotonic() >= self.wall.next_sample:
+                frame = self.ctrl.post_screencap().wait().get()
+                observe(frame)
+            delay = min(end, self.wall.next_sample) - time.monotonic()
+            if delay <= 0:
+                break
+            time.sleep(delay)
+        time.sleep(max(0, end - time.monotonic()))
 
     # ------------------------------------------------------------ 执行
 
@@ -512,11 +537,23 @@ class GroupRunner:
 
         pressed = 0
         for _ in range(repeat):
+            if self.wall and base_dir in ("LEFT", "RIGHT"):
+                base_dir = self.wall.direction
             dir_held = base_dir
             # **关键**：如果这个方向键已经被 start_run() 按住了，
             # 这里就绝对不能再 press/release —— 否则会把跑步状态打断，
             # 角色停下来，技能全部原地放（2026-12-08 实测踩过）。
             own_key = (dir_held is not None and self._dir_held != dir_held)
+
+            def check_turn(frame):
+                nonlocal dir_held
+                if self.wall.observe(frame):
+                    KB.up(dir_held)
+                    dir_held = self.wall.direction
+                    KB.down(dir_held)
+
+            watch = (self.wall and self.wall.cfg["enabled"] and own_key
+                     and dir_held in ("LEFT", "RIGHT"))
             if own_key:
                 KB.down(dir_held)
                 time.sleep(0.03)
@@ -531,7 +568,7 @@ class GroupRunner:
                         continue  # 跳过的技能也不应按方向键
                     gap = (max(MIN_KEY_GAP, presets.delay(self.cfg, st))
                            if "_seconds" in self.cfg else legacy_gap)
-                    step_dir = st.get("dir")
+                    step_dir = st.get("dir") if st.get("dir") in ("UP", "DOWN") else None
                     if step_dir in DIR_KEYS and step_dir != dir_held:
                         if own_key:
                             KB.up(dir_held)
@@ -546,6 +583,10 @@ class GroupRunner:
                             if own_key:
                                 KB.down(dir_held)
                                 time.sleep(0.03)
+                        if watch:
+                            self.wall.reset()  # 指定方向的位移不能算作当前方向受阻
+                    elif watch and step_dir not in DIR_KEYS:
+                        pressed += self._press(st, gap, check_turn)
                     else:
                         pressed += self._press(st, gap)
                     if len(self.sent) > before:
@@ -553,7 +594,10 @@ class GroupRunner:
                     # 「按完后等」也夹到物理下限，免得配了 0 秒导致下一个键被吃掉
                     extra = 0 if "_seconds" in self.cfg else max(0.0, float(st.get("after", 0.0)))
                     if extra:
-                        time.sleep(max(MIN_KEY_GAP, extra))
+                        if watch:
+                            self._moving_wait(max(MIN_KEY_GAP, extra), check_turn)
+                        else:
+                            time.sleep(max(MIN_KEY_GAP, extra))
             finally:
                 if own_key:
                     KB.up(dir_held)

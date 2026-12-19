@@ -124,19 +124,27 @@ def close_town_notice(c, frame, verbose):
 
 
 def ensure_town(c, verbose: bool = True, tries: int = 2, *,
-                timeout: float = 45.0, prefix: str = "panel") -> tuple[bool, str]:
+                timeout: float = 45.0, load_timeout: float | None = None,
+                prefix: str = "panel") -> tuple[bool, str]:
     """切号与开面板共用。加载不消耗操作次数，连续两帧城镇才放行。"""
     import dungeon_gate as gate
     import scene
 
     start = time.monotonic()
     deadline = start + timeout
+    # 给末帧才出现的城镇一次独立复核机会，绝不靠一帧放行。
+    grace_used = False
+    last_report = start
+    focused = False
     previous = None
     state = "other"
     actions = moves = town_hits = checks = 0
     notices = 0
     while (now := time.monotonic()) < deadline:
-        frame = c.post_screencap().wait().get()
+        try:
+            frame = c.post_screencap().wait().get()
+        except Exception:
+            frame = None
         if notices < 3 and close_town_notice(c, frame, verbose):
             notices += 1
             town_hits = 0
@@ -144,7 +152,19 @@ def ensure_town(c, verbose: bool = True, tries: int = 2, *,
         details = []
         state = scene.where(frame, details=details)
         checks += 1
-        if verbose and (state != previous or (state == "result" and moves == 1)):
+        if state == "other" and not focused and KB.target() is not None:
+            focused = True
+            KB.ensure_focus(force=True)
+        if verbose and (state != previous or (state == "result" and moves == 1)
+                        or now - last_report >= 10):
+            last_report = now
+            if state == "other":
+                if frame is None or not frame.size:
+                    details.append("截图为空")
+                else:
+                    small = frame[::12, ::12, :3]
+                    details.append(f"亮度 {small.mean():.0f}±{small.std():.0f}，"
+                                   f"角色栏 {'可见' if scene_town_hud(frame) else '不可见'}")
             print(f"  [{prefix}] +{now-start:.1f}s 第 {checks} 次判定 {state} "
                   f"({'，'.join(details)})", flush=True)
         previous = state
@@ -152,6 +172,10 @@ def ensure_town(c, verbose: bool = True, tries: int = 2, *,
             town_hits += 1
             if town_hits >= 2:
                 return True, state
+            confirmed_at = time.monotonic()
+            if not grace_used and deadline - confirmed_at < 10:
+                deadline = confirmed_at + 10
+                grace_used = True
             time.sleep(0.4)
             continue
         town_hits = 0
@@ -170,6 +194,10 @@ def ensure_town(c, verbose: bool = True, tries: int = 2, *,
             if verbose and not sent:
                 print(f"  [{prefix}] 未能发出回城操作", flush=True)
             moves += 1
+            # 回城后留出独立加载时间。只在首次发出回城操作时计算。
+            if sent and load_timeout is not None:
+                deadline = time.monotonic() + load_timeout
+                load_timeout = None  # F3 重试不再延长等待
             time.sleep(1.2)
             continue
         if state not in ("gate", "quickmenu", "entry", "panel") or actions >= tries:
@@ -261,7 +289,12 @@ def scan_page(frame, geom: "PG.Geom", page: int = 1, names=None) -> list[dict]:
         thr = HIGHLIGHT_THRESHOLD if r == cur_row else None
         name, score = CD.identify_patch(patch, names, threshold=thr)
         status = geom.row_status(frame, r)
-        out.append({"page": page, "row": r, "name": name,
+        # 只保存昵称笔画的列分布，用于断点恢复时核对同职业角色。
+        y = PG.FIRST_ROW_Y + r * PG.ROW_PITCH
+        text = canon[y+14:y+32, 61:195]
+        # 昵称为白字。单看绿色通道会把当前行金色粒子一起记入，切号后就对不上。
+        signature = (text[:, :, :3].min(axis=2) > 110).sum(axis=0).tolist()
+        out.append({"page": page, "row": r, "name": name, "signature": signature,
                     "score": round(float(score), 3),
                     "attempts": bool(geom.has_attempts(frame, r, span=span,
                                                        canon=canon)),
@@ -304,7 +337,7 @@ def read_panel(c, pages: int = 1, verbose: bool = True,
     """
     ok_town, state = ensure_town(c, verbose=verbose)
     if not ok_town:
-        return [], None, (f"不在城镇（{state}），面板只能在城镇读取。"
+        return [], None, (f"未确认城镇（{state}），面板只能在城镇读取。"
                           f"回到城镇再试")
 
     frame, geom = open_panel(c, verbose=verbose)
@@ -430,7 +463,7 @@ def switch_to(c, geom: "PG.Geom", row: int, verbose: bool = True,
       2. 确认框用**画面特征**判（`PS.confirm_dialog_open`），不能只判
          `is_panel`（面板一直开着，恒真，等于没判）；
       3. 切完不能看「城镇分数」（面板/读条都会让它成立），
-         只看 `panel_geom.locate` 连续消失。
+         确认面板消失、城镇特征和角色 HUD 同时稳定。
     """
     frame = c.post_screencap().wait().get()
     if PG.locate(frame) is None:
@@ -463,41 +496,49 @@ def switch_to(c, geom: "PG.Geom", row: int, verbose: bool = True,
         return False
     ui_coords.click(c, geom.point(PS.CONFIRM_YES), settle=1.2)
 
-    gone = 0
-    town_hits = 0
-    notices = 0
-    t0 = time.time()
-    while time.time() - t0 < timeout:
+    return wait_switched(c, timeout, verbose)
+
+
+def town_ready(frame):
+    import scene
+    if not scene_town_hud(frame):
+        return False
+    _, scores = ui_state.detect(frame)
+    return (float(scores.get("town", 0) or 0) >= 0.5
+            or scene.town_buttons(frame) or scene.is_town_by_title(frame) is True)
+
+
+def wait_switched(c, timeout, verbose):
+    start = time.monotonic()
+    hits = notices = 0
+    last = None
+    while time.monotonic() - start < timeout:
         try:
             f = c.post_screencap().wait().get()
-        except Exception:  # noqa: BLE001
-            time.sleep(0.5)
-            continue
-        if notices < 3 and close_town_notice(c, f, verbose):
+        except Exception:
+            f = None
+        ready = False
+        if f is None or not f.size:
+            stage = "等待截图"
+        elif PG.locate(f) is not None:
+            stage = "等待面板关闭"
+        elif notices < 3 and close_town_notice(c, f, verbose):
             notices += 1
-            town_hits = 0
-            continue
-        if PG.locate(f) is None:
-            gone += 1
-            # 面板已消失，且城镇 HUD 连续出现 → 真的切完了（不是读条中途）
-            st, sc = ui_state.detect(f)
-            if (st == "town" and float(sc.get("town", 0) or 0) >= 0.5) \
-                    or scene_town_hud(f):
-                town_hits += 1
-                if gone >= 2 and town_hits >= 2:
-                    if verbose:
-                        print(f"  [panel] 已切到目标角色（{time.time()-t0:.1f}s "
-                              f"离开面板、城镇 HUD 已出现）", flush=True)
-                    time.sleep(1.5)
-                    return True
-            else:
-                town_hits = 0
+            stage = "关闭城镇公告"
+        elif town_ready(f):
+            ready = True
+            stage = "城镇和角色界面已出现"
         else:
-            gone = 0
-            town_hits = 0
+            stage = "等待加载"
+        hits = hits + 1 if ready else 0
+        if verbose and last != stage:
+            print(f"  [panel] 切号 +{time.monotonic()-start:.1f}s {stage}", flush=True)
+        last = stage
+        if hits >= 3:
+            return True
         time.sleep(0.4)
     if verbose:
-        print("  [panel] 等切换读条超时（面板一直没关）", flush=True)
+        print(f"  [panel] 切号超时，最后状态 {last}", flush=True)
     return False
 
 

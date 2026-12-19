@@ -7,6 +7,40 @@ SCHEMA = 1
 MAX_CASTS = 99
 
 
+def strip_horizontal(data):
+    changed = False
+    for group in data.values():
+        if not isinstance(group, dict):
+            continue
+        for field in ("steps", "keys"):
+            steps = group.get(field)
+            if isinstance(steps, list):
+                for step in steps:
+                    if isinstance(step, dict) and step.get("dir") in ("LEFT", "RIGHT"):
+                        del step["dir"]
+                        changed = True
+    return changed
+
+
+def migrate_directions(root, characters):
+    import shutil
+    for path in [root / "skill_groups.json", *(root / "skills" / f"{n}.json" for n in characters)]:
+        if not path.is_file() or path.is_symlink():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(data, dict) or not strip_horizontal(data):
+            continue
+        backup = path.with_suffix(".json.before-directions.bak")
+        if not backup.exists():
+            shutil.copy2(path, backup)
+        tmp = path.with_suffix(".json.direction.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=4) + "\n", encoding="utf-8")
+        tmp.replace(path)
+
+
 def reset_old_skills(poc_dir, characters):
     """v1.3.0 起仅保留新版角色文件。不遍历分享文件或其他配置。"""
     folder = poc_dir / "skills"
@@ -37,6 +71,7 @@ def unpack(data, dungeon="wavegate"):
         # 在旧文件上新增其他副本时，先把原有规则归入波动门。
         data = pack(data)
     cfg = deepcopy(data)
+    strip_horizontal(cfg)
     profiles = cfg.setdefault("_profiles", {})
     if dungeon != "wavegate" or dungeon in profiles:
         profile = profiles.pop(dungeon, {})
@@ -70,6 +105,7 @@ def unpack(data, dungeon="wavegate"):
 
 def pack(cfg, dungeon="wavegate"):
     data = deepcopy(cfg)
+    strip_horizontal(data)
     data["_skill_schema"] = SCHEMA
     data.pop("_class_code", None)
     buff = data.get("open_buff", {})

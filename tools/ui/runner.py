@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import time
+import threading
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -44,6 +45,10 @@ class TaskLog(RotatingFileHandler):
                 self.emit(logging.LogRecord("task", logging.INFO, "", 0, line, (), None))
 
 
+def progress_path():
+    return user_root() / "poc" / "out" / "wavegate-progress.json"
+
+
 class Job:
     """一个待执行的任务。"""
 
@@ -52,6 +57,7 @@ class Job:
         self.label = label
         self.script = script
         self.args = args
+        self.resume = False
 
     def script_path(self) -> Path:
         return scripts_root() / Path(self.script).name
@@ -70,6 +76,8 @@ class Job:
 class QueueRunner(QThread):
     log = Signal(str)
     reward = Signal(dict)
+    progress = Signal(str)
+    reset_rewards = Signal()
     task_started = Signal(str)
     task_finished = Signal(str, bool, float)
     queue_finished = Signal(bool, float)
@@ -80,12 +88,33 @@ class QueueRunner(QThread):
         self._version = version
         self._file_log: TaskLog | None = None
         self._stop = False
+        self._resume = threading.Event()
+        self._resume.set()
+        self._interrupted = False
+        self._can_pause = False
         self._proc: subprocess.Popen | None = None
 
     # ---- 外部控制
+    def pause(self):
+        if not self._can_pause or self._stop or not self._resume.is_set():
+            return False
+        self._resume.clear()
+        self._interrupted = True
+        proc = self._proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        return True
+
+    def resume(self):
+        self._resume.set()
+
     def stop(self, hard: bool = False) -> None:
         """请求停止。`hard=True`（全局热键）直接杀进程，不等子进程自己收尾。"""
         self._stop = True
+        self._resume.set()
         proc = self._proc
         if proc is not None and proc.poll() is None:
             try:
@@ -151,10 +180,27 @@ class QueueRunner(QThread):
                 break
             self._report(f"\n===== {job.label} =====")
             self._report(f"$ {job.display()}")
+            self._can_pause = job.key == "farm" and "--training-role" not in job.args and "--dry-run" not in job.args
             self.task_started.emit(job.key)
             t0 = time.time()
-            ok = self._run_one(job)
-            cost = time.time() - t0
+            paused = 0.
+            while True:
+                ok = self._run_one(job)
+                if self._stop or not self._interrupted or ok:
+                    break
+                start = time.time()
+                self._report("[暂停] 已停止操作并释放按键，继续时将重新核对角色")
+                self._resume.wait()
+                paused += time.time() - start
+                if self._stop:
+                    break
+                self._interrupted = False
+                job.resume = progress_path().is_file()
+                self.reset_rewards.emit()
+            self._can_pause = False
+            self._interrupted = False
+            self._resume.set()
+            cost = time.time() - t0 - paused
             if self._stop:
                 ok = False
             self._report(f"[任务] {job.label} {'成功' if ok else '未完成'}，耗时 {cost:.1f}s",
@@ -176,6 +222,9 @@ class QueueRunner(QThread):
         if job.key == "farm":
             env["ANNA_REWARD_EVENTS"] = "1"
             env["ANNA_TRACK_KEYS"] = "1"
+            if "--training-role" not in job.args and "--dry-run" not in job.args:
+                env["ANNA_PROGRESS"] = str(progress_path())
+                env["ANNA_RESUME"] = "1" if job.resume else "0"
         creationflags = 0
         if os.name == "nt":
             creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -204,12 +253,21 @@ class QueueRunner(QThread):
             return False
 
         self._proc = proc
+        if self._stop or self._interrupted:
+            proc.terminate()
         held = set()
+        mouse_down = False
         assert proc.stdout is not None
         try:
             for raw in proc.stdout:
                 line = raw.rstrip("\r\n")
                 if job.key == "farm" and line.startswith("@anna-"):
+                    if line.startswith("@anna-progress "):
+                        self.progress.emit(line.partition(" ")[2])
+                        continue
+                    if line in ("@anna-mouse-down", "@anna-mouse-up"):
+                        mouse_down = line.endswith("down")
+                        continue
                     key_event = re.fullmatch(r"@anna-(down|up) ([0-9]{1,3})", line)
                     if key_event:
                         vk = int(key_event[2])
@@ -235,13 +293,16 @@ class QueueRunner(QThread):
                 proc.kill()
                 proc.wait()
             self._proc = None
+            if mouse_down and os.name == "nt":
+                import ctypes
+                ctypes.windll.user32.mouse_event(4, 0, 0, 0, 0)
             if held:
                 import keys
                 for vk in held:
                     keys.up(vk)
 
         code = proc.returncode
-        if code != 0 and not self._stop:
+        if code != 0 and not self._stop and not self._interrupted:
             self._report(f"[退出码 {code}]")
             if code == 9009:
                 self._report(

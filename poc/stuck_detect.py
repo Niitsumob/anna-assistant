@@ -29,18 +29,20 @@
 
 from __future__ import annotations
 
+import time
+
 import cv2
 import numpy as np
 
-# 默认参数（界面里都能改，存在 当前角色配置 的 loop.stuck）
+# 默认参数，兼容角色配置中的 loop.stuck
 DEFAULTS = {
     "enabled": True,
     "metric": "median",   # 数值标度标记；不带这个字段的老配置直接忽略重来
     "floor": 5.0,         # 绝对下限：中位差低于它，无论如何都算没动
     "ratio": 0.5,         # 相对判据：低于「最近平时值」的这个比例就算没动
-    "window_s": 1.5,      # 和多少秒前的帧比（轮内采样后 1.5 秒就够）
-    "hold_s": 1.0,        # 连续「没动」这么久就回头
-    "cooldown_s": 3.0,    # 换完方向至少隔这么久再判，免得来回抖
+    "window_s": 0.8,      # 和多少秒前的帧比
+    "hold_s": 0.6,        # 连续「没动」这么久就回头
+    "cooldown_s": 1.5,    # 换完方向至少隔这么久再判，免得来回抖
     "count": 2,           # 还要连续几次读数都低才算数
     "region": [0.25, 0.08, 0.92, 0.80],   # 世界区域（相对坐标 x0,y0,x1,y1）
     "grid": [64, 36],     # 把世界区域缩成多少格
@@ -82,28 +84,100 @@ def config(raw: dict | None) -> dict:
     return cfg
 
 
-def world_score(a, b, region=None, grid=None) -> float:
-    """世界区域「典型格子」的亮度差（0~255 的中位数）。越小说明越没动。"""
-    if a is None or b is None or getattr(a, "size", 0) == 0 or getattr(b, "size", 0) == 0:
-        return 0.0
+def _world_grid(frame, region, grid):
+    if frame is None or not getattr(frame, "size", 0):
+        return None
     region = tuple(region or DEFAULTS["region"])
     grid = tuple(int(v) for v in (grid or DEFAULTS["grid"]))
 
-    h = min(a.shape[0], b.shape[0])
-    w = min(a.shape[1], b.shape[1])
+    h, w = frame.shape[:2]
     x0, y0, x1, y1 = region
     ys, ye = int(y0 * h), int(y1 * h)
     xs, xe = int(x0 * w), int(x1 * w)
     if ye - ys < 8 or xe - xs < 8:
-        return 0.0
+        return None
+    small = cv2.resize(frame[ys:ye, xs:xe, :3], grid, interpolation=cv2.INTER_AREA)
+    return cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
 
-    ra = cv2.resize(np.ascontiguousarray(a[ys:ye, xs:xe, :3]), grid,
-                    interpolation=cv2.INTER_AREA)
-    rb = cv2.resize(np.ascontiguousarray(b[ys:ye, xs:xe, :3]), grid,
-                    interpolation=cv2.INTER_AREA)
-    ga = cv2.cvtColor(ra, cv2.COLOR_BGR2GRAY).astype(np.float32)
-    gb = cv2.cvtColor(rb, cv2.COLOR_BGR2GRAY).astype(np.float32)
-    return float(np.median(np.abs(ga - gb)))
+
+def world_score(a, b, region=None, grid=None) -> float:
+    """世界区域「典型格子」的亮度差（0~255 的中位数）。越小说明越没动。"""
+    ga, gb = (_world_grid(f, region, grid) for f in (a, b))
+    return 0.0 if ga is None or gb is None else float(np.median(cv2.absdiff(ga, gb)))
+
+
+class WallTurn:
+    """同一场战斗只保留一个前进方向。组内和组间共用采样时钟和历史。"""
+    period = 0.30
+
+    def __init__(self, settings, verbose=False):
+        self.cfg = config(settings)
+        self.direction = "RIGHT"
+        self.verbose = verbose
+        self.start = time.monotonic()
+        self.last_turn = float("-inf")
+        self.turns = 0
+        self.scores = []
+        self.reset()
+
+    def reset(self):
+        self.history = []
+        self.recent = []
+        self.since = None
+        self.hits = 0
+        self.next_sample = 0.0
+        self.base = None
+
+    def advance(self, direction):
+        if direction in ("LEFT", "RIGHT") and direction != self.direction:
+            self.direction = direction
+            self.reset()
+
+    def observe(self, frame):
+        now = time.monotonic()
+        cfg = self.cfg
+        if not cfg["enabled"] or now < self.next_sample:
+            return False
+        grid = _world_grid(frame, cfg["region"], cfg["grid"])
+        if grid is None:
+            return False
+        window = max(0.6, cfg["window_s"])
+        if self.history and now - self.history[-1][0] > window + self.period:
+            self.reset()  # 长按、过场、掉帧期间不累计静止时间
+        self.next_sample = now + self.period
+        self.history = [(t, g) for t, g in self.history if now - t <= window + self.period]
+        self.history.append((now, grid))
+        if len(self.history) < 2:
+            return False
+        stamp, ref = min(self.history[:-1], key=lambda item: abs(now - item[0] - window))
+        if now - stamp < min(window, max(self.period, cfg["hold_s"])):
+            return False
+        diff = float(np.median(cv2.absdiff(ref, grid)))
+        self.scores.append(diff)
+        self.base = sorted(self.recent)[len(self.recent)//2] if len(self.recent) >= 3 else None
+        self.recent.append(diff)
+        self.recent = self.recent[-max(3, cfg["base_n"]):]
+        if diff < cfg["floor"]:
+            self.hits = cfg["count"]
+        # 大招的亮度变化会抬高基线，避免将正常移动（实测差值 16+）算成静止。
+        elif self.base is not None and diff < min(self.base * cfg["ratio"], 2 * cfg["floor"]):
+            self.hits += 1
+        else:
+            self.hits = 0
+            self.since = None
+            return False
+        if self.since is None:
+            self.since = stamp
+        if (self.hits < cfg["count"] or now - self.since < cfg["hold_s"]
+                or now - self.last_turn < cfg["cooldown_s"]):
+            return False
+        self.last_turn = now
+        self.turns += 1
+        self.advance("LEFT" if self.direction == "RIGHT" else "RIGHT")
+        if self.verbose:
+            print(f"  [stuck] {now-self.start:.2f}s 画面变化={diff:.1f}，"
+                  f"窗口={now-stamp:.2f}s，换方向 -> {self.direction}", flush=True)
+        return True
 
 
 def scene_diff(a, b, tol: int = 55) -> float:

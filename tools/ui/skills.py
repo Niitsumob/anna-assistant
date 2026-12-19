@@ -50,13 +50,13 @@ try:
     import skill_groups as SG  # noqa: E402
 
     VK = SG.VK
-    DIR_KEYS = SG.DIR_KEYS
+    DIR_KEYS = ("UP", "DOWN")
     OPEN_BUFF_ALIASES = SG.OPEN_BUFF_ALIASES
     _is_group = SG._is_group
     _steps = SG._steps
 except Exception:  # noqa: BLE001  编辑器单独打开时兜底
     VK = {}
-    DIR_KEYS = ("UP", "DOWN", "LEFT", "RIGHT")
+    DIR_KEYS = ("UP", "DOWN")
     OPEN_BUFF_ALIASES = ("open_buff", "form")
 
     def _is_group(name, v):  # noqa: ANN001
@@ -113,7 +113,7 @@ KEY_ORDER = (["A", "S", "D", "F", "G", "Q", "W", "E", "R", "T", "V", "C", "Z", "
 
 def key_choices() -> list[str]:
     ordered = [k for k in KEY_ORDER if k in VK]
-    rest = sorted(k for k in VK if k not in KEY_ORDER)
+    rest = sorted(k for k in VK if k not in KEY_ORDER and k not in ("LEFT", "RIGHT"))
     return ordered + rest
 
 
@@ -479,10 +479,12 @@ class StepDialog(QDialog):
                                  5 if custom else presets.speed_index(cfg, key))
             for i, seconds in enumerate(cfg.get("_seconds", presets.SPEEDS)):
                 self.speed.button(i).setToolTip(f"{seconds:g} 秒")
-        self.directions = ("", "UP", "DOWN", "LEFT", "RIGHT")
+        self.directions = ("", "UP", "DOWN")
         direction = step.get("dir", "")
-        self.direction = choices("按住方向 · 仅本步骤", ("无", "↑", "↓", "←", "→"),
+        self.direction = choices("按住方向 · 仅本步骤", ("无", "↑", "↓"),
                                  self.directions.index(direction) if direction in self.directions else 0)
+        for button in self.direction.buttons():
+            button.setToolTip("左右由移动逻辑控制。仅在技能需要改变形态时指定上下方向。")
         layout.addSpacing(4)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Ok).setText("确定")
@@ -1020,7 +1022,7 @@ class SkillGroupEditor(_ModelView):
         menu = QMenu(self)
         menu.addAction("技能属性", self._edit_step)
         menu.addSeparator()
-        for key, title in [("", "默认方向"), ("UP","↑"), ("DOWN","↓"), ("LEFT","←"), ("RIGHT","→")]:
+        for key, title in [("", "默认方向"), ("UP","↑"), ("DOWN","↓")]:
             if not key or key in DIR_KEYS:
                 menu.addAction(title).triggered.connect(lambda checked=False, k=key: self._direction(k))
         menu.addSeparator()
@@ -1189,6 +1191,9 @@ class SkillOrderEditor(_ModelView):
         self._build_buff_row(rules)
         self._build_priority_rows(rules)
         self._build_trigger_row(rules)
+        hint = W.label("撞墙自动回头 · 建议关闭技能特效和屏幕震动，减少误判。", FS_SMALL, "#925300")
+        hint.setWordWrap(True)
+        rules.addWidget(hint)
         root.insertWidget(0, self.rules)
 
     def _build_priority_rows(self, parent_lay) -> None:

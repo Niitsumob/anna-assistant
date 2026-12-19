@@ -103,6 +103,26 @@ def result_menu_open(frame, *, details=None) -> bool:
     return score >= 0.85
 
 
+def town_buttons(frame):
+    """拍照模板失配时，复核右下角紫色面板、橙色入口、青色拍照的相对位置。"""
+    f = _norm(frame)
+    if f is None:
+        return False
+    from hud_probe import hud_present
+    if hud_present(f) < .15:
+        return False
+    hsv = cv2.cvtColor(f[515:720, 1110:1280], cv2.COLOR_BGR2HSV)
+    centers = [(77, 100, 140, 162), (85, 145, 0, 19), (120, 108, 80, 99)]
+    candidates = None
+    for x, y, lo, hi in centers:
+        mask = cv2.inRange(hsv, (lo, 100, 115), (hi, 255, 255))
+        density = cv2.boxFilter(mask, cv2.CV_32F, (38, 38), normalize=True)
+        # 同一组偏移量匹配三枚按钮，允许 HUD 整排上下漂移。
+        hits = density[y-68:y+39, x-22:x+21] > 60
+        candidates = hits if candidates is None else candidates & hits
+    return bool(candidates.any())
+
+
 def where(frame, *, details: list[str] | None = None) -> str:
     """返回场景名：gate / entry / panel / quickmenu / result / town / other。"""
     def detected(name, reason):
@@ -142,6 +162,8 @@ def where(frame, *, details: list[str] | None = None) -> str:
             details.append(f"城镇 HUD {town_score:.2f}/0.50")
         if town_score >= 0.5:
             return "town"
+        if town_buttons(f):
+            return detected("town", "城镇按钮组合")
     except Exception as exc:
         if details is not None:
             details.append(f"HUD 检测异常 {type(exc).__name__}")

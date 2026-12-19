@@ -39,7 +39,7 @@ from .gate_filter_panel import GateFilterPanel
 from .hotkey import GlobalHotkey
 from .paths import app_root, user_root
 from .preview import PreviewWorker, capture_once
-from .runner import Job, QueueRunner
+from .runner import Job, QueueRunner, progress_path
 from .reward_summary import RewardSummary
 from .updater import (UPDATE_REPO, check as check_update,
                       check_detailed as check_update_detailed)
@@ -63,7 +63,7 @@ SKILL_CFG = per_char_path(next(iter(CHAR.all_names()), "塞特"))
 OUT_DIR = USER_ROOT / "poc" / "out"
 
 APP_NAME = "安娜小助手"
-APP_VERSION = "v2.0.5"
+APP_VERSION = "v2.0.6"
 LOGO_ICO = WORKSPACE / "poc" / "assets" / "ui" / "logo.ico"
 #: 更新源仓库（"owner/repo"）。发布时填上，用户启动就会收到新版本提示。
 APP_REPO = UPDATE_REPO
@@ -358,6 +358,10 @@ class MainWindow(QWidget):
         self._order_open = True
         self._gate_open = False          # 波动门筛选也默认收起
         self._t0 = 0.0
+        self._paused_at = None
+        self._progress = ""
+        self.pause_key = GlobalHotkey("Ctrl+F8", self)
+        self.pause_key.pressed.connect(self._toggle_pause)
         self.hotkey: GlobalHotkey | None = None
         self._tick = QTimer(self)
         self._tick.setInterval(500)
@@ -767,6 +771,15 @@ class MainWindow(QWidget):
 
         self.lbl_state = W.label("", FS_SMALL, C["text_muted"])
         hb.addWidget(self.lbl_state)
+
+        self.btn_pause = QPushButton("暂停")
+        self.btn_pause.setFixedHeight(38)
+        self.btn_pause.setToolTip("立即停止操作。继续时先回城核对角色，保留本轮进度。")
+        self.btn_pause.setProperty("class", "primary")
+        self.btn_pause.setCursor(Qt.PointingHandCursor)
+        self.btn_pause.clicked.connect(self._toggle_pause)
+        self.btn_pause.hide()
+        hb.addWidget(self.btn_pause)
 
         self.btn_stop = QPushButton("■  停止")
         self.btn_stop.setProperty("class", "danger")
@@ -1356,6 +1369,53 @@ class MainWindow(QWidget):
             jobs.append(Job(key, spec.label, spec.script, spec.args(options)))
         return jobs
 
+    def _choose_progress(self, job):
+        path = progress_path()
+        if not path.is_file():
+            return True
+        box = QMessageBox(self)
+        box.setWindowTitle("波动门 · 未完成的任务")
+        try:
+            state = json.loads(path.read_text(encoding="utf8"))
+            box.setText(f"已完成 {state['completed']} / {state['args']['characters']} 个角色"
+                        f"　成功 {state['total']} 趟\n当前角色　{state['current'][2]}　"
+                        f"已刷新 {state['refresh']} 次\n{state.get('reason') or '上次任务中断'}")
+            box.setInformativeText("继续会沿用上次的奖励筛选和刷新上限，并重新核对角色。若仍在副本，会先尝试回城。")
+            resume = box.addButton("继续上次任务", QMessageBox.AcceptRole)
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            box.setText("进度文件无法读取。重新开始会备份原记录。")
+            resume = None
+        restart = box.addButton("重新开始", QMessageBox.DestructiveRole)
+        box.addButton("取消", QMessageBox.RejectRole)
+        box.exec()
+        if resume and box.clickedButton() == resume:
+            job.resume = True
+            return True
+        if box.clickedButton() == restart:
+            try:
+                path.replace(path.with_suffix(".bak"))
+                return True
+            except OSError as exc:
+                QMessageBox.warning(self, "无法备份上次进度", str(exc))
+        return False
+
+    def _toggle_pause(self):
+        if not self.runner or not self.runner.isRunning() or self.btn_pause.isHidden():
+            return
+        if self._paused_at is None:
+            if not self.runner.pause():
+                return
+            self._paused_at = time.time()
+        else:
+            self._t0 += time.time() - self._paused_at
+            self._paused_at = None
+            self.runner.resume()
+        self._update_elapsed()
+
+    def _set_progress(self, text):
+        self._progress = text
+        self._update_elapsed()
+
     def _start(self) -> None:
         if self.runner is not None and self.runner.isRunning():
             return
@@ -1403,6 +1463,10 @@ class MainWindow(QWidget):
                 if ans != QMessageBox.Yes:
                     return
 
+        for job in jobs:
+            if job.key == "farm" and not training and "--dry-run" not in job.args:
+                if not self._choose_progress(job):
+                    return
         self._preflight(jobs)
         save_config(self.cfg)
         for card in self.cards.values():
@@ -1416,6 +1480,8 @@ class MainWindow(QWidget):
             self.reward_summary.reset()
         self.runner = QueueRunner(jobs, self, version=APP_VERSION)
         self.runner.reward.connect(self.reward_summary.receive)
+        self.runner.reset_rewards.connect(self.reward_summary.reset)
+        self.runner.progress.connect(self._set_progress)
         self.runner.log.connect(self.log.append_line)
         self.runner.task_started.connect(self._on_task_started)
         self.runner.task_finished.connect(self._on_task_finished)
@@ -1433,14 +1499,28 @@ class MainWindow(QWidget):
         if self.runner is not None and self.runner.isRunning():
             self.log.append_line("[停止] 正在终止当前任务…")
             self.runner.stop(hard=hard)
+            self.btn_pause.setEnabled(False)
             self.btn_stop.setEnabled(False)
 
     def _on_task_started(self, key: str) -> None:
+        self._progress = ""
+        self._paused_at = None
+        if key == "farm" and self._track_rewards:
+            self.btn_start.hide()
+            self.btn_pause.setEnabled(True)
+            self.btn_pause.show()
+            if not self.pause_key.register(QApplication.instance()):
+                self.log.append_line("[暂停] Ctrl+F8 被占用，请使用界面按钮")
+            self._update_elapsed()
         card = self.cards.get(key)
         if card is not None:
             card.setStatus("running", "运行中")
 
     def _on_task_finished(self, key: str, ok: bool, cost: float) -> None:
+        self.pause_key.unregister(QApplication.instance())
+        self.btn_pause.hide()
+        self.btn_start.show()
+        self._paused_at = None
         card = self.cards.get(key)
         if card is None:
             return
@@ -1458,12 +1538,20 @@ class MainWindow(QWidget):
         self.btn_start.setText("▶   开始任务")
         self.btn_stop.setVisible(False)
         self.btn_stop.setEnabled(True)
-        self.lbl_state.setText(f"{'全部完成' if ok else '有任务失败'} · {total:.0f}s")
-        self.log.append_line(f"===== 结束：{'全部成功' if ok else '有失败'}，共 {total:.0f}s =====\n")
+        stopped = self.runner is not None and self.runner.stopped
+        status = "已停止" if stopped else ("全部完成" if ok else "有任务失败")
+        self.lbl_state.setText(f"{status} · {self._progress or f'{total:.0f}s'}")
+        if not ok and self._track_rewards and progress_path().is_file():
+            self.log.append_line("[进度] 已保留波动门断点，下次开始可选择继续。")
+        self.log.append_line(f"===== 结束：{status}，共 {total:.0f}s =====\n")
 
     def _update_elapsed(self) -> None:
         if self._t0:
-            self.lbl_state.setText(f"运行中 · {time.time() - self._t0:.0f}s")
+            paused = self._paused_at is not None
+            self.btn_pause.setText(("继续" if paused else "暂停") + ("  Ctrl+F8" if self.pause_key.ok else ""))
+            elapsed = (self._paused_at or time.time()) - self._t0
+            state = "已暂停" if paused else "运行中"
+            self.lbl_state.setText(f"{state} · {self._progress or f'{elapsed:.0f}s'}")
 
     # ------------------------------------------------------------ 连接 / 截图
 
@@ -1637,6 +1725,7 @@ class MainWindow(QWidget):
         if self.preview is not None and self.preview.isRunning():
             self.preview.stop()
             self.preview.wait(1500)
+        self.pause_key.unregister(QApplication.instance())
         self.cfg["window"] = [self.width(), self.height()]
         if not self.isMaximized():
             self.cfg["pos"] = [self.x(), self.y()]
@@ -2315,6 +2404,7 @@ def main() -> int:
     from .skills import CLASS_BY_NAME, presets
     try:
         removed = presets.reset_old_skills(USER_ROOT / "poc", CLASS_BY_NAME)
+        presets.migrate_directions(USER_ROOT / "poc", CLASS_BY_NAME)
     except OSError as exc:
         QMessageBox.critical(None, "无法重置旧技能组", str(exc))
         return 1

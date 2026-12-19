@@ -287,9 +287,9 @@ def tap(key, hold_ms: int = 30, with_scancode: bool = True) -> bool:
     vk = _vk(key)
     if not vk:
         return False
-    ok = _send(vk, False, with_scancode)
+    ok = down(vk, with_scancode)
     time.sleep(hold_ms / 1000)
-    ok = _send(vk, True, with_scancode) and ok
+    ok = up(vk, with_scancode) and ok
     return ok
 
 

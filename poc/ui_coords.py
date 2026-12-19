@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 
 BASE_W, BASE_H = 1280, 720
@@ -67,15 +68,22 @@ def click(ctrl, xy, settle: float = 1.0, hold_ms: int = CLICK_HOLD_MS,
     测漂移时**必须点不同位置**，点同一个点是没有意义的（距离 0，永远测不出拖拽）。
     """
     x, y = to_client(ctrl, xy)
+    track = os.environ.get("ANNA_TRACK_KEYS") == "1"
     try:
         ctrl.post_touch_move(x, y).wait()
         time.sleep(move_settle)
+        if track:
+            print("@anna-mouse-down", flush=True)
         ctrl.post_swipe(x, y, x, y, int(hold_ms)).wait()
     except Exception:  # noqa: BLE001  老控制器没有 post_swipe 时退回 down/up
         # 至少保证「按下」和「松开」不跨位置
         ctrl.post_touch_move(x, y).wait()
         time.sleep(move_settle)
+        if track:
+            print("@anna-mouse-down", flush=True)
         ctrl.post_touch_down(x, y).wait()
         time.sleep(hold_ms / 1000.0)
         ctrl.post_touch_up().wait()
+    if track:
+        print("@anna-mouse-up", flush=True)
     time.sleep(settle)

@@ -55,7 +55,7 @@ import ui_state  # noqa: E402
 from dungeon_nav import detect_advance_multi, is_area_break, sample  # noqa: E402
 from skill_groups import GroupRunner, load_config, _steps  # noqa: E402
 from hud_probe import hud_present, hp_ratio  # noqa: E402
-from stuck_detect import scene_diff as _scene_diff, world_score  # noqa: E402
+from stuck_detect import scene_diff as _scene_diff, WallTurn  # noqa: E402
 
 OUT = L.OUT_DIR / "m3" / "farm"
 SHOTS = OUT
@@ -201,6 +201,47 @@ def _wait_gate(ctrl, timeout: float = 15.0, verbose: bool = True) -> bool:
         time.sleep(0.6)
     if verbose:
         print(f"  {timeout:.0f}s 内没等到选图界面", flush=True)
+    return False
+
+
+def open_after_switch(ctrl, timeout=60, verbose=True):
+    """切号后的加载、迟到公告和吞点击只在城镇内恢复，绝不走脱离副本。"""
+    import panel_reader as panel
+    start = next_click = time.monotonic()
+    clicks = notices = 0
+    last = None
+    while time.monotonic() - start < timeout:
+        frame = ctrl.post_screencap().wait().get()
+        now = time.monotonic()
+        if frame is None or not frame.size:
+            stage = "等待截图"
+        elif gate.is_gate(frame) or entry_ui.is_entry(frame):
+            if verbose:
+                print(f"  [town] 入口已响应 +{now-start:.1f}s，点击 {clicks} 次", flush=True)
+            return True
+        elif notices < 3 and panel.close_town_notice(ctrl, frame, verbose):
+            notices += 1
+            stage = "关闭迟到公告"
+        elif scene.quickmenu_open(frame):
+            KB.tap("ESC")
+            time.sleep(1)
+            stage = "关闭快捷菜单"
+        elif panel.town_ready(frame):
+            stage = "等待入口响应"
+            if now >= next_click and clicks < 6:
+                clicks += 1
+                if verbose:
+                    print(f"  [town] +{now-start:.1f}s 点击剧本快速入口 第 {clicks} 次", flush=True)
+                click(ctrl, HUD_ENTRY, settle=0.45)
+                next_click = time.monotonic() + min(8, 2 * clicks)
+        else:
+            stage = "等待城镇加载"
+        if verbose and stage != last:
+            print(f"  [town] +{now-start:.1f}s {stage}", flush=True)
+        last = stage
+        time.sleep(0.35)
+    if verbose:
+        print(f"  [town] 等入口超时，最后状态 {last}，点击 {clicks} 次", flush=True)
     return False
 
 
@@ -360,7 +401,7 @@ def scene_diff(a, b) -> float:
 # 旧判据是全屏像素差，阈值 0.045。它在训练场很好用（站着 0.006 / 撞墙 0.031 /
 # 移动 0.067+），但真副本里聊天栏、任务提示、技能栏一直在变，
 # 「站着没动」也能有几万像素变化 —— 所以一直判不出来。
-# 现在改成「只比世界区域 + 缩成小格子」，参数都能在界面上调。
+# 现在比较世界区域缩小后的亮度差中位数。
 STUCK_LIMIT_DEFAULT = 1
 # 由 --stuck-debug 打开：每轮都打印卡墙读数
 STUCK_DEBUG = [False]
@@ -381,20 +422,11 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True, runner=None) -> FarmRe
     但用户指出：像「新首尔乐园」这种**一条长过道**的图根本没有房间切换，
     也就没有「前进」标识 —— 于是方向永远判不出来，角色原地打转。
 
-    改成 **卡墙检测**：
-      每轮结束拍一张，和上一轮结束的帧比。
-      如果连续几轮画面几乎没变（说明角色撞墙站着没动），
-      就换一个方向继续走 + 放技能。
-
-    这个判据不依赖任何 UI 标识，走廊图、房间图都能用。
+    组内复用技能栏采样，组间复用战斗截图。换向后从下一步继续。
     """
     res = FarmResult()
     t0 = time.time()
     rnd = 0
-    dir_idx = 0
-    cur_dir = DIR_CYCLE[dir_idx]
-    prev_quiet: "object | None" = None
-    frame_hist: list = []      # [(时间, 帧)] 最近的「安静时刻」帧，用来判卡墙
     adv = None          # 「前进」判定结果，每 4 轮才更新一次
 
     if runner is None:
@@ -404,7 +436,7 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True, runner=None) -> FarmRe
     def check_priority():
         if not runner.priority_due():
             return True
-        n = runner.run_priority(direction=move_key)
+        n = runner.run_priority(direction=wall.direction)
         res.keys += n
         if n and verbose:
             pr = runner.priority()
@@ -424,7 +456,7 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True, runner=None) -> FarmRe
         if current is None:
             current = ctrl.post_screencap().wait().get()
         for rule in runner.matching_rules(current, lambda: ctrl.post_screencap().wait().get()):
-            n = runner.run_triggered(rule, direction=move_key)
+            n = runner.run_triggered(rule, direction=wall.direction)
             res.keys += n
             if n:
                 if verbose:
@@ -433,113 +465,12 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True, runner=None) -> FarmRe
                     return False
         return True
 
-    # 卡墙检测参数（界面上可调，存在 角色配置 的 loop.stuck）
-    stuck_cfg = runner.stuck_config()
-    stuck_enabled = bool(stuck_cfg.get("enabled", True))
-    stuck_floor = float(stuck_cfg.get("floor", 5.0))
-    stuck_ratio = float(stuck_cfg.get("ratio", 0.5))
-    stuck_window = max(0.6, float(stuck_cfg.get("window_s", 2.5)))
-    stuck_hold = max(0.0, float(stuck_cfg.get("hold_s", 2.0)))
-    stuck_cd = max(0.0, float(stuck_cfg.get("cooldown_s", 3.0)))
-    stuck_region = tuple(stuck_cfg.get("region") or [0.25, 0.08, 0.92, 0.80])
-    stuck_grid = tuple(stuck_cfg.get("grid") or [64, 36])
-    stuck_confirm = max(1, int(stuck_cfg.get("count", 2)))
-    stuck_base_n = max(3, int(stuck_cfg.get("base_n", 8)))
-    diff_hist: list[float] = []      # 最近读数，用来算「平时值」
-    stuck_since: float | None = None
-    stuck_hits = 0
-    last_turn_at = 0.0
-    last_diff: float | None = None
-    last_base: float | None = None
-    stuck_turns = 0
-    if verbose and stuck_enabled:
-        print(f"  卡墙检测：画面变化 < {stuck_floor:.1f} 或 < 平时值的 "
-              f"{stuck_ratio * 100:.0f}% 且持续 {stuck_hold:g}s 就回头"
-              f"（和 {stuck_window:g}s 前的帧比，每放完一组技能就查一次）", flush=True)
-
-    def _check_stuck(shot) -> bool:
-        """拿一帧判断「这一小段时间有没有在动」。换向返回 True。
-
-        2026-12-11 改成**轮内采样**：以前一整轮（约 7 秒）才查一次，
-        反应天生就被一轮的时间卡死，用户看着就是「贴着墙磨半天」。
-        现在每放完一组技能就调一次（约 1~2 秒一次），
-        配合 hard_low 的强信号，贴墙 1~2 秒就能回头。
-        """
-        nonlocal dir_idx, cur_dir, move_key, stuck_since, stuck_hits
-        nonlocal last_turn_at, stuck_turns, last_diff, last_base
-
-        now = time.time()
-        frame_hist.append((now, shot))
-        if len(frame_hist) > 12:
-            frame_hist.pop(0)
-
-        # 挑参考帧：取「离 window_s 秒前最近」的那一帧。
-        #
-        # 原来是「取最老的一帧（只要离开够远）」，历史留 12 帧时实际可能隔了
-        # 十几秒 —— 日志里能看到「18.2s 窗口」，和参数里写的 1.5s 完全不是一回事。
-        # 比十几秒的差异当然更容易判成「在动」，读数偏保守。
-        target = stuck_window
-        ref = None
-        best_err = None
-        for stamp, old in frame_hist[:-1]:
-            err = abs((now - stamp) - target)
-            if best_err is None or err < best_err:
-                ref = (stamp, old)
-                best_err = err
-        if ref is not None and now - ref[0] < 0.25:
-            ref = None
-        if ref is None:
-            return False
-
-        diff = world_score(ref[1], shot, region=stuck_region, grid=stuck_grid)
-        last_diff = diff
-        res.stuck_diff.append(round(diff, 1))
-
-        # 「平时值」= 之前几次读数的中位数（不含本次）。
-        # 为什么自适应：同样参数下，开特效时走路读 20~28，关掉特效只有 11~16，
-        # 绝对阈值没法通用。
-        diff_hist.append(diff)
-        if len(diff_hist) > stuck_base_n * 2:
-            diff_hist.pop(0)
-        prev = diff_hist[:-1][-stuck_base_n:]
-        base = sorted(prev)[len(prev) // 2] if len(prev) >= 3 else None
-        last_base = base
-
-        # 两档：低于绝对下限 = 强信号，一次就够；只是比平时慢 = 弱信号，要连续 N 次
-        hard_low = diff < stuck_floor
-        soft_low = (not hard_low and base is not None
-                    and diff < base * stuck_ratio)
-        if hard_low:
-            stuck_hits = stuck_confirm
-            if stuck_since is None:
-                stuck_since = ref[0]
-        elif soft_low:
-            stuck_hits += 1
-            if stuck_since is None:
-                stuck_since = ref[0]
-        else:
-            stuck_hits = 0
-            stuck_since = None
-
-        if (stuck_since is not None
-                and stuck_hits >= stuck_confirm
-                and now - stuck_since >= stuck_hold
-                and now - last_turn_at >= stuck_cd):
-            dir_idx = (dir_idx + 1) % len(DIR_CYCLE)
-            cur_dir = DIR_CYCLE[dir_idx]
-            move_key = cur_dir
-            stuck_turns += 1
-            res.stuck_turns = stuck_turns
-            last_turn_at = now
-            stuck_since = None
-            stuck_hits = 0
-            if verbose:
-                base_txt = f"，平时={base:.1f}" if base is not None else ""
-                print(f"  [stuck] {time.time()-t0:.0f}s 几乎没动"
-                      f"（画面变化={diff:.1f}{base_txt}，{now - ref[0]:.1f}s 窗口）"
-                      f"，换方向 -> {cur_dir}", flush=True)
-            return True
-        return False
+    wall = WallTurn(runner.stuck_config(), verbose)
+    runner.wall = wall
+    stuck_floor, stuck_ratio = wall.cfg["floor"], wall.cfg["ratio"]
+    if verbose and wall.cfg["enabled"]:
+        print(f"  卡墙检测：每 {wall.period:g}s 采样，窗口 {wall.cfg['window_s']:g}s，"
+              f"持续 {wall.cfg['hold_s']:g}s 换向，冷却 {wall.cfg['cooldown_s']:g}s", flush=True)
 
     try:
         while time.time() - t0 < max_seconds:
@@ -567,9 +498,7 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True, runner=None) -> FarmRe
                     res.stop_reason = "revive_failed"
                     res.notes.append("复活失败")
                     break
-                frame_hist.clear()
-                stuck_since = None
-                stuck_hits = 0
+                wall.reset()
                 continue
 
             # 「前进」标识只作为**辅助**：某些图有、走廊图没有。
@@ -580,18 +509,15 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True, runner=None) -> FarmRe
                 adv = detect_advance_multi(frames)
                 if adv.side in ("left", "right"):
                     want = DIR_TO_KEY[adv.side]
-                    if want != cur_dir:
+                    if want != wall.direction:
                         if verbose:
                             print(f"  [advance] {time.time()-t0:.0f}s 前进标识在"
                                   f"{adv.side} -> 方向改成 {want}", flush=True)
-                        cur_dir = want
-                        stuck_since = None
-                        stuck_hits = 0
-            res.direction = cur_dir.lower()
+                        wall.advance(want)
+            res.direction = wall.direction.lower()
 
             rnd += 1
             res.rounds = rnd
-            move_key = cur_dir
 
             before = res.keys
             if not check_priority():
@@ -604,24 +530,19 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True, runner=None) -> FarmRe
                 continue
 
             # 不根据组名加塞位移技能。按用户设置的顺序推进。
-            # 判据：世界区域里「明显变化的格子占比」。移动时整个画面在平移，
-            # 绝大多数格子都会变；放技能时只有角色附近几格变，占比很低。
             runner.wait(0.10)
             quiet = ctrl.post_screencap().wait().get()
             if gate.is_gate(quiet) or dungeon_death.is_dead(quiet):
                 continue
-            if stuck_enabled and _check_stuck(quiet):
-                # 刚换向：这一轮的输出就别放了，直接按新方向重新推进
-                continue
+            wall.observe(quiet)
 
-            # ---- 输出：一组一组放，每放完一组就采一帧查卡墙 ----
-            # 2026-12-11 改成轮内采样：一整轮才查一次的话，反应被一轮（约 7 秒）卡死。
+            # 组内技能间隙和组间共用同一个换向判定。
             cleared = False
             for index, name in enumerate(runner.loop_cfg.get("attack_cycle") or []):
                 if index and (not check_priority() or not conditions()):
                     interrupted = True
                     break
-                n = runner.run(name, direction=move_key)
+                n = runner.run(name, direction=wall.direction)
                 if not n:
                     continue
                 res.keys += n
@@ -641,9 +562,7 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True, runner=None) -> FarmRe
                 if dungeon_death.is_dead(shot):
                     interrupted = True
                     break
-                if stuck_enabled and _check_stuck(shot):
-                    # 换向了：剩下的技能不放，下一轮按新方向来
-                    break
+                wall.observe(shot)
 
             if cleared:
                 break
@@ -651,7 +570,7 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True, runner=None) -> FarmRe
                 continue
             if res.keys == before:
                 # 全部在冷却时短走一步，下一轮重新判断，不擅自释放位移组。
-                runner.start_walk(move_key)
+                runner.start_walk(wall.direction)
                 runner.wait(0.10)
                 runner.stop_run()
 
@@ -662,26 +581,32 @@ def fight(ctrl, max_seconds: float = 180.0, verbose=True, runner=None) -> FarmRe
             #   · 想按条件放     → 加进「条件触发」
             #   · 想固定间隔放   → 用「最高优先级」
 
+            last_diff = wall.scores[-1] if wall.scores else None
+            last_base = wall.base
             if verbose and STUCK_DEBUG[0] and last_diff is not None:
                 base_txt = f" 平时={last_base:.1f}" if last_base is not None else ""
                 print(f"  [stuckdbg] {time.time()-t0:.0f}s 画面变化={last_diff:.1f}"
                       f"{base_txt} 下限={stuck_floor:.1f} 比例={stuck_ratio:.2f} "
-                      f"方向={cur_dir}", flush=True)
+                      f"方向={wall.direction}", flush=True)
 
             if verbose and rnd % 5 == 0:
                 L.save_png(quiet, SHOTS / f"fight_{rnd:03d}.png")
                 extra = ""
-                if stuck_enabled and last_diff is not None:
+                if wall.cfg["enabled"] and last_diff is not None:
                     base_txt = f"/平时{last_base:.1f}" if last_base is not None else ""
-                    extra = (f" 画面变化={last_diff:.1f}{base_txt} 换向{stuck_turns}")
+                    extra = (f" 画面变化={last_diff:.1f}{base_txt} 换向{wall.turns}")
                 print(f"  [fight] {rnd} 轮 {time.time()-t0:.0f}s "
-                      f"dir={cur_dir} 本轮按键={res.keys-before} "
+                      f"dir={wall.direction} 本轮按键={res.keys-before} "
                       f"breaks={res.area_breaks} "
                       f"前进标识={(adv.side if adv else chr(45))}{extra}",
                       flush=True)
     finally:
+        runner.wall = None
         runner.stop_run()
 
+    res.direction = wall.direction.lower()
+    res.stuck_diff = wall.scores
+    res.stuck_turns = stuck_turns = wall.turns
     if stuck_turns:
         res.notes.append(f"卡墙换向 {stuck_turns} 次")
     if res.stuck_diff:

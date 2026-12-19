@@ -170,7 +170,8 @@ def use_skills_for(name: str | None, verbose: bool = True) -> str:
 
 def back_to_town(ctrl, tries: int = 6, verbose: bool = True) -> bool:
     """回城逻辑与面板读取保持一致，结算未消失时不能开始切号。"""
-    ok, _ = PR.ensure_town(ctrl, verbose=verbose, tries=tries, prefix="back")
+    ok, _ = PR.ensure_town(ctrl, verbose=verbose, tries=tries, timeout=45,
+                           load_timeout=60, prefix="back")
     if ok and verbose:
         print("  已在城镇", flush=True)
     return ok
@@ -319,6 +320,106 @@ def training(fg, role, seconds):
         return 0 if sent else 1
 
 
+def save_progress(path, state):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf8")
+    tmp.replace(path)
+
+
+def same_nickname(a, b):
+    # 同名职业按昵称笔画核验，允许面板对齐偏差一列。
+    import numpy as np
+    x, y = (np.asarray(r.get("signature", []), dtype=float) for r in (a, b))
+    if x.size < 10 or x.shape != y.shape or min(x.sum(), y.sum()) < 5:
+        return False
+    similarity = np.correlate(np.pad(x, 1), y, "valid").max()
+    return similarity >= .88 * np.linalg.norm(x) * np.linalg.norm(y)
+
+
+def confirm_moved_role(previous, rows, target):
+    """无高亮时，仅接受已知目标从非首行移到首行且受影响昵称逐一吻合的情况。"""
+    if not rows or len(rows) != len(previous) or any(r["current"] for r in rows):
+        return False
+    first = rows[0]
+    if (first["page"], first["row"]) != (1, 0) or first["name"] != target[2]:
+        return False
+    old = next((i for i, r in enumerate(previous)
+                if (r["page"], r["row"], r["name"]) == tuple(target)), None)
+    if not old or same_nickname(previous[0], first):
+        return False
+    order = list(previous)
+    order.insert(0, order.pop(old))
+    if any(a["name"] != b["name"] for a, b in zip(order, rows)):
+        return False
+    if any(not same_nickname(order[i], rows[i]) for i in range(old + 1)):
+        return False
+    if sum(same_nickname(r, first) for r in previous if r["name"] == target[2]) != 1:
+        return False
+    first["current"] = True
+    print(f"  [panel] 未检测到高亮，已核对 {old+1} 行昵称和职业顺序，确认目标移到首行", flush=True)
+    return True
+
+
+def restore_positions(state, rows):
+    """切号期间中断时，既可能仍在原角色，也可能已经移到新角色。"""
+    previous = state["rows"]
+    active = next(i for i, r in enumerate(rows) if r["current"])
+    used = {tuple(item) for item in state["used"]}
+    matches = []
+    for field in ("current", "pending"):
+        if not state.get(field):
+            continue
+        expected = tuple(state[field])
+        mapped = align_used(rows, used, expected, previous)
+        if mapped is None:
+            continue
+        old = next(i for i, r in enumerate(previous) if (r["page"], r["row"]) == expected[:2])
+        order = list(previous)
+        order.insert(active, order.pop(old))
+        if any(a["name"] != b["name"] for a, b in zip(order, rows)):
+            continue
+        if not same_nickname(order[active], rows[active]):
+            continue
+        if any(not same_nickname(a, b) for a, b in zip(order, rows)
+               if (a["page"], a["row"], a["name"]) in used):
+            continue
+        matches.append((mapped, field == "pending"))
+    return matches[0] if len(matches) == 1 else None
+
+
+def recover_scene(c):
+    """暂停期间游戏仍在运行。只在连续确认战斗界面后尝试退出。"""
+    import scene
+    hits = 0
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        frame = c.post_screencap().wait().get()
+        if frame is None or not frame.size:
+            hits = 0
+            time.sleep(.4)
+            continue
+        if GS.has_refresh_dialog(frame):
+            KB.tap("ESC")
+            time.sleep(.6)
+            continue
+        if F.dungeon_death.is_dead(frame):
+            if not F.dungeon_death.revive(c):
+                return False
+            hits = 0
+            continue
+        if scene.where(frame) != "other":
+            return True
+        if F.hud_present(frame) >= F.HUD_ENTER_MIN and F.hp_ratio(frame) > 0:
+            hits += 1
+            if hits >= 3:
+                return gate.exit_dungeon(c)
+        else:
+            hits = 0
+        time.sleep(.35)
+    return False
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--per-role-limit", type=int, default=0, choices=range(31), metavar="0..30")
@@ -334,6 +435,19 @@ def main() -> int:
     if args.dry_run:
         print("[dry-run] 仅检查参数，未操作游戏。实测请使用 --training-role 角色名")
         return 0
+
+    path = Path(os.environ["ANNA_PROGRESS"]) if os.environ.get("ANNA_PROGRESS") else None
+    saved = None
+    if path and not args.training_role and os.environ.get("ANNA_RESUME") == "1":
+        try:
+            saved = json.loads(path.read_text(encoding="utf8"))
+            previous = saved["args"]
+            if previous != vars(args):
+                print("[恢复] 轮换参数已改变，请恢复上次设置或选择重新开始。上次参数", previous)
+                return 1
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            print(f"[恢复] 无法读取进度，未操作游戏：{exc}")
+            return 1
 
     only = name_list(args.only)
     skip = name_list(args.skip)
@@ -387,10 +501,15 @@ def main() -> int:
     with bg.ForegroundController(win.hwnd) as fg:
         c = fg._ctrl
 
+        if saved and not recover_scene(c):
+            print("[恢复] 无法确认游戏界面，已保留断点，请回城后继续")
+            return 1
         if not back_to_town(c):
             print("回不到城镇，停")
             return 1
         cur_row, cur_name, rows, geom = identify_current(c)
+        if saved and not cur_name and confirm_moved_role(saved["rows"], rows, saved["pending"] or saved["current"]):
+            cur_row, cur_name = rows[0]["row"], rows[0]["name"]
         current = next((row for row in rows if row["current"]), None)
         if current is None or not cur_name:
             print("[中止] 无法确认当前角色", flush=True)
@@ -401,22 +520,67 @@ def main() -> int:
         use_skills_for(cur_name)
 
         # 波动门筛选：挑本、刷新、优先级都在这里（配置在 poc/wavegate_filter.json）
-        fcfg = GF.load_config()
+        fcfg = saved["filter"] if saved else GF.load_config()
         print(f"  波动门筛选：接受 {len(fcfg.get('accept_colors') or [])} 档颜色，"
               f"最多刷新 {fcfg.get('max_refresh')} 次，"
               f"保留奖励次数 {fcfg['burn_target'] if fcfg.get('burn_to_three') else '关闭'}", flush=True)
 
+        pending = None
+        events = []
+        after_switch = bool(saved)
+        if saved:
+            restored = restore_positions(saved, rows)
+            if restored is None:
+                print("[恢复] 账号、角色或面板顺序无法核对，保留断点，停止操作")
+                return 1
+            used, switched = restored
+            switches = saved["switches"] + int(switched)
+            total_ok, run_no = saved["total"], saved["run"]
+            events = saved["events"]
+            if not switched:
+                skip_current = skip_current or saved["done"]
+                refresh_counter["used"] = saved["refresh"]
+            for event in events:
+                _reward_event(**event)
+            print(f"[恢复] 已参与 {len(used)} 个角色，成功 {total_ok} 趟，当前 {cur_name}")
+
+        last_progress = None
+
+        def checkpoint(reason=""):
+            nonlocal last_progress
+            if not path:
+                return
+            done = len(used) - int(current_id in used and not skip_current)
+            state = dict(args=vars(args), filter=fcfg, current=current_id, pending=pending, used=sorted(used),
+                         rows=[{k: r.get(k) for k in ("page", "row", "name", "signature")}
+                               for r in rows], done=skip_current, completed=done,
+                         switches=switches, total=total_ok, run=run_no, events=events,
+                         refresh=refresh_counter["used"], reason=reason)
+            save_progress(path, state)
+            progress = f"{done}/{args.characters} · {cur_name} · {total_ok} 趟"
+            if progress != last_progress:
+                print(f"@anna-progress {progress}", flush=True)
+                last_progress = progress
+
+        def record(kind, **data):
+            events.append(dict(kind=kind, **data))
+            checkpoint()
+            _reward_event(kind, **data)
+
+        refresh_counter["save"] = checkpoint
+        checkpoint()
+
         def run_one(**kwargs):
-            nonlocal run_no
+            nonlocal run_no, total_ok
             run_no += 1
             role = cur_name or "未识别"
             identity = {"role": role, "slot": len(used), "run": run_no}
-            _reward_event("start", **identity)
+            record("start", **identity)
             claims = []
 
             def on_claim(rec):
                 claims.append(rec)
-                _reward_event("claim", **identity, item=rec)
+                record("claim", **identity, item=rec)
 
             GS.claim_listener = on_claim
             try:
@@ -428,13 +592,20 @@ def main() -> int:
             if result.notes:
                 print(f"  备注：{result.notes}", flush=True)
             print(format_run_rewards(claims), flush=True)
+            total_ok += int(result.ok)
             if result.cleared:
-                _reward_event("clear", **identity)
+                record("clear", **identity)
+            else:
+                checkpoint()
             return result
 
         abort_reason = ""
         while True:
             if not skip_current:
+                if after_switch and not F.open_after_switch(c):
+                    abort_reason = "切号后未确认剧本快速入口响应，已保留进度"
+                    break
+                after_switch = False
                 if not F.enter_wavegate(c, verbose=True):
                     abort_reason = "进不了波动门（选图界面走不到）"
                     break
@@ -442,6 +613,7 @@ def main() -> int:
                 skip_current = gate.is_gate(frame) and gate.no_attempts_left(frame)
 
             if skip_current:
+                checkpoint()
                 if not back_to_town(c):
                     abort_reason = "换角色前回不到城镇"
                     break
@@ -450,6 +622,8 @@ def main() -> int:
                 previous = rows
                 for attempt in range(2):
                     _, _, rows, geom = identify_current(c, keep_open=True)
+                    if geom and attempt and switches:
+                        confirm_moved_role(previous, rows, current_id)
                     aligned = align_used(rows, used, current_id, previous) if geom else None
                     if aligned is not None:
                         break
@@ -460,26 +634,34 @@ def main() -> int:
                     if geom:
                         PR.close_panel(c, geom)
                 if aligned is None:
+                    rows = previous
                     abort_reason = "面板当前角色或位置与预期不符，暂停轮换"
                     break
                 used = aligned
+                active = next(r for r in rows if r["current"])
+                current_id = (active["page"], active["row"], cur_name)
                 nxt = next_role(rows, used, only, skip, args.per_role_limit)
                 if nxt is None:
                     print("没有更多符合条件的角色，结束轮换", flush=True)
                     KB.tap("ESC")
                     break
-                current_id = (nxt.get("page", 1), nxt["row"], nxt["name"])
-                if not PR.switch_to(c, geom, current_id[1], page=current_id[0]):
+                pending = (nxt.get("page", 1), nxt["row"], nxt["name"])
+                checkpoint()
+                if not PR.switch_to(c, geom, pending[1], page=pending[0]):
                     abort_reason = f"切换到「{nxt['name']}」失败"
                     break
                 switches += 1
-                refresh_counter = {"used": 0}
+                current_id, pending = pending, None
+                after_switch = True
+                refresh_counter = {"used": 0, "save": checkpoint}
                 cur_name = nxt["name"]
                 use_skills_for(cur_name)
                 skip_current = False
+                checkpoint()
                 continue
 
             used.add(current_id)
+            checkpoint()
             print(f"\n########## 角色 {cur_name} 第 {len(used)} 段 ##########", flush=True)
             if not SG.load_config().get("loop", {}).get("attack_cycle"):
                 abort_reason = f"{cur_name} 未配置输出循环，请先在技能组中设置"
@@ -505,16 +687,17 @@ def main() -> int:
                     if extra is None:
                         abort_reason = "保底选图或战斗状态异常，暂停后续操作"
                         break
-                    total_ok += extra
                 skip_current = True
                 continue
-            total_ok += int(r.ok)
             time.sleep(1.5)
 
     print(f"\n=== 结束：成功 {total_ok} 趟，切换过 {switches} 次角色 ===")
     if abort_reason:
+        checkpoint(abort_reason)
         print(f"=== 中止原因：{abort_reason} ===")
     else:
+        if path:
+            path.unlink(missing_ok=True)
         print("=== 正常完成===")
     return 0 if not abort_reason else 1
 

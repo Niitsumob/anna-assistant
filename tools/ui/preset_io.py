@@ -127,7 +127,7 @@ def merge(model, data, keys, directions):
                 entry["casts"] = count
             if "hold_seconds" in step:
                 entry["hold_seconds"] = number(step["hold_seconds"], 0.1, 10)
-            if "dir" in step:
+            if "dir" in step and step["dir"] not in ("LEFT", "RIGHT"):
                 require(step["dir"] in directions, "技能方向无效")
                 entry["dir"] = step["dir"]
             if "_legacy_delay" in step:

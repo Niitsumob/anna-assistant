@@ -52,7 +52,6 @@ FIRST_ROW_Y = 175
 ROW_PITCH = 39
 PORTRAIT_X, PORTRAIT_W, PORTRAIT_H = 24, 36, 33
 ATTEMPTS_ROI = (945, 4, 70, 25)        # 逆战波动 列的值：x=945..1015，行内偏移 y+4
-CURRENT_ROI = (200, 6, 120, 20)        # 角色名右侧的空白，用来判高亮行
 STATUS_ROI = (195, 2, 150, 32)         # 每日/每周列那里可能出现的状态字（勘探中/审核中…）
 
 #: 「逆战波动（1人）」表头模板 —— 用来**在整条表头里找这一列**，
@@ -243,21 +242,22 @@ class Geom:
         return ""
 
     def current_row(self, frame) -> int | None:
-        """高亮（黄底）的那一行 = 正在操控的角色。"""
-        best_row, best_score = None, 0.0
+        """金色行底纹贯穿昵称及任务列。至少两个区同时命中，且只允许一行。"""
+        canon = self.to_canonical(frame)
+        if canon is None:
+            return None
+        found = []
         for row in range(ROWS_PER_PAGE):
             y = FIRST_ROW_Y + ROW_PITCH * row
-            roi = self.crop(frame, CURRENT_ROI[0], y + CURRENT_ROI[1],
-                            CURRENT_ROI[2], CURRENT_ROI[3])
-            if roi is None or roi.size == 0:
-                continue
-            hsv = cv2.cvtColor(np.ascontiguousarray(roi), cv2.COLOR_BGR2HSV)
-            yellow = ((hsv[..., 0] > 12) & (hsv[..., 0] < 45)
-                      & (hsv[..., 1] > 90) & (hsv[..., 2] > 70))
-            score = float(yellow.mean())
-            if score > best_score:
-                best_row, best_score = row, score
-        return best_row if best_score > 0.5 else None
+            strip = canon[y+6:y+32, 70:320]
+            hsv = cv2.cvtColor(strip, cv2.COLOR_BGR2HSV)
+            gold = cv2.inRange(hsv, (13, 78, 40), (44, 255, 255))
+            # 高亮动画、昵称和状态文字可能覆盖其中一段。
+            votes = sum(cv2.countNonZero(part) > part.size * .46
+                        for part in (gold[:, :50], gold[:, 50:130], gold[:, 130:]))
+            if votes >= 2:
+                found.append(row)
+        return found[0] if len(found) == 1 else None
 
 
 def locate(frame, min_scale: float = 0.78, max_scale: float = 1.22) -> Geom | None:

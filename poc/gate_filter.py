@@ -472,6 +472,8 @@ def filter_gate(ctrl, cfg: dict | None = None, verbose: bool = True,
                 ctrl, cfg["max_refresh"], used, settle=settle_refresh)
             if counter is not None:
                 counter["used"] = used
+                if counter.get("save"):
+                    counter["save"]()
             if action != "refreshed":
                 if verbose:
                     print(f"  [gate] {reason}", flush=True)
