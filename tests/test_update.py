@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import io
 import json
@@ -11,10 +12,26 @@ import unittest.mock
 import zipfile
 from pathlib import Path
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from anna import update as U  # noqa: E402
 
 PACKAGE = {"安娜小助手.exe": "新程序", "_internal/anna/data/a.txt": "新图", "_internal/anna/运行环境.txt": "abc", "_internal/base.dll": "新库"}
+KEY = Ed25519PrivateKey.generate()          # 只在测试里用，每次现生成
+API = "https://api.github.com/repos/Niitsumob/anna-assistant/releases/latest"
+MANIFEST = {"version": "v3.0.0", "assets": [{"name": "a.zip", "url": "http://x/a.zip", "size": 9, "sha256": "F" * 64},
+                                             {"name": "a-abc.annapatch", "url": "http://x/a.annapatch", "size": 5, "sha256": "e" * 64}]}
+#: 发布页接口的回答。版本号、地址、大小、校验值故意写得和清单不一样：都不该用它们
+PAGE = {"tag_name": "v9.9.9", "body": " 说明 ", "html_url": "page",
+        "assets": [{"name": "a.zip", "browser_download_url": "http://bad/a.zip", "size": 1, "digest": "sha256:" + "0" * 64},
+                   {"name": "manifest.json", "browser_download_url": "http://x/m"}, {"name": "manifest.sig", "browser_download_url": "http://x/s"}]}
+
+
+def signed(manifest, key=KEY):
+    """清单和它的签名，和发布页上的两个文件一样。"""
+    data = manifest if isinstance(manifest, bytes) else json.dumps(manifest).encode()
+    return data, key.sign(data).hex().encode() + b"\n"
 
 
 class Reply(io.BytesIO):
@@ -45,32 +62,81 @@ class Check(unittest.TestCase):
         self.assertEqual(U.pick(assets, "")["name"], "安娜小助手-v3.ZIP")
         self.assertEqual((U.pick(assets[:2], "x"), U.pick(None, "x")), ({}, {}))
 
+    def setUp(self):
+        patch = unittest.mock.patch.object(U, "UPDATE_KEY", KEY.public_key().public_bytes_raw().hex())
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def check(self, *replies, current="v2.0.9", runtime=""):
         """依次这样回答。返回 (结果, 问过哪些地址)。"""
-        left, asked = list(replies), []
+        left, self.asked = list(replies), []
 
         def open_url(url, _seconds):
-            asked.append(url)
+            self.asked.append(url)
             reply = left.pop(0)
             if isinstance(reply, Exception):
                 raise reply
             return Reply(reply if isinstance(reply, bytes) else json.dumps(reply).encode())
-        return U.check(current, runtime, open_url=open_url), asked
+        return U.check(current, runtime, open_url=open_url), self.asked
 
     def test_check(self):
-        new = {"tag_name": "v3.0.0", "body": " 说明 ", "html_url": "page",
-               "assets": [{"name": "a.zip", "browser_download_url": "url", "size": 9, "digest": "sha256:FF"}]}
-        found, asked = self.check(new)
-        self.assertEqual((found, asked), (U.Release("v3.0.0", "说明", "page", "url", 9, "FF"), ["https://api.github.com/repos/Niitsumob/anna-assistant/releases/latest"]))
-        found, asked = self.check(b"<html>", {**new, "tag_name": "v2.0.9"})
-        self.assertEqual((found, len(asked)), (None, 2))
-        self.assertEqual(self.check({"tag_name": "v3"})[0], U.Release("v3", "", "", ""))
-        plain = {"tag_name": "v3", "assets": [{"name": "a.zip", "browser_download_url": "url", "size": None, "digest": None}]}
-        self.assertEqual(self.check(plain)[0], U.Release("v3", "", "", "url"))
+        good = signed(MANIFEST)
+        found, asked = self.check(PAGE, *good)
+        self.assertEqual((found, asked), (U.Release("v3.0.0", "说明", "page", "http://x/a.zip", 9, "F" * 64), [API, "http://x/m", "http://x/s"]))
+        self.assertEqual(self.check(PAGE, *good, runtime="abc")[0], U.Release("v3.0.0", "说明", "page", "http://x/a.annapatch", 5, "e" * 64))
+        found, asked = self.check(b"<html>", PAGE, *good, current="v3.0.0")     # 接口说有 v9.9.9，清单说没有，听清单的
+        self.assertEqual((found, len(asked)), (None, 4))
+        self.assertEqual(self.check(PAGE, *signed({"version": "v3", "assets": []}))[0], U.Release("v3", "说明", "page", ""))
         with self.assertRaisesRegex(U.Failed, "连不上更新服务器（TimeoutError）"):
             self.check({}, TimeoutError())
         with self.assertRaisesRegex(U.Failed, "开发版"):
             self.check(current="开发版")
+
+    def test_verify_manifest(self):
+        data, signature = signed(MANIFEST)
+        self.assertEqual(U.verify_manifest(data, signature.decode()), MANIFEST)
+        for text in ("", "不是十六进制", "00" * 64, signature.decode()[:-3], signed(MANIFEST, Ed25519PrivateKey.generate())[1].decode()):
+            with self.assertRaisesRegex(U.Failed, "签名不对"):
+                U.verify_manifest(data, text)
+        for content in (b"{", b"[]", {}, {"version": "v3"}, {"version": "乱写", "assets": []}):       # 签名对，内容不对
+            data, signature = signed(content)
+            with self.assertRaisesRegex(U.Failed, "读不出来|不全"):
+                U.verify_manifest(data, signature.decode())
+
+    def test_tampered_manifest_is_refused(self):
+        data, signature = signed(MANIFEST)
+        for what, old, new in (("校验值", b"F" * 64, b"0" * 64), ("地址", b"http://x/a.zip", b"http://y/a.zip"), ("版本号", b"v3.0.0", b"v3.0.1")):
+            with self.subTest(what):
+                bad = data.replace(old, new)
+                self.assertNotEqual(bad, data)
+                with self.assertRaisesRegex(U.Failed, "签名不对"):
+                    U.verify_manifest(bad, signature.decode())
+                with self.assertRaisesRegex(U.Failed, "签名不对"):
+                    self.check(PAGE, *[bad, signature] * len(U.MIRRORS))
+
+    def test_placeholder_key_accepts_nothing(self):
+        data, signature = signed(MANIFEST)
+        with unittest.mock.patch.object(U, "UPDATE_KEY", "待填写"), self.assertRaisesRegex(U.Failed, "签名不对"):
+            U.verify_manifest(data, signature.decode())
+
+    def test_manifest_from_mirrors(self):
+        good = signed(MANIFEST)
+        # 直连断了，第一个镜像给的是网页，第二个是好的
+        found, asked = self.check(PAGE, TimeoutError(), b"<html>", b"<html>", *good)
+        self.assertEqual((found.version, asked[1:]), ("v3.0.0", ["http://x/m", "https://gh-proxy.com/http://x/m", "https://gh-proxy.com/http://x/s",
+                                                                 "https://ghproxy.net/http://x/m", "https://ghproxy.net/http://x/s"]))
+        with self.assertRaisesRegex(U.Failed, "没下载到更新清单（TimeoutError）"):
+            self.check(PAGE, *[TimeoutError()] * 3)
+        with self.assertRaisesRegex(U.Failed, "签名不对"):                       # 有一处验签不过，就报这个，不说成断网
+            self.check(PAGE, *signed(MANIFEST, Ed25519PrivateKey.generate()), TimeoutError(), TimeoutError())
+
+    def test_release_without_a_complete_manifest(self):
+        for assets in (None, [], PAGE["assets"][:1], PAGE["assets"][:2]):
+            with self.assertRaisesRegex(U.Failed, "没有更新清单"):
+                self.check({**PAGE, "assets": assets})
+        for change in ({"sha256": ""}, {"sha256": "F"}, {"url": ""}, {"size": "9"}):
+            with self.assertRaisesRegex(U.Failed, "不全"):
+                self.check(PAGE, *signed({"version": "v3", "assets": [{**MANIFEST["assets"][0], **change}]}))
 
 
 class InFolder(unittest.TestCase):
@@ -160,6 +226,54 @@ class Download(InFolder):
         self.assertEqual(self.files()["安娜小助手.exe"], "旧程序")
 
 
+class Command(InFolder):
+    """启动脚本的命令行。不真的启动。"""
+
+    def start(self, app=None, **more):
+        with unittest.mock.patch.object(U.subprocess, "Popen") as popen:
+            U.install(app or self.app, pid=321, **more)
+        (arguments,), self.options = popen.call_args
+        return arguments
+
+    def test_script_is_in_the_command_line(self):
+        before = {path for path in self.app.rglob("*")}
+        arguments = self.start()
+        self.assertEqual(arguments[:-1], ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand"])
+        script = base64.b64decode(arguments[-1], validate=True).decode("utf-16-le")
+        self.assertEqual(script, f"$WaitPid = 321\n$App = '{self.app}'\n$Exe = '安娜小助手.exe'\n{U.SCRIPT}")
+        self.assertEqual(self.options["cwd"], str(self.app))
+        self.assertLess(len(subprocess.list2cmdline(arguments)), U.COMMAND_LIMIT)
+        self.assertEqual({path for path in self.app.rglob("*")}, before)        # 没有留下脚本文件
+
+    def test_quotes_in_the_folder_name(self):
+        self.assertEqual(U._quote("a'b\u2019c $x `"), "'a''b\u2019\u2019c $x `'")
+        script = base64.b64decode(self.start(Path("D:/it's; exit"))[-1]).decode("utf-16-le")
+        self.assertIn("$App = 'D:\\it''s; exit'\n", script)
+
+    def long(self, **more):
+        folder = self.app.parent / "临时"
+        folder.mkdir()
+        with unittest.mock.patch.object(U, "COMMAND_LIMIT", 100), unittest.mock.patch.object(U.tempfile, "tempdir", str(folder)):
+            try:
+                return self.start(**more)
+            finally:
+                self.left = list(folder.iterdir())
+
+    def test_too_long_goes_to_a_private_file(self):
+        arguments = self.long()
+        self.assertEqual(arguments[:-1], ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+        file = Path(arguments[-1])
+        self.assertEqual([file.parent], self.left)
+        text = file.read_text(encoding="utf-8-sig")
+        self.assertIn(U._script(self.app, 321, U.EXE), text)
+        self.assertIn("finally { Remove-Item -LiteralPath $PSScriptRoot -Recurse -Force }", text)
+
+    def test_changed_file_is_not_run(self):
+        with unittest.mock.patch.object(Path, "read_bytes", return_value=b"changed"), self.assertRaisesRegex(U.Failed, "被改动过"):
+            self.long()
+        self.assertEqual(self.left, [])
+
+
 @unittest.skipUnless(shutil.which("powershell"), "没有 PowerShell")
 class Install(InFolder):
     """真的运行换文件的脚本，在临时文件夹里换。"""
@@ -189,6 +303,22 @@ class Install(InFolder):
         self.assertEqual(self.files(), {**PACKAGE, "_internal/别的.dll": "没变", "用户数据/设置.json": "我的", "start.cmd": self.files()["start.cmd"]})
         self.assertEqual((U.runtime_of(self.app), U.last_result(self.app), U.last_result(self.app)), ("abc", "", None))
         self.assertFalse((self.app / U.WORK).exists())
+
+    def test_swap_with_quotes_in_the_folder_name(self):
+        self.app = self.app.rename(self.app.with_name("it's \u2019 $x"))
+        self.install()
+        self.assertEqual((self.files()["安娜小助手.exe"], U.last_result(self.app)), ("新程序", ""))
+
+    def test_swap_with_a_script_too_long(self):
+        folder = self.app.parent / "临时"
+        folder.mkdir()
+        with unittest.mock.patch.object(U, "COMMAND_LIMIT", 100), unittest.mock.patch.object(U.tempfile, "tempdir", str(folder)):
+            self.install()
+        self.assertEqual((self.files()["安娜小助手.exe"], U.last_result(self.app)), ("新程序", ""))
+        end = time.monotonic() + 5
+        while list(folder.iterdir()) and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertEqual(list(folder.iterdir()), [])                             # 脚本把自己的文件夹删掉了
 
     def test_roll_back(self):
         before = self.files()
