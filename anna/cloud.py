@@ -36,7 +36,13 @@ from anna.version import VERSION
 URL = "https://an1.sixarea.top:8443"
 VERIFY = "c640d3742504fbb28efd622ef054b981bf7e6f38451493df64443751972618c5"
 RELEASE_KEY = "fa9dedc48b1e6dfe82bde08c31fd607fe382e28c5465d153381f970961eb28d3"
-PIN = "14e4628346c464fc53bfaedb5c0c4ba099eada642c33362dd672414006cd6f02"
+#: 换密钥时新旧并存：编号 → 公钥。对方说了用的是哪个编号就用哪个；没说，或者这里没有那个编号，就用上面两个
+VERIFY_KEYS = {"1": VERIFY}
+RELEASE_KEYS = {"1": RELEASE_KEY}
+#: 服务器证书的公钥指纹，对上一个就行。换证书之前先把新的加进来，发一版，再换。只有一个时末尾的逗号不能少
+PINS = ("14e4628346c464fc53bfaedb5c0c4ba099eada642c33362dd672414006cd6f02",)
+#: 写了密钥编号的包以它开头，后面是编号的长度（一个字节）和编号，再后面和没写编号的一样
+KID_MARK = b"ANNA-KID"
 
 APP = "anna-v2"
 GROUP = "472769968"
@@ -131,7 +137,7 @@ class _Pinned(http.client.HTTPSConnection):
     def connect(self) -> None:
         super().connect()
         found = x509.load_der_x509_certificate(self.sock.getpeercert(binary_form=True)).public_key()
-        if hashlib.sha256(found.public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)).hexdigest() != PIN:
+        if hashlib.sha256(found.public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)).hexdigest() not in PINS:
             self.close()
             raise ssl.SSLError("连到的不是官方的激活服务器")
 
@@ -146,7 +152,7 @@ class _PinnedHandler(request.HTTPSHandler):
 def _post(address: str, body: dict, timeout: float = TIMEOUT) -> dict:
     sent = request.Request(address, json.dumps(body).encode(), {"Content-Type": "application/json", "User-Agent": "anna"})
     try:
-        with request.build_opener(_Straight, *([_PinnedHandler()] if PIN else [])).open(sent, timeout=timeout) as response:
+        with request.build_opener(_Straight, *([_PinnedHandler()] if PINS else [])).open(sent, timeout=timeout) as response:
             raw = response.read(LIMIT + 1)
     except error.HTTPError as problem:
         problem.close()
@@ -171,6 +177,11 @@ def _server() -> str:
     return URL.rstrip("/")
 
 
+def _key(keys: dict[str, str], default: str, kid) -> Ed25519PublicKey:
+    """按编号挑公钥。编号本身没验过签，但能挑的都是这里写死的公钥，改了编号也骗不过去。"""
+    return Ed25519PublicKey.from_public_bytes(bytes.fromhex(keys.get(kid, default) if isinstance(kid, str) else default))
+
+
 def _ask(op: str, qq: str = "", code: str = "", timeout: float = TIMEOUT) -> tuple[dict, dict, X25519PrivateKey]:
     """问一次。返回 (验过签名的内容, 原始回应, 这一次的临时密钥)。"""
     server, key, share = _server(), device(), X25519PrivateKey.generate()
@@ -188,10 +199,10 @@ def _ask(op: str, qq: str = "", code: str = "", timeout: float = TIMEOUT) -> tup
         raise Offline("电脑的时间不对，请在 Windows 设置里同步时间后再试")
     try:
         raw = bytes.fromhex(reply["payload"])
-        Ed25519PublicKey.from_public_bytes(bytes.fromhex(VERIFY)).verify(bytes.fromhex(reply["signature"]), raw)
-        said = json.loads(raw)
+        said = json.loads(raw)                  # 验签之前只看里面的密钥编号
+        _key(VERIFY_KEYS, VERIFY, reply.get("kid") or said.get("kid")).verify(bytes.fromhex(reply["signature"]), raw)
         genuine = (said["app"], said["op"], said["device"], said["nonce"]) == (APP, op, mine, nonce)
-    except (InvalidSignature, KeyError, TypeError, ValueError):
+    except (AttributeError, InvalidSignature, KeyError, TypeError, ValueError):
         genuine = False
     if not genuine:
         raise Offline("回应的签名不对，不是官方的激活服务器，没有开始")
@@ -241,9 +252,14 @@ def fetch(waits=WAITS, sleep=time.sleep) -> bytes:
 # ---------------------------------------------------------------- 核心
 
 def _opened(core: bytes) -> dict:
-    """先验发布签名，再拆开。签名不对的绝不去读内容。"""
+    """先验发布签名，再拆开。签名不对的绝不去读内容，所以密钥编号写在最前面，不写在内容里。"""
+    kid = None
+    if core.startswith(KID_MARK):
+        start = len(KID_MARK) + 1
+        end = start + int.from_bytes(core[start - 1:start])
+        kid, core = core[start:end].decode("ascii", "replace"), core[end:]
     try:
-        Ed25519PublicKey.from_public_bytes(bytes.fromhex(RELEASE_KEY)).verify(core[:64], core[64:])
+        _key(RELEASE_KEYS, RELEASE_KEY, kid).verify(core[:64], core[64:])
     except (InvalidSignature, ValueError) as problem:
         raise Refused("任务核心的发布签名不对，没有运行。请在 QQ 群里告诉管理员") from problem
     found = marshal.loads(zlib.decompress(core[64:]))
