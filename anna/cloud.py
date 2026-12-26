@@ -30,6 +30,7 @@ from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
+from anna import wire
 from anna.version import VERSION
 
 #: 服务器的地址和几个公钥，换服务器才要改
@@ -37,6 +38,12 @@ URL = "https://an1.sixarea.top:8443"
 VERIFY = "c640d3742504fbb28efd622ef054b981bf7e6f38451493df64443751972618c5"
 RELEASE_KEY = "fa9dedc48b1e6dfe82bde08c31fd607fe382e28c5465d153381f970961eb28d3"
 PIN = "14e4628346c464fc53bfaedb5c0c4ba099eada642c33362dd672414006cd6f02"
+
+VERIFY_KEYS = {"1": VERIFY}
+RELEASE_KEYS = {"1": RELEASE_KEY}
+PINS = (PIN,)
+KID_MARK = b"AKID"
+RECEIPT = b"AR03"
 
 APP = "anna-v2"
 GROUP = "472769968"
@@ -50,7 +57,7 @@ LIMIT = 16 * 1024 * 1024
 ENV = "ANNA_CORE"
 #: 核心要用到的外部模块。打包工具看不到核心的源码，要按这里把它们带进程序；打核心包的时候会核对有没有漏
 NEEDS = ("abc", "argparse", "collections", "contextlib", "ctypes", "cv2", "dataclasses", "datetime", "enum", "importlib", "json", "maa.library", "math",
-         "numpy", "pathlib", "random", "re", "statistics", "sys", "time", "traceback", "typing")
+         "cryptography.exceptions", "cryptography.hazmat.primitives.asymmetric.ed25519", "secrets", "threading", "concurrent.futures", "struct", "numpy", "pathlib", "random", "re", "statistics", "sys", "time", "traceback", "typing")
 
 
 class Refused(Exception):
@@ -131,7 +138,7 @@ class _Pinned(http.client.HTTPSConnection):
     def connect(self) -> None:
         super().connect()
         found = x509.load_der_x509_certificate(self.sock.getpeercert(binary_form=True)).public_key()
-        if hashlib.sha256(found.public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)).hexdigest() != PIN:
+        if hashlib.sha256(found.public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)).hexdigest() not in PINS:
             self.close()
             raise ssl.SSLError("连到的不是官方的激活服务器")
 
@@ -143,23 +150,29 @@ class _PinnedHandler(request.HTTPSHandler):
         return self.do_open(_Pinned, req, context=context)
 
 
-def _post(address: str, body: dict, timeout: float = TIMEOUT) -> dict:
-    sent = request.Request(address, json.dumps(body).encode(), {"Content-Type": "application/json", "User-Agent": "anna"})
+def _post(address: str, body: bytes, timeout: float = TIMEOUT) -> bytes:
+    sent = request.Request(address, body, {"Content-Type": "application/octet-stream"})
     try:
-        with request.build_opener(_Straight, *([_PinnedHandler()] if PIN else [])).open(sent, timeout=timeout) as response:
+        with request.build_opener(_Straight, *([_PinnedHandler()] if PINS else [])).open(sent, timeout=timeout) as response:
             raw = response.read(LIMIT + 1)
     except error.HTTPError as problem:
         problem.close()
         raise Offline(f"激活服务器暂时用不了（{problem.code}），请过一会儿再试") from problem
     except (OSError, http.client.HTTPException) as problem:
         raise Offline("连不上激活服务器，请检查网络后再试") from problem
+    if not raw or len(raw) > LIMIT:
+        raise Offline("收到的不是正常回应，网络可能需要登录网页")
+    return raw
+
+
+def _exchange(address, body, timeout=TIMEOUT):
+    server, op = address.rsplit("/", 1)
+    def send(data):
+        return _post(server + "/v3", data, timeout)
     try:
-        reply = json.loads(raw) if len(raw) <= LIMIT else None
-    except ValueError:
-        reply = None
-    if not isinstance(reply, dict):
-        raise Offline("收到的不是激活服务器的回应。这个网络可能要先登录网页，或者开着会改内容的代理")
-    return reply
+        return wire.exchange(send, Ed25519PublicKey.from_public_bytes(bytes.fromhex(VERIFY)), dict(op=op, **body))
+    except (InvalidTag, InvalidSignature, ValueError, KeyError, TypeError) as problem:
+        raise Offline("回应的签名不对或报文不完整，网络可能需要登录网页") from problem
 
 
 def _server() -> str:
@@ -171,15 +184,15 @@ def _server() -> str:
     return URL.rstrip("/")
 
 
-def _ask(op: str, qq: str = "", code: str = "", timeout: float = TIMEOUT) -> tuple[dict, dict, X25519PrivateKey]:
+def _ask(op: str, qq: str = "", code: str = "", timeout: float = TIMEOUT, *, challenge=None) -> tuple[dict, dict, X25519PrivateKey]:
     """问一次。返回 (验过签名的内容, 原始回应, 这一次的临时密钥)。"""
     server, key, share = _server(), device(), X25519PrivateKey.generate()
     mine, half = key.public_key().public_bytes_raw().hex(), share.public_key().public_bytes_raw().hex()
     stamp = int(time.time())
     for _ in range(2):
-        nonce = secrets.token_hex(16)
+        nonce = challenge or secrets.token_hex(16)
         proof = key.sign(f"{APP}:{op}:{mine}:{stamp}:{nonce}:{VERSION}:{half}:{qq}:{code}".encode()).hex()
-        reply = _post(f"{server}/{op}", dict(device=mine, stamp=stamp, nonce=nonce, release=VERSION, share=half, qq=qq, code=code, proof=proof), timeout)
+        reply = _exchange(f"{server}/{op}", dict(device=mine, stamp=stamp, nonce=nonce, release=VERSION, share=half, qq=qq, code=code, proof=proof), timeout)
         if reply.get("state") != "clock":
             break
         # 电脑的时间不准：用服务器的时间重新签。时间只是给服务器防重放的，本机不靠它判断什么
@@ -188,8 +201,10 @@ def _ask(op: str, qq: str = "", code: str = "", timeout: float = TIMEOUT) -> tup
         raise Offline("电脑的时间不对，请在 Windows 设置里同步时间后再试")
     try:
         raw = bytes.fromhex(reply["payload"])
-        Ed25519PublicKey.from_public_bytes(bytes.fromhex(VERIFY)).verify(bytes.fromhex(reply["signature"]), raw)
-        said = json.loads(raw)
+        said = json.loads(raw) if raw.startswith(b"{") else wire.decode(raw)
+        kid = said.get("kid", reply.get("kid"))
+        verify = VERIFY_KEYS.get(kid, VERIFY) if isinstance(kid, str) else VERIFY
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(verify)).verify(bytes.fromhex(reply["signature"]), raw)
         genuine = (said["app"], said["op"], said["device"], said["nonce"]) == (APP, op, mine, nonce)
     except (InvalidSignature, KeyError, TypeError, ValueError):
         genuine = False
@@ -234,6 +249,9 @@ def fetch(waits=WAITS, sleep=time.sleep) -> bytes:
         core = ChaCha20Poly1305(key).decrypt(sealed[:12], sealed[12:], None)
     except (InvalidTag, KeyError, TypeError, ValueError) as problem:
         raise Offline("任务核心没有下载完整，请再试一次") from problem
+    if "delivery" in said:
+        raw = bytes.fromhex(reply["payload"])
+        core = RECEIPT + len(raw).to_bytes(4, "big") + raw + bytes.fromhex(reply["signature"]) + core
     _opened(core)
     return core
 
@@ -243,12 +261,34 @@ def fetch(waits=WAITS, sleep=time.sleep) -> bytes:
 def _opened(core: bytes) -> dict:
     """先验发布签名，再拆开。签名不对的绝不去读内容。"""
     try:
-        Ed25519PublicKey.from_public_bytes(bytes.fromhex(RELEASE_KEY)).verify(core[:64], core[64:])
+        if len(core) > LIMIT:
+            raise ValueError
+        delivery = None
+        if core.startswith(RECEIPT):
+            end = 8 + int.from_bytes(core[4:8], "big")
+            raw, sig, core = core[8:end], core[end:end + 64], core[end + 64:]
+            Ed25519PublicKey.from_public_bytes(bytes.fromhex(VERIFY)).verify(sig, raw)
+            receipt = wire.decode(raw)
+            if (receipt.get("digest") != hashlib.sha256(core).hexdigest() or receipt.get("op") != "core"
+                    or receipt.get("release") != VERSION or receipt.get("state") != "active"):
+                raise ValueError
+            delivery = receipt.get("delivery")
+        verify = RELEASE_KEY
+        if core.startswith(KID_MARK):
+            pos = len(KID_MARK)
+            if len(core) <= pos:
+                raise ValueError
+            end = pos + 1 + core[pos]
+            verify = RELEASE_KEYS.get(core[pos + 1:end].decode("ascii"), RELEASE_KEY)
+            core = core[end:]
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(verify)).verify(core[:64], core[64:])
     except (InvalidSignature, ValueError) as problem:
         raise Refused("任务核心的发布签名不对，没有运行。请在 QQ 群里告诉管理员") from problem
     found = marshal.loads(zlib.decompress(core[64:]))
     if (found["release"], found["magic"]) != (VERSION, importlib.util.MAGIC_NUMBER):
         raise Refused(f"任务核心是给 {found['release']} 用的，和这份程序对不上，请更新到最新版本")
+    if delivery:
+        found["delivery"] = delivery
     return found
 
 
@@ -268,6 +308,8 @@ class _Memory(importlib.abc.MetaPathFinder, importlib.abc.Loader):
 def install(core: bytes) -> str:
     """把核心接到导入系统上，之后 `import anna.game` 这些就有了。返回核心的提交号。"""
     found = _opened(core)
+    global delivery_id
+    delivery_id = found.get("delivery")
     sys.meta_path.insert(0, _Memory(dict(found["modules"])))
     return found["commit"]
 
@@ -278,7 +320,7 @@ def from_source() -> bool:
 
 
 class Shared:
-    """一轮任务共用的一份核心：第一次用到时才去取，取到了就一直用这一份，这一轮不再联网。"""
+    """一轮任务共用的一份核心：第一次用到时才去取，取到了就一直用这一份，这一轮不再重复下载。"""
 
     def __init__(self, core: bytes | None = None) -> None:
         self._core = core

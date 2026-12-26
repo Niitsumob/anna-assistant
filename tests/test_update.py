@@ -58,15 +58,28 @@ class Check(unittest.TestCase):
         return U.check(current, runtime, open_url=open_url), asked
 
     def test_check(self):
-        new = {"tag_name": "v3.0.0", "body": " 说明 ", "html_url": "page",
-               "assets": [{"name": "a.zip", "browser_download_url": "url", "size": 9, "digest": "sha256:FF"}]}
-        found, asked = self.check(new)
-        self.assertEqual((found, asked), (U.Release("v3.0.0", "说明", "page", "url", 9, "FF"), ["https://api.github.com/repos/Niitsumob/anna-assistant/releases/latest"]))
-        found, asked = self.check(b"<html>", {**new, "tag_name": "v2.0.9"})
-        self.assertEqual((found, len(asked)), (None, 2))
-        self.assertEqual(self.check({"tag_name": "v3"})[0], U.Release("v3", "", "", ""))
-        plain = {"tag_name": "v3", "assets": [{"name": "a.zip", "browser_download_url": "url", "size": None, "digest": None}]}
-        self.assertEqual(self.check(plain)[0], U.Release("v3", "", "", "url"))
+        from tools import sign_update
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        key = Ed25519PrivateKey.generate()
+        self.enterContext(unittest.mock.patch.object(U.manifest,"UPDATE_KEY",key.public_key().public_bytes_raw().hex()))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        packages = [root/"anna-assistant-v3.0.0.zip", root/"anna-v3.0.0-1234567890.annapatch"]
+        for p in packages:
+            p.write_bytes(p.name.encode())
+        tag = {"tag_name":"v3.0.0","assets":[{"name":"wrong.zip","browser_download_url":"http://wrong"}]}
+        raw,sig = [p.read_bytes() for p in sign_update.sign(root,"v3.0.0","说明",packages,key)]
+        for runtime,index in [("",0),("1234567890",1)]:
+            item,asked = self.check(tag,raw,sig,runtime=runtime)
+            self.assertEqual(item.url,U.manifest.prefix("v3.0.0")+packages[index].name)
+            self.assertEqual(item.sha256,hashlib.sha256(packages[index].read_bytes()).hexdigest())
+            self.assertEqual(len(asked),3)
+        doc=json.loads(raw)
+        del doc["assets"][0]["sha256"]
+        missing=json.dumps(doc).encode()
+        for data,signature in [(raw,b"x"*64),(missing,key.sign(missing)),(raw+b" ",sig)]:
+            with self.assertRaises(U.Failed):
+                self.check(tag,data,signature)
+        self.assertEqual(self.check(b"<html>",{"tag_name":"v2.0.9"})[0],None)
         with self.assertRaisesRegex(U.Failed, "连不上更新服务器（TimeoutError）"):
             self.check({}, TimeoutError())
         with self.assertRaisesRegex(U.Failed, "开发版"):
@@ -107,7 +120,19 @@ class Download(InFolder):
             if isinstance(reply, Exception):
                 raise reply
             return reply if isinstance(reply, Reply) else Reply(reply)
-        return U.download(release or U.Release("v3", "", "", "http://x/a.zip"), self.app, lambda *at: self.reports.append(at), open_url=open_url, clock=clock)
+        if release is None:
+            data = next(x for x in reversed(replies) if isinstance(x,(bytes,Reply)))
+            data = data.getvalue() if isinstance(data,Reply) else data
+            release = U.Release("v3","","","http://x/a.zip",len(data),hashlib.sha256(data).hexdigest())
+        return U.download(release,self.app,lambda *at: self.reports.append(at),open_url=open_url,clock=clock)
+
+    def test_unsafe(self):
+        with self.assertRaises(U.Failed):
+            self.download(package(),release=U.Release("v3","","","url",1))
+        for name in ("../outside","C:/bad","/bad","_internal/../bad","_internal/a:stream","_internal/con","_internal/\\bad"):
+            with self.subTest(name=name),self.assertRaises(U.Failed):
+                self.download(package({**PACKAGE,name:"bad"}))
+        self.assertFalse((self.app / "outside").exists())
 
     def test_good(self):
         data = package()
@@ -125,10 +150,10 @@ class Download(InFolder):
     def test_tampered_package_is_refused(self):
         data = package()
         with self.assertRaisesRegex(U.Failed, "校验值对不上"):
-            self.download(data, data, data, data, release=U.Release("v3", "", "", "http://x/a.zip", 0, "0" * 64))
+            self.download(data, data, data, data, release=U.Release("v3", "", "", "http://x/a.zip", len(data), "0" * 64))
         self.assertFalse((self.app / U.WORK).exists())
         with self.assertRaisesRegex(U.Failed, "没下全"):
-            self.download(data, data, data, data, release=U.Release("v3", "", "", "http://x/a.zip", len(data) + 1))
+            self.download(data, data, data, data, release=U.Release("v3", "", "", "http://x/a.zip", len(data) + 1, hashlib.sha256(data).hexdigest()))
 
     def test_slow_direct_link(self):
         data = package()
@@ -145,12 +170,12 @@ class Download(InFolder):
     def test_server_does_not_say_the_size(self):
         data = package()
         self.download(Reply(data, {}))
-        self.assertEqual(self.reports, [(len(data), 0)])
-        self.download(Reply(data[:-5], {}), Reply(data, {}), release=U.Release("v3", "", "", "http://x/a.zip", len(data)))
+        self.assertEqual(self.reports, [(len(data), len(data))])
+        self.download(Reply(data[:-5], {}), Reply(data, {}), release=U.Release("v3", "", "", "http://x/a.zip", len(data),hashlib.sha256(data).hexdigest()))
         self.assertEqual((len(self.asked), self.reports[-1]), (2, (len(data), len(data))))
 
     def test_wrong_packages(self):
-        for data, why in ((b"no", "打不开"), (package({"readme": ""}), "没有程序"), (package({"安娜小助手.exe": "x"}), "没有程序"),
+        for data, why in ((b"no", "打不开"), (package({"readme": ""}), "不安全"), (package({"安娜小助手.exe": "x"}), "没有程序"),
                           (package({"_internal/anna/a": "x"}), "没有程序")):
             with self.assertRaisesRegex(U.Failed, why):
                 self.download(data)

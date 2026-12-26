@@ -8,3 +8,12 @@ out/
 
 *.core
 *.key
+
+# 仅本机
+*.pem
+*.db*
+*.sqlite*
+*.pyd
+*.pfx
+*.secrets
+.env*

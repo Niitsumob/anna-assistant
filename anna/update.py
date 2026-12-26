@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -19,6 +20,7 @@ import subprocess
 import time
 import urllib.request
 import zipfile
+from anna import manifest
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -49,7 +51,7 @@ class Release:
     page: str
     url: str                # 要下载的包；发布页上没有能用的包时是空的
     size: int = 0
-    sha256: str = ""        # GitHub 给出的校验值，没有就是空的
+    sha256: str = ""        # 来自验签通过的清单
 
 
 def numbers(text: str) -> tuple[int, ...]:
@@ -89,15 +91,26 @@ def check(current: str, runtime: str = "", *, open_url=_open) -> Release | None:
             with open_url(address.format(repo=REPO), CHECK_SECONDS) as reply:
                 data = json.loads(reply.read().decode("utf-8", "replace"))
             tag = data["tag_name"]
+            base = manifest.prefix(tag)
         except Exception as error:  # noqa: BLE001  网络错误的种类很多，哪一种都是换下一个地址
             reason = f"{type(error).__name__}"
             continue
         if not newer(tag, current):
             return None
-        asset = pick(data.get("assets"), runtime)
-        digest = str(asset.get("digest") or "")
-        return Release(tag, str(data.get("body") or "").strip()[:800], str(data.get("html_url") or ""), str(asset.get("browser_download_url") or ""),
-                       int(asset.get("size") or 0), digest.removeprefix("sha256:") if digest.startswith("sha256:") else "")
+        # 发布接口仅用于发现版本。清单和签名走官方地址，镜像只传输已签名的资产。
+        try:
+            with open_url(base+"manifest.json", CHECK_SECONDS) as reply:
+                raw = reply.read(65537)
+            with open_url(base+"manifest.sig", CHECK_SECONDS) as reply:
+                sig = reply.read(65)
+            if len(raw) > 65536 or len(sig) != 64:
+                raise ValueError
+            signed = manifest.verify(raw,sig,tag)
+            asset = pick(signed["assets"],runtime)
+            return Release(tag, str(signed["notes"]).strip()[:800], f"https://github.com/{REPO}/releases/tag/{tag}",
+                           asset["url"], asset["size"], asset["sha256"])
+        except Exception as problem:
+            raise Failed("更新清单校验失败，请稍后重试") from problem
     raise Failed(f"连不上更新服务器（{reason}），等一会儿再试")
 
 
@@ -106,6 +119,8 @@ def _fetch(url: str, target: Path, release: Release, report, give_up_if_slow: bo
     with open_url(url, DOWNLOAD_SECONDS) as reply, open(target, "wb") as file:
         total = int(reply.headers.get("Content-Length") or 0) or release.size
         while chunk := reply.read(256 * 1024):
+            if done + len(chunk) > release.size:
+                raise OSError("包超过清单大小")
             file.write(chunk)
             hasher.update(chunk)
             done += len(chunk)
@@ -115,7 +130,7 @@ def _fetch(url: str, target: Path, release: Release, report, give_up_if_slow: bo
                 raise OSError("太慢")
     if (total and done != total) or (release.size and done != release.size):
         raise OSError("没下全")
-    if release.sha256 and hasher.hexdigest() != release.sha256.lower():
+    if hasher.hexdigest() != release.sha256.lower():
         raise OSError("校验值对不上")
 
 
@@ -123,6 +138,8 @@ def download(release: Release, app: Path, report=lambda done, total: None, *, op
     """下载并解开，返回解开以后的文件夹。`report(已下载, 总共)`。"""
     if not release.url:
         raise Failed("发布页上没有能直接装的包，请到发布页手动下载")
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", release.sha256 or "") or release.size <= 0:
+        raise Failed("缺少更新包校验值或大小")
     work = app / WORK
     clean(app)
     work.mkdir(parents=True)
@@ -140,6 +157,17 @@ def download(release: Release, app: Path, report=lambda done, total: None, *, op
     fresh = work / "新"
     try:
         with zipfile.ZipFile(package) as archive:
+            seen, expanded = set(), 0
+            for item in archive.infolist():
+                name = item.orig_filename
+                parts = name.rstrip("/").split("/")
+                expanded += item.file_size
+                if (name != item.filename or "\\" in name or ":" in name or name.casefold() in seen
+                        or parts[0] not in (EXE, "_internal") or (parts[0] == EXE and len(parts) != 1)
+                        or any(not s or s.endswith((" ", ".")) or Path(s).is_reserved() for s in parts)
+                        or (item.external_attr >> 16) & 0o170000 == 0o120000 or expanded > 3 * 1024**3):
+                    raise OSError("不安全的压缩包条目")
+                seen.add(name.casefold())
             archive.extractall(fresh)
     except (OSError, zipfile.BadZipFile) as error:
         clean(app)
@@ -191,16 +219,22 @@ try {
     }
 }
 Set-Content -LiteralPath (Join-Path $work '结果.txt') -Value $result -Encoding UTF8
-Start-Process -FilePath (Join-Path $App $Exe) -WorkingDirectory $App
+$style = if ($Exe -like '*.exe') { 'Normal' } else { 'Hidden' }
+Start-Process -FilePath (Join-Path $App $Exe) -WorkingDirectory $App -WindowStyle $style
 """
 
 
 def install(app: Path, *, pid: int | None = None, exe: str = EXE) -> subprocess.Popen:
     """启动换文件的脚本。调用以后助手要马上退出，脚本在等它。"""
-    script = app / WORK / "换文件.ps1"
-    script.write_text(SCRIPT, encoding="utf-8-sig")
-    return subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-WaitPid", str(pid or os.getpid()),
-                             "-App", str(app), "-Exe", exe], cwd=str(app), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    # 固定脚本长度。路径通过子进程环境传递，不插入 PowerShell 源码。
+    env = dict(os.environ, ANNA_SWAP_DIR=str(app.resolve()), ANNA_SWAP_EXE=exe)
+    body = "& {\n" + SCRIPT + "\n} " + str(int(pid or os.getpid())) + " $env:ANNA_SWAP_DIR $env:ANNA_SWAP_EXE"
+    encoded = base64.b64encode(body.encode("utf-16-le")).decode("ascii")
+    program = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    command = [str(program), "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
+    if len(subprocess.list2cmdline(command)) >= 32766:
+        raise Failed("更新脚本超过 Windows 长度限制")
+    return subprocess.Popen(command, env=env, cwd=str(app), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             creationflags=subprocess.CREATE_NO_WINDOW)
 
 

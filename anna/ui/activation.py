@@ -8,7 +8,11 @@ from concurrent.futures import ThreadPoolExecutor
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
+from PySide6.QtWidgets import QApplication, QProgressBar
+from anna.ui.widgets import Button
 from anna import cloud, update
+
+WIDTH = 480
 from anna.config.files import program_folder
 from anna.version import VERSION
 
@@ -20,7 +24,7 @@ STEPS = f"""这台电脑还没有激活，激活一次就行：
 3. QQ 号要填 @机器人 的那个号
 
 会核对头像是不是同一个人；用默认头像的请先换一个。
-QQ 号只用来核对和管理授权，会存在激活服务器上。"""
+每个 QQ 只能绑定一台电脑，重新领码后旧码失效。\n服务端记录账号、设备公钥、IP 和使用时间，用于管理授权。"""
 
 
 def _plain(text: str = "") -> QLabel:
@@ -36,13 +40,19 @@ class Activation(QDialog):
         super().__init__(parent)
         self.core: bytes | None = None
         self.setWindowTitle("安娜小助手 · 联网验证")
-        self.setMinimumWidth(440)
+        self.setFixedWidth(WIDTH)
         layout = QVBoxLayout(self)
         layout.addWidget(_plain("安娜小助手永久免费，谨防倒卖。"))
         self.form = QWidget()
         form = QFormLayout(self.form)
         form.setContentsMargins(0, 0, 0, 0)
         form.addRow(_plain(STEPS))
+        copy = Button("复制群号")
+        def copy_group():
+            QApplication.clipboard().setText(cloud.GROUP)
+            copy.setText("已复制")
+        copy.clicked.connect(copy_group)
+        form.addRow(copy)
         self.qq, self.code = QLineEdit(), QLineEdit()
         self.qq.setPlaceholderText("你自己的 QQ 号")
         self.code.setPlaceholderText("XXXX-XXXX-XXXX")
@@ -51,6 +61,9 @@ class Activation(QDialog):
         layout.addWidget(self.form)
         self.info = _plain()
         layout.addWidget(self.info)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 0)
+        layout.addWidget(self.bar)
         buttons = QHBoxLayout()
         buttons.addStretch(1)
         self.go = QPushButton("激活")
@@ -76,15 +89,20 @@ class Activation(QDialog):
     def _ask_for_code(self, yes: bool) -> None:
         self.form.setVisible(yes)
         self.go.setVisible(yes)
-        self.adjustSize()
+        self.info.setVisible(bool(self.info.text()))
+        self.setFixedHeight(self.layout().totalHeightForWidth(WIDTH))
 
     def _send(self, binding: bool, work, *arguments) -> None:
         self._binding = binding
+        self.info.setProperty("tone", "")
+        self.info.show()
+        self.bar.show()
         self.again.setVisible(False)
         self.renew.setVisible(False)
         self.form.setEnabled(False)
         self.go.setEnabled(False)
         self._future = self._pool.submit(work, *arguments)
+        self.setFixedHeight(self.layout().totalHeightForWidth(WIDTH))
         self._timer.start(LOOK)
 
     def _begin(self) -> None:
@@ -137,6 +155,7 @@ class Activation(QDialog):
                 self.info.setText(f"正在下载 {done / 1048576:.0f}" + (f" / {total / 1048576:.0f}" if total else "") + " MB，下好会自动重新打开")
             return
         self._timer.stop()
+        self.bar.hide()
         future, self._future = self._future, None
         if self._updating:
             self._updated(future)
@@ -165,6 +184,9 @@ class Activation(QDialog):
         self.info.setText(text)
         self.again.setVisible(not self._binding)
         self.renew.setVisible(not self._binding)
+        self.info.setProperty("tone", "bad")
+        self.info.show()
+        self.setFixedHeight(self.layout().totalHeightForWidth(WIDTH))
 
     def _close(self, _result=0) -> None:
         self._closed = True

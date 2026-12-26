@@ -57,15 +57,24 @@ def server_ready() -> None:
 
 
 def main() -> int:
+    from anna import manifest
+    if not re.fullmatch("[a-f0-9]{64}", manifest.UPDATE_KEY) or manifest.UPDATE_KEY in (cloud.VERIFY, cloud.RELEASE_KEY):
+        raise SystemExit("请先配置独立更新公钥")
+    if re.fullmatch(r"v\d+\.\d+\.\d+", VERSION) and tuple(map(int, VERSION[1:].split("."))) <= (3, 2, 12):
+        raise SystemExit("请使用新版本号，以免覆盖旧版")
     title, body = check(tag=os.environ.get("GITHUB_REF_NAME", ""))
     if "--check" in sys.argv[1:]:
         server_ready()
         print(f"可以发布：{title}")
         return 0
+    from tools import sign_update
+    key = sign_update.load_key(os.environ.pop("ANNA_UPDATE_SEED", ""))
+    server_ready()
     subprocess.run([sys.executable, "-X", "utf8", str(ROOT / "tools" / "build.py")], check=True)
     out = ROOT / "out"
     (out / "说明.md").write_text(body, encoding="utf-8")
-    packages = [str(path) for path in (*out.glob("*.zip"), *out.glob("*.annapatch"))]
+    assets = [*out.glob("*.zip"), *out.glob("*.annapatch")]
+    packages = [*assets, *sign_update.sign(out, VERSION, body, assets, key)]
     # gh 先传成草稿，两个包都传完了才公开，用户不会看到传了一半的版本
     subprocess.run(["gh", "release", "create", VERSION, *packages, "--verify-tag", "--latest", "--title", title, "--notes-file", str(out / "说明.md")],
                    check=True)

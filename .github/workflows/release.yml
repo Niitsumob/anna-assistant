@@ -26,11 +26,13 @@ jobs:
           python-version: "3.12.10"
           architecture: x64
       - run: python -X utf8 -m pip install --disable-pip-version-check -r requirements-dev.txt -c constraints.txt
+      - run: python -X utf8 -m pip install --disable-pip-version-check --no-deps Cython==3.1.6
       - name: 试打，不发布
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         run: python -X utf8 tools/build.py --trial
       - name: 打包并发布
         if: startsWith(github.ref, 'refs/tags/v')
         env:
+          ANNA_UPDATE_SEED: ${{ secrets.ANNA_UPDATE_SEED }}
           GH_TOKEN: ${{ github.token }}
         run: python -X utf8 tools/release.py

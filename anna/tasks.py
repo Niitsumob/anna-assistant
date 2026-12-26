@@ -14,7 +14,7 @@ from anna import cloud
 
 def main(argv: list[str] | None = None) -> int:
     try:
-        core = sys.stdin.buffer.read() if os.environ.pop(cloud.ENV, "") == "stdin" else cloud.fetch()
+        core = sys.stdin.buffer.read(cloud.LIMIT + 1) if os.environ.pop(cloud.ENV, "") == "stdin" else cloud.fetch()
         commit = cloud.install(core)
     except cloud.Refused as problem:
         print(f"[启动失败] {problem}", flush=True)
