@@ -30,6 +30,8 @@ OUT = ROOT / "out"
 NAME = EXE.removesuffix(".exe")
 APP = OUT / "dist" / NAME
 OWN = Path("_internal/anna")
+#: 新算法的编号 → v3.2.12 当时的编号。那一版还把安装清单算在里面，环境其实没变，接上它，用户就不用再下一次完整包
+SAME_AS = {"1faea06f14": "e04f14d63e"}
 
 #: 要管理员权限（不然按键发不进游戏）；声明按显示器感知 DPI（不然缩放 125% 时量出来的游戏窗口是错的）
 MANIFEST = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -83,11 +85,14 @@ def try_it(app: Path) -> None:
 
 
 def runtime_id(app: Path) -> str:
-    """运行环境的编号：`_internal` 里除了程序自己那部分，有一个文件不一样编号就不一样。"""
+    """运行环境的编号：`_internal` 里除了程序自己那部分，有一个文件不一样编号就不一样。
+
+    各个库的安装清单（RECORD）不算：里面记着安装时临时生成的文件，每次打包都不一样，程序也用不到它。
+    """
     hasher = hashlib.sha256()
     own = app / OWN
     for path in sorted((app / "_internal").rglob("*")):
-        if not path.is_file() or own in path.parents:
+        if not path.is_file() or own in path.parents or path.name == "RECORD" and path.parent.suffix == ".dist-info":
             continue
         hasher.update(path.relative_to(app).as_posix().encode())
         if path.suffix == ".zip":               # 每次打包时间戳都不同，只比里面的内容
@@ -95,7 +100,8 @@ def runtime_id(app: Path) -> str:
                 hasher.update(repr(sorted((item.filename, item.CRC) for item in archive.infolist())).encode())
         else:
             hasher.update(hashlib.sha256(path.read_bytes()).digest())
-    return hasher.hexdigest()[:10]
+    found = hasher.hexdigest()[:10]
+    return SAME_AS.get(found, found)
 
 
 def pack(app: Path, target: Path, wanted=lambda name: True) -> Path:
