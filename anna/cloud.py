@@ -198,7 +198,7 @@ def _ask(op: str, qq: str = "", code: str = "", timeout: float = TIMEOUT) -> tup
     if said.get("state") == "blocked":
         raise Refused(f"这个账号的授权已停用，请在 QQ 群 {GROUP} 里联系管理员")
     if said.get("state") == "update":
-        raise Refused(f"{VERSION} 已经停用，请在「设置」里更新到最新版本")
+        raise Refused(f"{VERSION} 已经停用，请从官方发布页下载最新版本：https://github.com/Niitsumob/anna-assistant/releases/latest")
     return said, reply, share
 
 
@@ -224,7 +224,7 @@ def fetch(waits=WAITS, sleep=time.sleep) -> bytes:
                 raise
             sleep(wait)
     if said["state"] != "active":
-        raise NotActivated("这台电脑还没有激活。请打开安娜小助手点「开始」，按提示激活")
+        raise NotActivated("这台电脑还没有激活。请重新打开安娜小助手，按提示激活")
     try:
         sealed = base64.b64decode(reply["core"], validate=True)
         if hashlib.sha256(sealed).hexdigest() != said["core"]:

@@ -388,10 +388,6 @@ class MainWindow(QMainWindow):
     def start(self) -> None:
         if self.queue is not None:
             return
-        from anna.ui.activation import activate
-        core = activate(self)
-        if core is None or self.queue is not None:
-            return
         self.gates_page.flush()
         self.look_for_game()
         queue = launch.jobs(self.home, self.settings, self.skills_page.model.role)
@@ -414,9 +410,9 @@ class MainWindow(QMainWindow):
         if self.queue is not None:                  # 上面问话的时候，定时的到点开始了
             self.say("定时的任务已经开始了", True)
             return
-        self._launch(queue, self.settings, core)
+        self._launch(queue, self.settings)
 
-    def _launch(self, queue: list, chosen: dict, core: bytes | None = None) -> None:
+    def _launch(self, queue: list, chosen: dict) -> None:
         """定时的没有人看着，不弹窗。"""
         self.save_settings()
         self._saw_reward = False
@@ -426,7 +422,7 @@ class MainWindow(QMainWindow):
         recorder = Recorder(self.home, queue, env=environment(self._game, self._admin), options=options, skills=skills,
                             diagnosing=chosen["diagnose"])
         self._recorder = recorder
-        thread = self._spawn_queue(queue, self.home.logs, VERSION, cwd=program_folder(), recorder=recorder, core=cloud.Shared(core))
+        thread = self._spawn_queue(queue, self.home.logs, VERSION, cwd=program_folder(), recorder=recorder, core=cloud.Shared())
         thread.log.connect(self._log)
         thread.event.connect(self._event)
         thread.started_job.connect(lambda job: self.run_page.show_job(job.key, job.label, pausable=job.pausable))

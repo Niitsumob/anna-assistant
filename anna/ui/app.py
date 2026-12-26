@@ -64,7 +64,7 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtWidgets import QApplication
 
     from anna.config import settings
-    from anna.ui import theme
+    from anna.ui import activation, theme
     from anna.ui import window
 
     if not only_one():
@@ -82,6 +82,13 @@ def main(argv: list[str] | None = None) -> int:
     app.setStyle("Fusion")
     home = Home(arguments.home.resolve()) if arguments.home else Home.default()
     theme.apply(app, settings.load(home)["dark"])
+    # 主窗口会注册热键和定时任务，确认通过以后再创建它。
+    app.setQuitOnLastWindowClosed(False)
+    try:
+        if activation.activate(None) is None:
+            return 0
+    finally:
+        app.setQuitOnLastWindowClosed(True)
     main_window = window.MainWindow(home, relaunch=relaunch)
     main_window.show()
     QTimer.singleShot(800, main_window.after_shown)

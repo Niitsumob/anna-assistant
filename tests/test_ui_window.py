@@ -54,7 +54,7 @@ class Queue(QObject):
 
 class WindowTest(UiTest):
     def setUp(self):
-        self.enterContext(mock.patch("anna.ui.activation.activate", return_value=b"core"))
+        self.prompt = self.enterContext(mock.patch("anna.ui.activation.activate", return_value=b"core"))
         super().setUp()
         patch = mock.patch.object(W, "PreviewThread")
         self.preview = patch.start()
@@ -118,13 +118,36 @@ class WindowTest(UiTest):
             window._banner_button.click()
         close.assert_called_once()
 
-    def test_cannot_start_without_verification(self):
+    def startup(self):
+        with mock.patch.object(app_module, "only_one", return_value=True), \
+                mock.patch.object(app_module.game_window, "enable_dpi_awareness"), \
+                mock.patch("PySide6.QtWidgets.QApplication") as application, \
+                mock.patch.object(theme, "apply"), mock.patch("PySide6.QtCore.QTimer.singleShot"), \
+                mock.patch.object(W, "MainWindow") as constructor:
+            application.return_value.exec.return_value = 0
+            self.assertEqual(app_module.main(["--no-admin", "--home", str(self.home.root)]), 0)
+            self.prompt.assert_called_once_with(None)
+            return constructor, application.return_value
+
+    def test_close_startup(self):
+        self.prompt.return_value = None
+        constructor, app = self.startup()
+        constructor.assert_not_called()
+        app.exec.assert_not_called()
+
+    def test_open_after_startup(self):
+        constructor, app = self.startup()
+        constructor.return_value.show.assert_called_once_with()
+        app.exec.assert_called_once_with()
+
+    def test_start_without_second_dialog(self):
         window = self.open(tasks=["mail"], checked=["mail"])
-        with mock.patch("anna.ui.activation.activate", return_value=None):
-            window.start()
-        self.assertIsNone(window.queue)
         window.start()
-        self.assertEqual(window.queue.core.get(), b"core")          # 验证时拿到的那一份交给这一轮
+        self.prompt.assert_not_called()
+        with mock.patch("anna.cloud.from_source", return_value=False), mock.patch("anna.cloud.fetch", return_value=b"fresh") as fetch:
+            self.assertEqual(window.queue.core.get(), b"fresh")
+            self.assertEqual(window.queue.core.get(), b"fresh")
+            fetch.assert_called_once_with()
 
     def test_a_whole_run(self):
         self.role("塞特")
