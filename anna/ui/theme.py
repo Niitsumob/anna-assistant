@@ -87,6 +87,7 @@ QLabel[tone="muted"] {{ color: {p.muted}; }}
 QLabel[tone="accent"] {{ color: {p.accent}; }}
 QLabel[tone="warn"] {{ color: {p.warn}; }}
 QLabel[tone="bad"] {{ color: {p.bad}; }}
+QLabel#step {{ background: {p.accent_soft}; border-radius: 11px; }}
 QLabel#banner {{ background: {p.warn_soft}; color: {p.warn}; border-radius: 8px; padding: 9px 12px; }}
 
 QPushButton {{ background: {p.raised}; border: 1px solid {p.line}; border-radius: 7px; padding: 6px 14px; min-height: 18px; }}
