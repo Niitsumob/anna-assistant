@@ -37,9 +37,8 @@ CHECK_URLS = ("https://api.github.com/repos/{repo}/releases/latest",
 #: 下载时加在地址前面的加速镜像。旧项目 2026-12-13 实测：直连 10 KB/s，ghfast.top 0.7~2.9 MB/s。
 #: 2026-12-26：ghfast.top 的域名没了，api.kkgithub.com 连不上，都去掉；ghproxy.net 慢一些，放最后
 MIRRORS = ("", "https://gh-proxy.com/", "https://ghproxy.net/")
-#: 验更新清单的 Ed25519 公钥（64 位十六进制）。现在是占位值，什么清单都通不过，发布前要换成真的。
-#: 占位值不能写成全 0：那是个能解析的弱公钥，别人可以伪造签名
-UPDATE_KEY = "待填写"
+#: 验更新清单的 Ed25519 公钥。对应的私钥只在作者手里，换掉它的话，装着旧公钥的版本就更新不了了
+UPDATE_KEY = "879c58c9c28dac9c2624f5c7c6c8db5763aab804390c1cfbc5f5cb1b7d58a4c0"
 MANIFEST, SIGNATURE = "manifest.json", "manifest.sig"
 CHECK_SECONDS, DOWNLOAD_SECONDS = 3.0, 30.0
 #: 直连的前几秒太慢就换镜像：看这么久，低于这个速度（字节/秒）就不等了
