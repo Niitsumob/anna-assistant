@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+out/
+*.log
+*.tmp
+/用户数据/
+
+*.core
+*.key

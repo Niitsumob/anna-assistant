@@ -1,0 +1,314 @@
+{
+  "_meta": {
+    "rounds": 12,
+    "samples": 1,
+    "ts": 1797075874.4871545,
+    "qty_renamed": true
+  },
+  "blue": [
+    {
+      "name": "原始芯片箱",
+      "count": 18,
+      "qty": 10,
+      "icon": "blue_原始芯片.png"
+    },
+    {
+      "name": "试做型觉醒材料胶囊",
+      "count": 0,
+      "qty": 30,
+      "icon": ""
+    },
+    {
+      "name": "Union装备品级润滑剂",
+      "count": 5,
+      "qty": 3,
+      "icon": "blue_Union装备品级润滑剂.png"
+    },
+    {
+      "name": "稳定的次元裂痕",
+      "count": 18,
+      "qty": 300,
+      "icon": "blue_稳定的次元裂痕.png"
+    },
+    {
+      "name": "彩虹次元精髓",
+      "count": 11,
+      "qty": 300,
+      "icon": "blue_彩虹次元精髓.png"
+    }
+  ],
+  "green": [
+    {
+      "name": "PNA成长激活剂",
+      "count": 10,
+      "qty": 100,
+      "icon": "green_PNA成长激活剂.png"
+    },
+    {
+      "name": "普通强化燃料",
+      "count": 17,
+      "qty": 5,
+      "icon": "green_普通强化燃料.png"
+    },
+    {
+      "name": "普通D重铸零件：时装",
+      "count": 12,
+      "qty": 1,
+      "icon": "green_普通D重铸零件时装.png"
+    },
+    {
+      "name": "普通D重铸零件：装备",
+      "count": 13,
+      "qty": 5,
+      "icon": "green_普通D重铸零件装备.png"
+    },
+    {
+      "name": "常见超能纤维",
+      "count": 10,
+      "qty": 50,
+      "icon": "green_常见超能纤维.png"
+    },
+    {
+      "name": "觉醒机制自选箱Lv.1",
+      "count": 0,
+      "qty": 5,
+      "icon": ""
+    },
+    {
+      "name": "完美的PNA进化工具",
+      "count": 0,
+      "qty": 1,
+      "icon": ""
+    }
+  ],
+  "yellow": [
+    {
+      "name": "试做型觉醒材料胶囊",
+      "count": 0,
+      "qty": 100,
+      "icon": ""
+    },
+    {
+      "name": "超频芯片",
+      "count": 0,
+      "qty": 10,
+      "icon": ""
+    },
+    {
+      "name": "宠物核心",
+      "count": 2,
+      "qty": 20,
+      "icon": "yellow_当前宠物核心级.png"
+    },
+    {
+      "name": "Union装备品级润滑剂",
+      "count": 0,
+      "qty": 10,
+      "icon": ""
+    },
+    {
+      "name": "高级D重铸零件：装备",
+      "count": 1,
+      "qty": 5,
+      "icon": "yellow_高级D重铸零件装备.png"
+    },
+    {
+      "name": "灿烂重铸零件",
+      "count": 2,
+      "qty": 5,
+      "icon": "yellow_灿烂重铸零件.png"
+    },
+    {
+      "name": "普通强化燃料",
+      "count": 6,
+      "qty": 30,
+      "icon": "yellow_普通强化燃料.png"
+    },
+    {
+      "name": "铂金驱动器",
+      "count": 0,
+      "qty": 1,
+      "icon": ""
+    },
+    {
+      "name": "高级PNA成长激活剂",
+      "count": 0,
+      "qty": 100,
+      "icon": ""
+    },
+    {
+      "name": "常见超能纤维",
+      "count": 3,
+      "qty": 200,
+      "icon": "yellow_常见超能纤维.png"
+    },
+    {
+      "name": "灿烂超能纤维",
+      "count": 0,
+      "qty": 30,
+      "icon": ""
+    }
+  ],
+  "red": [
+    {
+      "name": "超频芯片",
+      "count": 1,
+      "qty": 10,
+      "icon": "red_超频芯片级.png"
+    },
+    {
+      "name": "完美的PNA进化工具",
+      "count": 0,
+      "qty": 2,
+      "icon": ""
+    },
+    {
+      "name": "高级D重铸零件：时装",
+      "count": 3,
+      "qty": 1,
+      "icon": "red_高级D重铸零件时装.png"
+    },
+    {
+      "name": "马列克水晶",
+      "count": 3,
+      "qty": 50,
+      "icon": "red_马列克水品.png"
+    },
+    {
+      "name": "强化槽类型变更工具",
+      "count": 6,
+      "qty": 1,
+      "icon": "red_强化槽类型变更工具.png"
+    },
+    {
+      "name": "灿烂之时装重铸零件",
+      "count": 1,
+      "qty": 5,
+      "icon": "red_灿烂之时装重铸零件.png"
+    },
+    {
+      "name": "芯片保护装置",
+      "count": 0,
+      "qty": 1,
+      "icon": ""
+    }
+  ],
+  "purple": [
+    {
+      "name": "特级D重铸零件：装备",
+      "count": 0,
+      "qty": 5,
+      "icon": ""
+    },
+    {
+      "name": "觉醒机制自选箱Lv.20",
+      "count": 0,
+      "qty": 1,
+      "icon": ""
+    },
+    {
+      "name": "真实颜色驱动器",
+      "count": 1,
+      "qty": 1,
+      "icon": "purple_真实颜色驱动器.png"
+    },
+    {
+      "name": "时装融合纤维",
+      "count": 0,
+      "qty": 1,
+      "icon": ""
+    },
+    {
+      "name": "欧米伽重铸均衡器",
+      "count": 1,
+      "qty": 1,
+      "icon": "purple_欧米伽重铸均衡器.png"
+    },
+    {
+      "name": "强化防护剂",
+      "count": 0,
+      "qty": 1,
+      "icon": ""
+    },
+    {
+      "name": "特级D重铸零件：时装",
+      "count": 0,
+      "qty": 1,
+      "icon": ""
+    },
+    {
+      "name": "S固定重铸零件：装备",
+      "count": 0,
+      "qty": 1,
+      "icon": ""
+    },
+    {
+      "name": "威严精髓",
+      "count": 0,
+      "qty": 1,
+      "icon": ""
+    },
+    {
+      "name": "真实铂金驱动器",
+      "count": 0,
+      "qty": 1,
+      "icon": ""
+    },
+    {
+      "name": "T4颜色芯片随机箱",
+      "count": 0,
+      "qty": 1,
+      "icon": ""
+    },
+    {
+      "name": "技能D重铸零件：装备",
+      "count": 0,
+      "qty": 1,
+      "icon": ""
+    },
+    {
+      "name": "S固定重铸零件：时装",
+      "count": 0,
+      "qty": 1,
+      "icon": ""
+    },
+    {
+      "name": "技能D重铸零件：时装",
+      "count": 0,
+      "qty": 1,
+      "icon": ""
+    },
+    {
+      "name": "灿烂之时装重铸均衡器",
+      "count": 0,
+      "qty": 1,
+      "icon": ""
+    }
+  ],
+  "rainbow": [
+    {
+      "name": "T4铂金芯片随机箱",
+      "count": 0,
+      "qty": 1,
+      "icon": ""
+    },
+    {
+      "name": "SS固定D重铸零件：装备",
+      "count": 0,
+      "qty": 1,
+      "icon": ""
+    },
+    {
+      "name": "SS固定D重铸零件：时装",
+      "count": 0,
+      "qty": 1,
+      "icon": ""
+    },
+    {
+      "name": "EX固定D重铸零件：装备",
+      "count": 0,
+      "qty": 1,
+      "icon": ""
+    }
+  ]
+}

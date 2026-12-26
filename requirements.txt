@@ -1,0 +1,9 @@
+# Windows x64，CPython 3.12。只列直接用到的库，版本与旧项目实测过的一致。
+# 用到新的库时再往这里加。
+MaaFw==5.16.1
+numpy==2.5.4
+opencv-python==5.0.0.93
+rapidocr-onnxruntime==1.4.4
+onnxruntime==1.31.0
+PySide6_Essentials==6.12.1
+cryptography==50.0.2

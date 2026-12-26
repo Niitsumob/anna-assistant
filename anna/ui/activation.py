@@ -1,0 +1,133 @@
+"""点开始时的窗口。网络都在后台线程里等，界面一直能动。"""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
+
+from anna import cloud
+
+#: 多久看一次后台做完没有（毫秒）
+LOOK = 50
+STEPS = f"""这台电脑还没有激活，激活一次就行：
+1. 加 QQ 群 {cloud.GROUP}，在群里 @机器人，发送：获取授权
+2. 机器人在群里回你的授权码，十分钟内填在下面
+3. QQ 号要填 @机器人 的那个号
+
+会核对头像是不是同一个人；用默认头像的请先换一个。
+QQ 号只用来核对和管理授权，会存在激活服务器上。"""
+
+
+def _plain(text: str = "") -> QLabel:
+    label = QLabel(text)
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    label.setWordWrap(True)
+    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    return label
+
+
+class Activation(QDialog):
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.core: bytes | None = None
+        self.setWindowTitle("安娜小助手 · 联网验证")
+        self.setMinimumWidth(440)
+        layout = QVBoxLayout(self)
+        layout.addWidget(_plain("安娜小助手永久免费，谨防倒卖。"))
+        self.form = QWidget()
+        form = QFormLayout(self.form)
+        form.setContentsMargins(0, 0, 0, 0)
+        form.addRow(_plain(STEPS))
+        self.qq, self.code = QLineEdit(), QLineEdit()
+        self.qq.setPlaceholderText("你自己的 QQ 号")
+        self.code.setPlaceholderText("XXXX-XXXX-XXXX")
+        form.addRow("QQ 号", self.qq)
+        form.addRow("授权码", self.code)
+        layout.addWidget(self.form)
+        self.info = _plain()
+        layout.addWidget(self.info)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        self.go = QPushButton("激活")
+        self.go.setDefault(True)
+        self.go.clicked.connect(self._bind)
+        self.again = QPushButton("重试")
+        self.again.clicked.connect(self._begin)
+        for button in (self.go, self.again):
+            buttons.addWidget(button)
+        layout.addLayout(buttons)
+        self._pool = ThreadPoolExecutor(max_workers=1)
+        self._future = None
+        self._binding = False
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._look)
+        self.finished.connect(self._close)
+        self._ask_for_code(False)
+        self._begin()
+
+    def _ask_for_code(self, yes: bool) -> None:
+        self.form.setVisible(yes)
+        self.go.setVisible(yes)
+        self.adjustSize()
+
+    def _send(self, binding: bool, work, *arguments) -> None:
+        self._binding = binding
+        self.again.setVisible(False)
+        self.form.setEnabled(False)
+        self.go.setEnabled(False)
+        self._future = self._pool.submit(work, *arguments)
+        self._timer.start(LOOK)
+
+    def _begin(self) -> None:
+        self.info.setText("正在联网验证…")
+        self._send(False, cloud.fetch)
+
+    def _bind(self) -> None:
+        self.info.setText("正在核对 QQ 号和授权码，要几秒钟…")
+        self._send(True, cloud.bind, self.qq.text(), self.code.text())
+
+    def _look(self) -> None:
+        if not self._future.done():
+            return
+        self._timer.stop()
+        future, self._future = self._future, None
+        self.form.setEnabled(True)
+        self.go.setEnabled(True)
+        try:
+            result = future.result()
+        except cloud.NotActivated:
+            self.info.setText("")
+            self._ask_for_code(True)
+            self.qq.setFocus()
+        except cloud.Refused as problem:
+            self._failed(str(problem))
+        except Exception as problem:  # noqa: BLE001  后台线程里的错误要说出来，不能让窗口一直转
+            self._failed(f"验证时出错：{type(problem).__name__}: {problem}")
+        else:
+            if self._binding:                       # 绑好了，接着验证、取核心
+                self._ask_for_code(False)
+                self._begin()
+            else:
+                self.core = result
+                self.accept()
+
+    def _failed(self, text: str) -> None:
+        self.info.setText(text)
+        self.again.setVisible(not self._binding)
+
+    def _close(self, _result=0) -> None:
+        self._timer.stop()
+        self._pool.shutdown(wait=False, cancel_futures=True)
+
+
+def activate(parent) -> bytes | None:
+    """用户关掉窗口返回 None。"""
+    if cloud.from_source():
+        return b""
+    box = Activation(parent)
+    try:
+        return box.core if box.exec() == QDialog.DialogCode.Accepted else None
+    finally:
+        box.deleteLater()

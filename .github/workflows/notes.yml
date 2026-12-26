@@ -1,0 +1,31 @@
+# 改了发布说明就同步到已经发布的版本上，不重新打包。更新提示里显示的是正文的第一行。
+name: 同步发布说明
+on:
+  push:
+    branches: [main]
+    paths: ["发布说明/v*.md"]
+permissions:
+  contents: read
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: |
+          for file in 发布说明/v*.md; do
+            tag=$(basename "$file" .md)
+            # 还没发布的不管，发布的时候会用上
+            gh release view "$tag" > /dev/null 2>&1 || { echo "$tag 还没发布"; continue; }
+            tail -n +3 "$file" > /tmp/notes.md
+            [ -s /tmp/notes.md ] || { echo "$file 没有正文"; exit 1; }
+            gh release edit "$tag" --title "$tag · $(head -n 1 "$file" | sed 's/^# *//')" --notes-file /tmp/notes.md
+          done
