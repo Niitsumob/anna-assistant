@@ -1,6 +1,6 @@
 """和具体是哪个副本无关的部分：读面板、切角色、按角色轮换、断点续跑、回城、训练场实测。
 
-每种副本是 `base.Dungeon` 的一个实现，在 `DUNGEONS` 里登记一行。怎么加新的副本见 `docs/接口.md`。
+每种副本是 `base.Dungeon` 的一个实现，在 `DUNGEONS` 里登记一行。
 """
 
 from __future__ import annotations

@@ -137,7 +137,7 @@ class Retries:
 
 
 def spawn(command: list[str], cwd: Path | None = None, core: bytes = b"") -> subprocess.Popen:
-    """启动一个任务进程：不弹黑窗口，输出按行、按 UTF-8 接出来。`core` 是任务核心，从标准输入交过去，不经过硬盘。"""
+    """启动一个任务进程：不弹黑窗口，输出按行、按 UTF-8 接出来。`core` 从标准输入交过去，不经过硬盘。"""
     env = os.environ.copy()
     env.update({"PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1", events.ENV: "1"})
     env.pop(cloud.ENV, None)

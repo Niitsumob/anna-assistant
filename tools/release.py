@@ -36,7 +36,7 @@ def check(version: str = VERSION, tag: str = "") -> tuple[str, str]:
     if not (cloud.URL.startswith("https://") and cloud.VERIFY and cloud.RELEASE_KEY):
         raise SystemExit("anna/cloud.py 里还没填服务器的地址和公钥，发出去谁都用不了")
     if cloud.from_source():
-        raise SystemExit("这个目录里有任务核心的源码，不能发布")
+        raise SystemExit("这个目录里有没公开的源码，不能发布")
     return notes(version)
 
 

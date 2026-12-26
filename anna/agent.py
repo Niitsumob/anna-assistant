@@ -1,4 +1,4 @@
-"""给其他 agent 用的命令行接口：不点界面就能看状态、改设置、跑任务、交实测记录。用法见 `docs/接口.md`。
+"""给其他 agent 用的命令行接口：不点界面就能看状态、改设置、跑任务、交实测记录。每条命令的用法加 `--help` 看。
 
     python -X utf8 -m anna.agent info
     python -X utf8 -m anna.agent status --role 银河

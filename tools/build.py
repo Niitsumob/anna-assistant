@@ -58,7 +58,7 @@ def say(text: str) -> None:
 
 def freeze() -> None:
     if from_source():
-        raise SystemExit("这个目录里有任务核心的源码，不能打包发出去。请在干净的公开仓库里打包")
+        raise SystemExit("这个目录里有没公开的源码，不能打包发出去。请在干净的公开仓库里打包")
     if "--trial" not in sys.argv[1:] and not (cloud.URL and cloud.VERIFY and cloud.RELEASE_KEY):      # --trial：只试打得出来，不能发出去
         raise SystemExit("anna/cloud.py 里还没填服务器的地址和公钥")
     work = OUT / "work"
@@ -70,7 +70,7 @@ def freeze() -> None:
                     "--add-data", f"{ROOT / 'anna/data'};anna/data",
                     # maa 自己带一堆动态库，识字的包带模型，都要整个带上
                     "--collect-all", "maa", "--collect-data", "rapidocr_onnxruntime",
-                    # 任务核心不在这里面，它要用的模块打包工具看不到，按登记的带上
+                    # 有的模块打包工具看不到谁在用，按登记的带上
                     "--collect-submodules", "anna", *[f"--hidden-import={name}" for name in cloud.NEEDS],
                     "--exclude-module", "tkinter", str(ROOT / "anna/__main__.py")], check=True, cwd=ROOT)
 
