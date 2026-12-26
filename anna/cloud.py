@@ -198,7 +198,7 @@ def _ask(op: str, qq: str = "", code: str = "", timeout: float = TIMEOUT) -> tup
     if said.get("state") == "blocked":
         raise Refused(f"这个账号的授权已停用，请在 QQ 群 {GROUP} 里联系管理员")
     if said.get("state") == "update":
-        raise Refused(f"{VERSION} 已经停用，请从官方发布页下载最新版本：https://github.com/Niitsumob/anna-assistant/releases/latest")
+        raise Refused(f"{VERSION} 已经停用，请前往官方发布页更新到最新版本：https://github.com/Niitsumob/anna-assistant/releases/latest")
     return said, reply, share
 
 
