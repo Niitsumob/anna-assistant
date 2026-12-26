@@ -23,11 +23,20 @@ python -X utf8 -m anna
 发布新版：
 
 1. 改 `anna/version.py` 里的版本号，写好 `发布说明/版本号.md`，提交。
-2. 推 `v3.2.11` 这样的标签，GitHub 会自动打包、传好两个安装包再公开（`.github/workflows/release.yml`）。推之前可以先在本机检查：
+2. 推 `v3.2.11` 这样的标签，GitHub 会自动打包、写好更新清单并签名，全部传好再公开（`.github/workflows/release.yml`）。推之前可以先在本机检查：
 
 ```powershell
 python -X utf8 tools/release.py --check
 ```
+
+助手只装更新清单里写着的包，清单要签过名。签名用的密钥只要准备一次：
+
+```powershell
+python -X utf8 tools/release.py --new-key 仓库外面的文件.key
+```
+
+显示出来的公钥填进 `anna/update.py` 的 `UPDATE_KEY`；文件里的私钥存成仓库的 Actions secret `UPDATE_SIGNING_KEY`，另外备份好。私钥丢了或者换了，
+用旧公钥的版本就不能在软件里更新了，只能重新下载。
 
 只想在本机打个包看看（产物在 `out/`，只试打的加 `--trial`）：
 
