@@ -127,6 +127,8 @@ class Launch(UiTest):
         small = self.problem(chosen("mail"), GameWindow(7, "", (1024, 576), False, False))
         self.assertTrue(small.can_go_on and "1024×576" in small.text)
         self.assertFalse(self.problem(chosen("mail"), GameWindow(7, "", (0, 0), False, False)).can_go_on)
+        hdr = self.problem(chosen("mail"), GameWindow(7, "", (1280, 720), False, False, 3.0))
+        self.assertTrue(hdr.can_go_on and "HDR" in hdr.text)
 
     def test_roles_must_be_ready(self):
         everyone = chosen("wavegate", wavegate={"skip": list(CLASS_BY_NAME)})

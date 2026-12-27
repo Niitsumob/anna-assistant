@@ -17,6 +17,7 @@ class FakeWindows:
         self.monitor = (2560, 1440)
         self.screen = (2560, 1440)
         self.minimized = set()
+        self.gain = 1.0
         self.moves = []
 
     def list_windows(self):
@@ -36,6 +37,9 @@ class FakeWindows:
 
     def is_minimized(self, hwnd):
         return hwnd in self.minimized
+
+    def brightness(self, _hwnd):
+        return self.gain
 
     def move(self, hwnd, x, y):
         self.moves.append((hwnd, x, y))
@@ -93,12 +97,22 @@ class Judging(unittest.TestCase):
         self.assertTrue(verdict.can_override)
         self.assertEqual(self.kind((1920, 1080)), "window_size")
 
+    def test_hdr_makes_the_picture_too_bright(self):
+        verdict = W.judge((1280, 720), False, False, 3.0)           # 2026-12-27 反馈：240 尼特，亮了 3 倍
+        self.assertEqual((verdict.kind, verdict.can_override), ("hdr", True))
+        self.assertIn("HDR", verdict.message)
+        self.assertTrue(W.judge((1280, 720), False, False, 1.25).ok)
+        self.assertEqual(W.judge((1024, 576), False, False, 3.0).kind, "small")     # 先说尺寸
+        self.assertEqual(W.judge((0, 0), True, False, 3.0).kind, "minimized")
+
 
 class Finding(unittest.TestCase):
     def test_game_is_found_with_its_real_size(self):
         backend = FakeWindows()
         game = W.find_game(backend)
         self.assertEqual(game, W.GameWindow(GAME, "CLOSERS", (1280, 720), False, False))
+        backend.gain = 3.0
+        self.assertEqual(W.find_game(backend).brightness, 3.0)
 
     def test_other_windows_are_ignored(self):
         backend = FakeWindows()
@@ -264,11 +278,64 @@ class RealBackend(unittest.TestCase):
         self.assertGreater(backend.screen_size()[0], 0)
         self.assertIn(backend.is_minimized(hwnd), (True, False))
         self.assertEqual(len(backend.monitor_size(hwnd)), 2)
+        self.assertGreaterEqual(backend.brightness(hwnd), 1.0)
+        self.assertGreaterEqual(backend._hdr_gain(hwnd), 1.0)       # 这一个出错会抛出来，接口的格式不对就查得到
 
     def test_invalid_handle_measures_as_empty(self):
         backend = W.Win32Windows()
         self.assertEqual(backend.client_size(0x7FFFFFF0), (0, 0))
         self.assertFalse(backend.is_minimized(0x7FFFFFF0))
+
+
+class Displays:
+    """假的显示器接口：两台显示器，游戏在第二台上。`bits` 和 `white` 是第二台的，第一台一直开着 HDR。"""
+
+    def __init__(self, bits, white):
+        self.bits, self.white = bits, white
+
+    def MonitorFromWindow(self, _hwnd, _flags):  # noqa: N802
+        return 1
+
+    def GetMonitorInfoW(self, _monitor, info):  # noqa: N802
+        info._obj.szDevice = r"\\.\DISPLAY2"
+        return 1
+
+    def GetDisplayConfigBufferSizes(self, _flags, paths, modes):  # noqa: N802
+        paths._obj.value = modes._obj.value = 2
+        return 0
+
+    def QueryDisplayConfig(self, _flags, _count, paths, _modes, _unused, _topology):  # noqa: N802
+        for index, path in enumerate(paths):
+            path.source.id, path.target.id = index, 10 + index
+        return 0
+
+    def DisplayConfigGetDeviceInfo(self, packet):  # noqa: N802
+        packet = packet._obj
+        if packet.kind == 1:
+            packet.name = rf"\\.\DISPLAY{packet.id + 1}"
+        elif packet.kind == 9:
+            packet.bits = 0b011 if packet.id == 10 else self.bits
+        elif packet.kind == 11:
+            packet.level = 6000 if packet.id == 10 else self.white
+        return 0
+
+
+@unittest.skipUnless(sys.platform == "win32", "只在 Windows 上有意义")
+class Hdr(unittest.TestCase):
+    def gain(self, bits, white):
+        backend = W.Win32Windows()
+        backend._user32 = Displays(bits, white)
+        return backend.brightness(7)
+
+    def test_only_the_monitor_with_the_game_counts(self):
+        self.assertEqual(self.gain(0b011, 3000), 3.0)
+        self.assertEqual(self.gain(0b001, 3000), 1.0)               # 支持 HDR，没开
+        self.assertEqual(self.gain(0b111, 3000), 1.0)               # 只是广色域
+
+    def test_cannot_tell(self):
+        backend = W.Win32Windows()
+        backend._user32 = object()                                  # 旧系统没有这些接口
+        self.assertEqual(backend.brightness(7), 1.0)
 
 
 if __name__ == "__main__":

@@ -72,6 +72,9 @@ class Windows:
     def is_minimized(self, _hwnd):
         return self.minimized
 
+    def brightness(self, _hwnd):
+        return 1.0
+
 
 class Hotkeys:
     def __init__(self, taken=()):

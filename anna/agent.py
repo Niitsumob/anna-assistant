@@ -76,7 +76,7 @@ def status(home: Home, arguments) -> dict:
     result = {"admin": is_admin(), "environment": feedback.environment(found, is_admin()), "game": found is not None}
     if found is None:
         return result
-    verdict = game_window.judge(found.client, found.minimized, found.fullscreen)
+    verdict = game_window.judge(found.client, found.minimized, found.fullscreen, found.brightness)
     result["window"] = {"ok": verdict.ok, "problem": verdict.message}
     if found.minimized:
         return result

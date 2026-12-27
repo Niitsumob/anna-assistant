@@ -9,6 +9,8 @@
   面板位置全错，识别分数从 0.95 掉到 0.2 到 0.4（2026-12-11）。
 - 全屏游戏一失去焦点就自己最小化，最小化期间没有画面（2026-12-21）。
 - 截图按窗口在桌面上的位置裁剪，窗口有一部分在屏幕外时截图直接失败（2026-12-11）。
+- Windows 开着 HDR 时，普通程序的画面按「SDR 内容亮度」放大，截图把超出的部分全截成白的，补不回来。2026-12-27 用户反馈：
+  亮了约 3 倍（240 尼特），灰字从 128 变成 210，「领取奖励」灰着也当成亮着，切角色时头像对不上。
 """
 
 from __future__ import annotations
@@ -24,6 +26,8 @@ GAME_TITLE = "CLOSERS"
 BASE_SIZE = (1280, 720)
 #: 宽高比允许的偏差
 RATIO_TOLERANCE = 0.01
+#: 开着 HDR 时画面放大到这么多倍就提醒。灰字到 1.9 倍会被当成白字，留一点余量
+MAX_BRIGHTNESS = 1.5
 #: 列出游戏窗口时忽略比这更窄的窗口（最小化的除外）
 MIN_LISTED_WIDTH = 320
 #: 还原最小化的窗口后，等它重新出画面的最长时间和检查间隔（秒）
@@ -38,13 +42,14 @@ class GameWindow:
     client: tuple[int, int]         # 屏幕上的实际像素
     minimized: bool
     fullscreen: bool
+    brightness: float = 1.0         # 截图比原来亮几倍，开着 HDR 时大于 1
 
 
 @dataclass(frozen=True)
 class Verdict:
     """画面能不能用。`kind` 给程序判断，`message` 给人看。"""
 
-    kind: str                       # ok / minimized / no_picture / small / ratio / window_size
+    kind: str                       # ok / minimized / no_picture / small / ratio / window_size / hdr
     message: str = ""
 
     @property
@@ -54,10 +59,10 @@ class Verdict:
     @property
     def can_override(self) -> bool:
         """用户看过提示后可以坚持继续的情况。最小化和没有画面不行，那种情况下没有东西可识别。"""
-        return self.kind in ("small", "ratio", "window_size")
+        return self.kind in ("small", "ratio", "window_size", "hdr")
 
 
-def judge(client: tuple[int, int], minimized: bool, fullscreen: bool) -> Verdict:
+def judge(client: tuple[int, int], minimized: bool, fullscreen: bool, brightness: float = 1.0) -> Verdict:
     width, height = client
     if minimized:
         return Verdict("minimized", "游戏窗口最小化了，没有画面。")
@@ -71,6 +76,9 @@ def judge(client: tuple[int, int], minimized: bool, fullscreen: bool) -> Verdict
     if not fullscreen and (width, height) != BASE_SIZE:
         return Verdict("window_size", f"窗口模式只支持 1280×720，现在是 {width}×{height}。"
                                       "这个尺寸没有实测过，识别可能不准。")
+    if brightness > MAX_BRIGHTNESS:
+        return Verdict("hdr", "显示器开着 HDR，截到的画面会发白，角色和奖励都会认错。"
+                              "请在 Windows「设置 → 系统 → 屏幕」里关掉「使用 HDR」，也可以按 Win+Alt+B。")
     return Verdict("ok")
 
 
@@ -80,6 +88,7 @@ class WindowBackend(Protocol):
     def window_rect(self, hwnd: int) -> tuple[int, int, int, int]: ...  # left, top, right, bottom
     def monitor_size(self, hwnd: int) -> tuple[int, int]: ...
     def screen_size(self) -> tuple[int, int]: ...
+    def brightness(self, hwnd: int) -> float: ...
     def is_minimized(self, hwnd: int) -> bool: ...
     def move(self, hwnd: int, x: int, y: int) -> None: ...
 
@@ -88,7 +97,7 @@ def describe(hwnd: int, title: str, backend: WindowBackend) -> GameWindow:
     minimized = backend.is_minimized(hwnd)
     client = backend.client_size(hwnd)
     fullscreen = not minimized and client[0] > 0 and client == backend.monitor_size(hwnd)
-    return GameWindow(hwnd, title, client, minimized, fullscreen)
+    return GameWindow(hwnd, title, client, minimized, fullscreen, backend.brightness(hwnd))
 
 
 def find_games(backend: WindowBackend) -> list[GameWindow]:
@@ -231,6 +240,62 @@ class Win32Windows:
 
     def screen_size(self) -> tuple[int, int]:
         return self._user32.GetSystemMetrics(0), self._user32.GetSystemMetrics(1)
+
+    def brightness(self, hwnd: int) -> float:
+        """窗口所在的显示器开着 HDR 时，普通程序的画面被放大几倍。没开、查不出来都是 1。"""
+        try:
+            return self._hdr_gain(hwnd)
+        except Exception:  # noqa: BLE001  旧系统没有这些接口，查不出来不能拦着不让用
+            return 1.0
+
+    def _hdr_gain(self, hwnd: int) -> float:
+        ctypes, wintypes, user32 = self._ctypes, self._wintypes, self._user32
+        LUID = wintypes.DWORD * 2
+
+        class MONITORINFOEX(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
+                        ("dwFlags", wintypes.DWORD), ("szDevice", wintypes.WCHAR * 32)]
+
+        class SOURCE(ctypes.Structure):
+            _fields_ = [("adapter", LUID), ("id", wintypes.UINT), ("mode", wintypes.UINT), ("status", wintypes.UINT)]
+
+        class TARGET(ctypes.Structure):
+            _fields_ = [("adapter", LUID), ("id", wintypes.UINT), ("rest", wintypes.UINT * 9)]
+
+        class PATH(ctypes.Structure):
+            _fields_ = [("source", SOURCE), ("target", TARGET), ("flags", wintypes.UINT)]
+
+        def ask(kind: int, adapter, number: int, extra: list):
+            """DisplayConfigGetDeviceInfo：头是种类、长度、显卡、编号，后面跟着要问的东西。"""
+            class PACKET(ctypes.Structure):
+                _fields_ = [("kind", wintypes.UINT), ("size", wintypes.UINT), ("adapter", LUID), ("id", wintypes.UINT), *extra]
+            packet = PACKET(kind, ctypes.sizeof(PACKET), adapter, number)
+            return packet if user32.DisplayConfigGetDeviceInfo(ctypes.byref(packet)) == 0 else None
+
+        monitor = user32.MonitorFromWindow(wintypes.HWND(hwnd), 2)
+        info = MONITORINFOEX()
+        info.cbSize = ctypes.sizeof(info)
+        if not monitor or not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            return 1.0
+        paths, modes = wintypes.UINT(), wintypes.UINT()
+        if user32.GetDisplayConfigBufferSizes(2, ctypes.byref(paths), ctypes.byref(modes)):      # 2：只要正在用的
+            return 1.0
+        found = (PATH * paths.value)()
+        unused = (ctypes.c_uint64 * (8 * modes.value))()                                        # 每个 64 字节，用不上
+        if user32.QueryDisplayConfig(2, ctypes.byref(paths), found, ctypes.byref(modes), unused, None):
+            return 1.0
+        gains = [1.0]
+        for path in found[:paths.value]:
+            name = ask(1, path.source.adapter, path.source.id, [("name", wintypes.WCHAR * 32)])
+            if name is None or name.name != info.szDevice:
+                continue
+            color = ask(9, path.target.adapter, path.target.id, [("bits", wintypes.UINT), ("encoding", wintypes.UINT), ("depth", wintypes.UINT)])
+            if color is None or color.bits & 0b110 != 0b010:            # 第 1 位：开着；第 2 位：只是广色域，不是 HDR
+                continue
+            white = ask(11, path.target.adapter, path.target.id, [("level", wintypes.ULONG)])
+            if white is not None:
+                gains.append(white.level / 1000)                        # 1000 是 80 尼特，也就是不放大
+        return max(gains)
 
     def is_minimized(self, hwnd: int) -> bool:
         try:

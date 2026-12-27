@@ -55,7 +55,8 @@ def environment(window: GameWindow | None, admin: bool) -> dict:
         remote = bool(ctypes.windll.user32.GetSystemMetrics(0x1000))        # SM_REMOTESESSION：在微软远程桌面里
     except (AttributeError, OSError):
         pass
-    game = None if window is None else {"画面": f"{window.client[0]}×{window.client[1]}", "全屏": window.fullscreen, "最小化": window.minimized}
+    game = None if window is None else {"画面": f"{window.client[0]}×{window.client[1]}", "全屏": window.fullscreen, "最小化": window.minimized,
+                                           "HDR亮度倍数": round(window.brightness, 2)}
     return {"系统": platform.platform(), "微软远程桌面": remote, "管理员": admin, "游戏窗口": game}
 
 

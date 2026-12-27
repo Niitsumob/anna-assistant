@@ -364,6 +364,9 @@ class Rows(unittest.TestCase):
         moved = F.place_panel(dark, 1.0, 22, 9)
         self.assertTrue(P.same_portrait(canvas, CANON, dark, CANON, 2))
         self.assertTrue(P.same_portrait(canvas, CANON, moved, P.Geom(1.0, 22, 9), 2))
+        # 开着 HDR：没弹确认框时亮的地方全截成白的，弹出来以后没有
+        glare = np.clip(canvas.astype(float) * 1.6, 0, 255).astype(np.uint8)
+        self.assertTrue(P.same_portrait(glare, CANON, dark, CANON, 2))
         dark[F.row_y(2):F.row_y(2) + 33, 24:60] = dark[F.row_y(3):F.row_y(3) + 33, 24:60]
         self.assertFalse(P.same_portrait(canvas, CANON, dark, CANON, 2))
 

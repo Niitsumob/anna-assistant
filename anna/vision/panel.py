@@ -287,8 +287,8 @@ NICKNAME_ROI = (61, 191, 134, 15)
 NICKNAME_PITCH = 38.7
 #: 算作白字的像素：最暗的通道至少这么亮，三个通道相差不到这么多
 NICKNAME_MIN, NICKNAME_MAX_TINT = 110, 70
-#: 前后两帧同一行的头像至少这么像
-SAME_PORTRAIT = 0.90
+#: 前后两帧同一行的头像至少这么像。画面过曝时同一个头像也只有 0.86（2026-12-27 用户反馈），不同角色的最高 0.76
+SAME_PORTRAIT = 0.80
 
 
 @dataclass(frozen=True)

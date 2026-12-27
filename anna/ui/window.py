@@ -301,7 +301,7 @@ class MainWindow(QMainWindow):
         if found is None:
             self.run_page.show_game("没有找到游戏。先启动游戏并登录到城镇", "bad")
         else:
-            verdict = game_window.judge(found.client, found.minimized, found.fullscreen)
+            verdict = game_window.judge(found.client, found.minimized, found.fullscreen, found.brightness)
             size = f"{'全屏' if found.fullscreen else '窗口'} {found.client[0]}×{found.client[1]}"
             if verdict.ok:
                 self.run_page.show_game(f"已找到游戏，{size}", "accent")
@@ -397,7 +397,7 @@ class MainWindow(QMainWindow):
             self.skills_page.model.load()
         problem = launch.obstacle(self.home, self.settings, queue, self._game, self._admin)
         if problem is not None and problem.can_go_on:
-            if QMessageBox.warning(self, "画面尺寸不对", f"{problem.text}\n\n仍然要开始吗？", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            if QMessageBox.warning(self, "游戏画面不对", f"{problem.text}\n\n仍然要开始吗？", QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
                 return
         elif problem is not None:
@@ -558,7 +558,7 @@ class MainWindow(QMainWindow):
         chosen = launch.planned(self.settings, due.plan)
         queue = launch.jobs(self.home, chosen, "")
         problem = launch.obstacle(self.home, chosen, queue, self._game, self._admin)
-        if problem is not None:                     # 尺寸不对时手动可以坚持开始，没人看着就不冒这个险
+        if problem is not None:                     # 尺寸不对、开着 HDR 时手动可以坚持开始，没人看着就不冒这个险
             return problem.text
         write = self.run_page.log.write
         write(f"[提示] {due.at:%H:%M} 到点了，开始{self._plan_names(due.plan)}")

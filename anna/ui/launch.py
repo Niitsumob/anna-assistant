@@ -171,7 +171,7 @@ def obstacle(home: Home, chosen: dict, queue: list[Job], window: GameWindow | No
                 return Obstacle(f"{job.label}没有参加的角色，至少留一个")
             if not any(home.role(role).is_file() for role in CLASS_BY_NAME if role not in skip):
                 return Obstacle("参加的角色都还没有配置技能", page="skills")
-    verdict = judge(window.client, window.minimized, window.fullscreen)
+    verdict = judge(window.client, window.minimized, window.fullscreen, window.brightness)
     if not verdict.ok and verdict.kind != "minimized":      # 最小化的窗口任务开始时会自己还原
         return Obstacle(verdict.message, can_go_on=verdict.can_override)
     return None
