@@ -554,7 +554,7 @@ class PlanTab(QWidget):
         self._five.setVisible(self.model.dungeon in ("trio", "banquet"))
         for part in self._before:
             part.setVisible(self.model.dungeon != "banquet")
-        self._five_note.setText("巴力只把终结技留着，宠物、超能爆发、强制打断照下面编的放。终结技默认用这个职业五转的那个。" if self.model.dungeon == "banquet"
+        self._five_note.setText("巴力把终结技留到选好的阶段放，分身一出来先按强制打断（有两秒无敌），边往他身边跑，到了就放。编在组里的强制打断在巴力里整场都不放，不用自己删；宠物、超能爆发照编的放。终结技默认用这个职业五转的那个。" if self.model.dungeon == "banquet"
                                 else "前三个是固定的。终结技默认用这个职业五转的那个。整套要不要放，在「运行」页剪刀狐狸的选项里开关。")
 
     def _forget_plan(self) -> None:

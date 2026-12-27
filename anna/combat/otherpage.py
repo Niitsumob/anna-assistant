@@ -165,8 +165,9 @@ class OtherPage:
             self.runner.sleep(0.08)
         return True
 
-    def press(self, spot: tuple[str, tuple[str, int]], until: float = 0.0, steady: float = 0.0, most: int = PRESSES) -> bool:
-        """按这一格，看到它暗下来才算放出去了。没暗就补按，最多 `most` 次，`until` 这个时刻之前不限。
+    def press(self, spot: tuple[str, tuple[str, int]], until: float = 0.0, steady: float = 0.0, most: int = PRESSES,
+              darken: float = DARKEN_SECONDS) -> bool:
+        """按这一格，看到它暗下来才算放出去了。每次等 `darken` 秒，没暗就补按，最多 `most` 次，`until` 这个时刻之前不限。
 
         `steady` 是暗下来以后要一直暗这么久才算：药水喝完一个，别的会跟着灰一下，那不是喝到了。
         """
@@ -181,7 +182,7 @@ class OtherPage:
             self.runner.kb.tap(key)
             pressed = self.runner.clock()
             dark = None                             # 从什么时候起一直暗着
-            while self.runner.clock() - (pressed if dark is None else dark) < (DARKEN_SECONDS if dark is None else steady):
+            while self.runner.clock() - (pressed if dark is None else dark) < (darken if dark is None else steady):
                 self.runner.sleep(0.08)
                 now = look()
                 if now is None:

@@ -284,9 +284,13 @@ class BreakingFree(unittest.TestCase):
         self.assertTrue(any("[挣脱]" in line for line in lines))
         self.assertIn(("top", 9), run.bar.guards)
 
-    def test_even_when_it_is_saved_for_the_boss(self):
+    def test_not_while_it_is_saved_for_the_ultimate(self):
+        """留着给五大用的时候，被控住也不拿去挣脱，知道动不了也一样；放完五大就又可以了（用户 2026-12-27）。"""
         run, keys, _clock, _lines = self.make()
         run.bar.reserved = {"强制打断"}
+        self.assertFalse(run.break_free() or run.break_free(sure=True))
+        self.assertEqual(keys.events, [])
+        run.bar.reserved = set()
         self.assertTrue(run.break_free())
 
     def test_still_cooling(self):

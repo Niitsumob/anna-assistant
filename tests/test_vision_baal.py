@@ -155,6 +155,18 @@ class WhereTheMiddleIs(unittest.TestCase):
         self.assertIsNone(middle.look(hall(), 0.2 + B.TORCH_LAST + 0.1))
         self.assertIsNone(middle.look(torch(hall(), 440), 9.0))                                           # 不知道是哪一支
 
+    def test_subtitle_in_the_way(self):
+        """他喊话的橙色大字像一对火把：喊了两秒多都不看，喊完只露出一支，照喊话之前的认（2026-12-27）。"""
+        middle = B.Middle()
+        middle.look(torch(torch(hall(), 454), 826), 10.0)
+        before = middle.across
+        for step in range(25):
+            middle.hold(10.1 + 0.1 * step)
+            self.assertFalse(middle.fresh)
+        middle.look(torch(hall(), 826), 12.7)
+        self.assertTrue(middle.fresh)
+        self.assertAlmostEqual(middle.across, before, delta=3)
+
     def test_near_the_wall(self):
         """人在后墙跟前，两支火把隔 455：正中在下面。刚进图认镜头归位的时候不认这么宽的。"""
         frame = torch(torch(hall(), 474), 929)

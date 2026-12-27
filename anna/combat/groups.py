@@ -419,9 +419,9 @@ class GroupRunner:
         return pressed
 
     def break_free(self, sure: bool = False) -> bool:
-        """正被怪连着打的话，用「强制打断」挣脱。返回用了没有。留给首领的（`reserved`）也用：被控住时留着没有意义。
-        `sure` 是调用方已经知道动不了，不用再判断。"""
-        if self.bar is None or not (sure or self.stagger.caught(self.clock())):
+        """正被怪连着打的话，用「强制打断」挣脱。返回用了没有。正留着给五大（`reserved`）的时候不用：
+        它冷却要 33 秒，拿去挣脱了，放五大时就没有那两秒无敌（用户 2026-12-27）。`sure` 是调用方已经知道动不了，不用再判断。"""
+        if self.bar is None or BREAK in self.bar.reserved or not (sure or self.stagger.caught(self.clock())):
             return False
         self.stagger.tried(self.clock())
         self.bar.sample(BREAK)

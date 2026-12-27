@@ -589,7 +589,7 @@ class RunPage(QWidget):
         self.retries = Number(low, high, "次")
         self.retries.setFixedWidth(92)
         self.retries.valueChanged.connect(self._retries)
-        card.body.addWidget(Field("失败后自动重试", self.retries, "同一个角色连续失败这么多次就跳过它，接着打下一个；别的任务就放弃，做下一个任务。0 是失败就停。巴力失败了不重试，停在原地"))
+        card.body.addWidget(Field("失败后自动重试", self.retries, "同一个角色连续失败这么多次就跳过它，接着打下一个；别的任务就放弃，做下一个任务。0 是失败就停。巴力失败了不重试，停在原地；首领召唤三次分身还没死就回城结束"))
         column.addWidget(card)
         return side
 

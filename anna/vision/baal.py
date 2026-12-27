@@ -223,6 +223,12 @@ class Middle:
         self.across = 0.0                                       # 人要往右走多少像素才到正中（按人在画面正中算），左边是负的
         self.seen: tuple[float, float, float, float] | None = None      # (时刻, 左边那支, 右边那支, 在哪一行)
 
+    def hold(self, t: float) -> None:
+        """这一张不能看（他喊话的橙色大字和火把一样高、一样的颜色）：刚才那一对先留着，喊完接着用。"""
+        self.fresh = False
+        if self.seen is not None:
+            self.seen = t, *self.seen[1:]
+
     def _again(self, pairs: list, found: list) -> list:
         """刚才看到过一对：挑出还是那一对的。只露出一支时，另一支照刚才的算。"""
         _t, left, right, row = self.seen
