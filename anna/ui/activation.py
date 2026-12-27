@@ -113,7 +113,6 @@ class Activation(QDialog):
             column.addWidget(label(name, 12, tone="2"))
             column.addWidget(field)
             card.body.addLayout(column)
-        card.body.addWidget(label("激活服务器会记下 QQ 号、IP 和使用时间，只用来核对和管理授权。", 12, tone="muted", wrap=True))
         return card
 
     def _say(self, text: str, tone: str = "2") -> None:
@@ -124,8 +123,10 @@ class Activation(QDialog):
 
     def _fit(self) -> None:
         """窗口的高度跟着内容走。"""
-        self.layout().activate()
-        self.setFixedHeight(self.layout().totalHeightForWidth(WIDTH))
+        layout = self.layout()
+        layout.activate()
+        # 没有会换行的字时 totalHeightForWidth 是 -1
+        self.setFixedHeight(layout.totalHeightForWidth(WIDTH) if layout.hasHeightForWidth() else layout.totalSizeHint().height())
 
     def _ask_for_code(self, yes: bool) -> None:
         self.form.setVisible(yes)
