@@ -129,7 +129,8 @@ def main() -> int:
         server_ready()
         print(f"可以发布：{title}")
         return 0
-    key = signing_key()                             # 打包要十几分钟，密钥不对先在这里停下
+    key = signing_key()                             # 打包要十几分钟，密钥不对、服务器没准备好，先在这里停下
+    server_ready()
     subprocess.run([sys.executable, "-X", "utf8", str(ROOT / "tools" / "build.py")], check=True)
     out = ROOT / "out"
     (out / "说明.md").write_text(body, encoding="utf-8")

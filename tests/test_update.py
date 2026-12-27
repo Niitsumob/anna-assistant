@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from anna import update as U  # noqa: E402
 
 PACKAGE = {"安娜小助手.exe": "新程序", "_internal/anna/data/a.txt": "新图", "_internal/anna/运行环境.txt": "abc", "_internal/base.dll": "新库"}
+POWERSHELL = [r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", "-NoProfile", "-NonInteractive"]
 KEY = Ed25519PrivateKey.generate()          # 只在测试里用，每次现生成
 API = "https://api.github.com/repos/Niitsumob/anna-assistant/releases/latest"
 MANIFEST = {"version": "v3.0.0", "assets": [{"name": "a.zip", "url": "http://x/a.zip", "size": 9, "sha256": "F" * 64},
@@ -159,6 +160,9 @@ class InFolder(unittest.TestCase):
 
 
 class Download(InFolder):
+    def release(self, data, size=None, sha256=None):
+        return U.Release("v3", "", "", "http://x/a.zip", len(data) if size is None else size, sha256 or hashlib.sha256(data).hexdigest())
+
     def download(self, *replies, release=None, seconds=0.0):
         left, self.asked, self.reports = list(replies), [], []
         now = [0.0]
@@ -173,7 +177,10 @@ class Download(InFolder):
             if isinstance(reply, Exception):
                 raise reply
             return reply if isinstance(reply, Reply) else Reply(reply)
-        return U.download(release or U.Release("v3", "", "", "http://x/a.zip"), self.app, lambda *at: self.reports.append(at), open_url=open_url, clock=clock)
+        if release is None:                     # 没指定就照着最后一份好的写
+            data = next(reply.getvalue() if isinstance(reply, Reply) else reply for reply in reversed(replies) if isinstance(reply, (bytes, Reply)))
+            release = self.release(data)
+        return U.download(release, self.app, lambda *at: self.reports.append(at), open_url=open_url, clock=clock)
 
     def test_good(self):
         data = package()
@@ -191,10 +198,26 @@ class Download(InFolder):
     def test_tampered_package_is_refused(self):
         data = package()
         with self.assertRaisesRegex(U.Failed, "校验值对不上"):
-            self.download(data, data, data, data, release=U.Release("v3", "", "", "http://x/a.zip", 0, "0" * 64))
+            self.download(data, data, data, data, release=self.release(data, sha256="0" * 64))
         self.assertFalse((self.app / U.WORK).exists())
         with self.assertRaisesRegex(U.Failed, "没下全"):
-            self.download(data, data, data, data, release=U.Release("v3", "", "", "http://x/a.zip", len(data) + 1))
+            self.download(data, data, data, data, release=self.release(data, len(data) + 1))
+        with self.assertRaisesRegex(U.Failed, "比清单里写的大"):
+            self.download(data, data, data, data, release=self.release(data, len(data) - 1))
+
+    def test_nothing_to_check_against(self):
+        for release in (U.Release("v3", "", "", "http://x/a.zip"), self.release(b"x", 0), self.release(b"x", sha256="F")):
+            with self.assertRaisesRegex(U.Failed, "没有写大小或校验值"):
+                self.download(release=release)
+            self.assertEqual(self.asked, [])
+
+    def test_names_in_the_package(self):
+        for name in ("../外面", "C:/a", "/a", "_internal/../a", "_internal/a:b", "_internal/con", "_internal/a.", "_internal/BASE.dll", "说明.txt", "安娜小助手.exe/a"):
+            with self.subTest(name), self.assertRaisesRegex(U.Failed, "不该有的文件"):
+                self.download(package({**PACKAGE, name: "x"}))
+        with unittest.mock.patch.object(U, "UNPACKED_LIMIT", 10), self.assertRaisesRegex(U.Failed, "不该有的文件"):
+            self.download(package())
+        self.assertFalse((self.app.parent / "外面").exists() or (self.app / U.WORK).exists())
 
     def test_slow_direct_link(self):
         data = package()
@@ -211,12 +234,12 @@ class Download(InFolder):
     def test_server_does_not_say_the_size(self):
         data = package()
         self.download(Reply(data, {}))
-        self.assertEqual(self.reports, [(len(data), 0)])
-        self.download(Reply(data[:-5], {}), Reply(data, {}), release=U.Release("v3", "", "", "http://x/a.zip", len(data)))
+        self.assertEqual(self.reports, [(len(data), len(data))])
+        self.download(Reply(data[:-5], {}), Reply(data, {}))
         self.assertEqual((len(self.asked), self.reports[-1]), (2, (len(data), len(data))))
 
     def test_wrong_packages(self):
-        for data, why in ((b"no", "打不开"), (package({"readme": ""}), "没有程序"), (package({"安娜小助手.exe": "x"}), "没有程序"),
+        for data, why in ((b"no", "打不开"), (package({"readme": ""}), "不该有的文件"), (package({"安娜小助手.exe": "x"}), "没有程序"),
                           (package({"_internal/anna/a": "x"}), "没有程序")):
             with self.assertRaisesRegex(U.Failed, why):
                 self.download(data)
@@ -238,7 +261,7 @@ class Command(InFolder):
     def test_script_is_in_the_command_line(self):
         before = {path for path in self.app.rglob("*")}
         arguments = self.start()
-        self.assertEqual(arguments[:-1], ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand"])
+        self.assertEqual(arguments[:-1], [*POWERSHELL, "-EncodedCommand"])
         script = base64.b64decode(arguments[-1], validate=True).decode("utf-16-le")
         self.assertEqual(script, f"$WaitPid = 321\n$App = '{self.app}'\n$Exe = '安娜小助手.exe'\n{U.SCRIPT}")
         self.assertEqual(self.options["cwd"], str(self.app))
@@ -261,7 +284,7 @@ class Command(InFolder):
 
     def test_too_long_goes_to_a_private_file(self):
         arguments = self.long()
-        self.assertEqual(arguments[:-1], ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+        self.assertEqual(arguments[:-1], [*POWERSHELL, "-ExecutionPolicy", "Bypass", "-File"])
         file = Path(arguments[-1])
         self.assertEqual([file.parent], self.left)
         text = file.read_text(encoding="utf-8-sig")

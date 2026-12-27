@@ -103,7 +103,12 @@ class Signing(unittest.TestCase):
         env = {R.KEY_ENV: KEY.private_bytes_raw().hex()}
         with mock.patch.multiple(R, ROOT=self.out, VERSION="v1.2.3", check=lambda tag: ("标题", "正文")), mock.patch.object(R.sys, "argv", ["release.py"]), \
                 mock.patch.dict(os.environ, env), mock.patch.object(R.subprocess, "run", run):
-            self.assertEqual(R.main(), 0)
+            with mock.patch.object(R, "server_ready", side_effect=SystemExit("没放核心")), self.assertRaisesRegex(SystemExit, "没放核心"):
+                R.main()
+            self.assertEqual(ran, [])                                           # 服务器没准备好就不打包
+            os.environ.update(env)
+            with mock.patch.object(R, "server_ready"):
+                self.assertEqual(R.main(), 0)
         self.assertEqual((len(ran), ran[1][:4]), (2, ["gh", "release", "create", "v1.2.3"]))
         self.assertEqual([Path(name).name for name in ran[1][4:8]], ["anna-assistant-v1.2.3.zip", "anna-v1.2.3-abc.annapatch", "manifest.json", "manifest.sig"])
         with mock.patch.multiple(R, check=lambda tag: ("标题", "正文")), mock.patch.object(R.sys, "argv", ["release.py"]), \

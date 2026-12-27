@@ -49,6 +49,8 @@ EXE = "安娜小助手.exe"
 RUNTIME_FILE = "_internal/anna/运行环境.txt"
 #: Windows 的命令行最长 32767 个字符，留一点余地
 COMMAND_LIMIT = 32000
+#: 包解开以后最大多少字节
+UNPACKED_LIMIT = 3 * 1024**3
 
 
 class Failed(Exception):
@@ -148,11 +150,15 @@ def check(current: str, runtime: str = "", *, open_url=_open) -> Release | None:
             return None
         asset = pick(manifest["assets"], runtime)
         url, size, sha256 = asset.get("url") or "", asset.get("size") or 0, asset.get("sha256") or ""
-        # 没有校验值的话下载时就不核对了，所以有包就必须有它
-        if asset and not (isinstance(url, str) and url and isinstance(size, int) and re.fullmatch(r"[0-9a-fA-F]{64}", str(sha256))):
+        if asset and not (isinstance(url, str) and url and _whole(size, sha256)):
             raise Failed("更新清单的内容不全，没有更新")
         return Release(version, str(data.get("body") or "").strip()[:800], str(data.get("html_url") or ""), url, size, sha256)
     raise Failed(f"连不上更新服务器（{reason}），等一会儿再试")
+
+
+def _whole(size, sha256) -> bool:
+    """大小和校验值都写了，下载时才有东西可以核对。"""
+    return type(size) is int and size > 0 and bool(re.fullmatch(r"[0-9a-fA-F]{64}", str(sha256)))
 
 
 def _fetch(url: str, target: Path, release: Release, report, give_up_if_slow: bool, open_url, clock) -> None:
@@ -160,6 +166,8 @@ def _fetch(url: str, target: Path, release: Release, report, give_up_if_slow: bo
     with open_url(url, DOWNLOAD_SECONDS) as reply, open(target, "wb") as file:
         total = int(reply.headers.get("Content-Length") or 0) or release.size
         while chunk := reply.read(256 * 1024):
+            if done + len(chunk) > release.size:
+                raise OSError("比清单里写的大")
             file.write(chunk)
             hasher.update(chunk)
             done += len(chunk)
@@ -167,16 +175,34 @@ def _fetch(url: str, target: Path, release: Release, report, give_up_if_slow: bo
             report(done, total)
             if give_up_if_slow and seconds > SLOW_AFTER and done / seconds < SLOW_SPEED:
                 raise OSError("太慢")
-    if (total and done != total) or (release.size and done != release.size):
+    if (total and done != total) or done != release.size:
         raise OSError("没下全")
-    if release.sha256 and hasher.hexdigest() != release.sha256.lower():
+    if hasher.hexdigest() != release.sha256.lower():
         raise OSError("校验值对不上")
+
+
+def _safe(items) -> bool:
+    """包里只能有程序和 `_internal`，不能有解到别处去的路径、重名的、链接，解开以后也不能大得离谱。"""
+    seen, size = set(), 0
+    for item in items:
+        name = item.orig_filename
+        parts = name.rstrip("/").split("/")
+        size += item.file_size
+        if (name != item.filename or "\\" in name or ":" in name or name.casefold() in seen or size > UNPACKED_LIMIT
+                or parts[0] != "_internal" and name != EXE
+                or any(not part or part.endswith((" ", ".")) or Path(part).is_reserved() for part in parts)
+                or (item.external_attr >> 16) & 0o170000 == 0o120000):
+            return False
+        seen.add(name.casefold())
+    return True
 
 
 def download(release: Release, app: Path, report=lambda done, total: None, *, open_url=_open, clock=time.monotonic) -> Path:
     """下载并解开，返回解开以后的文件夹。`report(已下载, 总共)`。"""
     if not release.url:
         raise Failed("发布页上没有能直接装的包，请到发布页手动下载")
+    if not _whole(release.size, release.sha256):
+        raise Failed("更新清单里没有写大小或校验值，没有更新")
     work = app / WORK
     clean(app)
     work.mkdir(parents=True)
@@ -194,6 +220,8 @@ def download(release: Release, app: Path, report=lambda done, total: None, *, op
     fresh = work / "新"
     try:
         with zipfile.ZipFile(package) as archive:
+            if not _safe(archive.infolist()):
+                raise OSError("里面有不该有的文件")
             archive.extractall(fresh)
     except (OSError, zipfile.BadZipFile) as error:
         clean(app)
@@ -269,7 +297,9 @@ def install(app: Path, *, pid: int | None = None, exe: str = EXE) -> subprocess.
 
     脚本直接放在命令行里，不写成文件，免得在执行之前被别的程序改掉。命令行放不下时才写成文件。
     """
-    powershell = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass"]
+    # 写全路径，免得运行到别处的同名程序
+    program = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    powershell = [str(program), "-NoProfile", "-NonInteractive"]
     script = _script(app, pid or os.getpid(), exe)
     arguments = [*powershell, "-EncodedCommand", base64.b64encode(script.encode("utf-16-le")).decode("ascii")]
     if len(subprocess.list2cmdline(arguments)) <= COMMAND_LIMIT:
@@ -282,7 +312,7 @@ def install(app: Path, *, pid: int | None = None, exe: str = EXE) -> subprocess.
         file.write_bytes(data)
         if hashlib.sha256(file.read_bytes()).digest() != hashlib.sha256(data).digest():
             raise Failed("换文件的脚本被改动过，没有更新")
-        return _start([*powershell, "-File", str(file)], app)
+        return _start([*powershell, "-ExecutionPolicy", "Bypass", "-File", str(file)], app)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise

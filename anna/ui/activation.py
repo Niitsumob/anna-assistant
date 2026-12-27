@@ -113,7 +113,7 @@ class Activation(QDialog):
             column.addWidget(label(name, 12, tone="2"))
             column.addWidget(field)
             card.body.addLayout(column)
-        card.body.addWidget(label("QQ 号只用来核对和管理授权，会存在激活服务器上。", 12, tone="muted", wrap=True))
+        card.body.addWidget(label("激活服务器会记下 QQ 号、IP 和使用时间，只用来核对和管理授权。", 12, tone="muted", wrap=True))
         return card
 
     def _say(self, text: str, tone: str = "2") -> None:

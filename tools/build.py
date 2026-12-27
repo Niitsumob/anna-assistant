@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import hashlib
+import tempfile
 import os
 import shutil
 import subprocess
@@ -61,18 +62,32 @@ def freeze() -> None:
         raise SystemExit("这个目录里有没公开的源码，不能打包发出去。请在干净的公开仓库里打包")
     if "--trial" not in sys.argv[1:] and not (cloud.URL and cloud.VERIFY and cloud.RELEASE_KEY):      # --trial：只试打得出来，不能发出去
         raise SystemExit("anna/cloud.py 里还没填服务器的地址和公钥")
+    from tools import native
+    with tempfile.TemporaryDirectory() as tmp:
+        source = native.stage(ROOT, Path(tmp))
+        _freeze(source)
+
+
+def _freeze(source):
     work = OUT / "work"
     work.mkdir(parents=True, exist_ok=True)
     (work / "app.manifest").write_text(MANIFEST, encoding="utf-8")
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--log-level", "WARN", "--name", NAME, "--noconsole",
                     "--icon", str(ROOT / "anna/data/ui/logo.ico"), "--manifest", str(work / "app.manifest"),
-                    "--distpath", str(APP.parent), "--workpath", str(work), "--specpath", str(work), "--paths", str(ROOT),
+                    "--distpath", str(APP.parent), "--workpath", str(work), "--specpath", str(work), "--paths", str(source),
                     "--add-data", f"{ROOT / 'anna/data'};anna/data",
                     # maa 自己带一堆动态库，识字的包带模型，都要整个带上
                     "--collect-all", "maa", "--collect-data", "rapidocr_onnxruntime",
                     # 有的模块打包工具看不到谁在用，按登记的带上
                     "--collect-submodules", "anna", *[f"--hidden-import={name}" for name in cloud.NEEDS],
-                    "--exclude-module", "tkinter", str(ROOT / "anna/__main__.py")], check=True, cwd=ROOT)
+                    "--hidden-import=cryptography.hazmat.primitives.serialization",
+                    "--hidden-import=cryptography.x509", "--hidden-import=cryptography.hazmat.primitives.asymmetric.x25519",
+                    "--hidden-import=cryptography.hazmat.primitives.ciphers.aead", "--hidden-import=cryptography.hazmat.primitives.kdf.hkdf",
+                    "--hidden-import=ctypes.wintypes", "--hidden-import=anna.cloud", "--hidden-import=anna.wire",
+                    "--exclude-module", "tkinter", str(source / "anna/__main__.py")], check=True, cwd=source)
+    for name in ("cloud", "wire"):
+        if not list((APP / OWN).glob(name + "*.pyd")) or (APP / OWN / (name + ".py")).exists():
+            raise SystemExit(f"打包结果没有使用原生模块 {name}")
 
 
 def try_it(app: Path) -> None:
