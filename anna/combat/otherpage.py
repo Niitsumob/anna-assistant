@@ -43,6 +43,8 @@ class OtherPage:
         self.home: str | None = None
         #: 真用出来过的技能在另一栏的哪一格。一场里不会换位置，图标灰着认不准的时候照它找
         self.known: dict[str, tuple[str, tuple[str, int]]] = {}
+        #: 翻栏、找图标的时候怎么等：平时是干等，巴力那边要接着走位
+        self.idle = None
         self._watch_at = float("-inf")
         self._wrong: float | None = None                # 从什么时候起写着另一栏
 
@@ -76,10 +78,13 @@ class OtherPage:
             return None
         return normalize(frame) if frame is not None and skillbar.shift_visible(frame) else None
 
+    def _rest(self, seconds: float) -> None:
+        (self.idle or self.runner.sleep)(seconds)
+
     def _clear_frame(self):
         until = self.runner.clock() + LOOK_SECONDS
         while (frame := self._frame()) is None and self.runner.clock() < until:
-            self.runner.sleep(0.1)
+            self._rest(0.1)
         return frame
 
     def _say(self, text: str) -> None:
@@ -103,7 +108,7 @@ class OtherPage:
             self.runner.kb.tap("SHIFT")
             pressed = self.runner.clock()
             while self.runner.clock() - pressed < TURN_SECONDS:
-                self.runner.sleep(0.12)
+                self._rest(0.12)
                 frame = self._frame()
                 if frame is not None and before.turned(frame):
                     return True
@@ -141,7 +146,7 @@ class OtherPage:
                         spots.setdefault(slot.name, (key, (slot.row, slot.col)))
             if len(spots) == len(set(names)):
                 break
-            self.runner.sleep(0.12)
+            self._rest(0.12)
         return spots
 
     def find(self, name: str) -> tuple[str, tuple[str, int]] | None:

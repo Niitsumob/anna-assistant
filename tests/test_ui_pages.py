@@ -18,7 +18,7 @@ from anna.combat import presets  # noqa: E402
 from anna.config import settings, share  # noqa: E402
 from anna.ui import launch, page_run, skill_names, theme, tiles  # noqa: E402
 from anna.ui.page_gates import GatesPage  # noqa: E402
-from anna.ui.page_run import LogView, PotionChips, RunPage  # noqa: E402
+from anna.ui.page_run import DungeonChips, LogView, PotionChips, RunPage  # noqa: E402
 from anna.ui.page_settings import SettingsPage, hotkey_problem  # noqa: E402
 from anna.ui.page_skills import SkillsPage, step_marks  # noqa: E402
 from anna.ui.widgets import Switch  # noqa: E402
@@ -70,15 +70,26 @@ class RunPageTest(UiTest):
         self.assertIn("喝掉落药", self.page.rows["banquet"]._summary.text())
         self.assertEqual(self.settings["options"]["trio"]["potions"], off)
 
+    def test_rewards_card(self):
+        """和副本一样的一张卡片：点开是三个副本按钮，亮着的打完去领。"""
+        row = self.page.rows["rewards"]
+        row.open_options()
+        chips, = row.findChildren(DungeonChips)
+        self.assertEqual([(chip.text(), chip.isChecked()) for chip in chips.chips.values()], [("波动门", True), ("剪刀狐狸", True), ("巴力", True)])
+        chips.chips["trio"].click()
+        self.assertEqual(self.settings["options"]["rewards"], {"wavegate": True, "trio": False, "banquet": True})
+        self.assertEqual(row._summary.text(), "打完波动门、巴力，每个角色领一次")
+        self.assertIsNone(self.page._tip)
+
     def test_task_list(self):
-        self.assertEqual(list(self.page.rows), ["daily", "wavegate", "trio", "banquet"])
+        self.assertEqual(list(self.page.rows), ["rewards", "wavegate", "trio", "banquet"])
         self.page.remove("banquet")
-        self.page.rows["daily"].switch.setChecked(True)
+        self.page.rows["rewards"].switch.setChecked(True)
         self.page.rows["wavegate"].switch.setChecked(False)
-        self.assertEqual(self.settings["checked"], ["daily"])
+        self.assertEqual(self.settings["checked"], ["rewards"])
         self.page.add("check")
-        self.assertEqual((self.settings["tasks"], self.settings["checked"], list(self.page.rows)), (["daily", "wavegate", "trio", "check"], ["daily", "check"], ["daily", "wavegate", "trio", "check"]))
-        for name in ("daily", "wavegate", "trio", "check"):
+        self.assertEqual((self.settings["tasks"], self.settings["checked"], list(self.page.rows)), (["rewards", "wavegate", "trio", "check"], ["rewards", "check"], ["rewards", "wavegate", "trio", "check"]))
+        for name in ("rewards", "wavegate", "trio", "check"):
             self.page.remove(name)
         self.assertEqual((self.settings["tasks"], self.settings["checked"], self.page.rows, len(self.changes)), ([], [], {}, 8))
 
@@ -280,22 +291,22 @@ class RunPageTest(UiTest):
         centre = lambda name: page.rows[name].mapToGlobal(page.rows[name].rect().center()).y()  # noqa: E731
         self.mouse(row, press, centre("trio"))
         self.mouse(row, move, centre("trio") - 2)
-        self.assertEqual(self.order(), ["daily", "wavegate", "trio"])       # 手抖一下不算拖
+        self.assertEqual(self.order(), ["rewards", "wavegate", "trio"])       # 手抖一下不算拖
         self.mouse(row, move, centre("wavegate") - 6)
-        self.assertEqual((self.order(), self.changes), (["daily", "trio", "wavegate"], []))
-        self.mouse(row, move, centre("daily") - 6)
-        self.mouse(row, release, centre("daily"))
-        self.assertEqual((self.order(), self.settings["tasks"], len(self.changes)), (["trio", "daily", "wavegate"], ["trio", "daily", "wavegate"], 1))
+        self.assertEqual((self.order(), self.changes), (["rewards", "trio", "wavegate"], []))
+        self.mouse(row, move, centre("rewards") - 6)
+        self.mouse(row, release, centre("rewards"))
+        self.assertEqual((self.order(), self.settings["tasks"], len(self.changes)), (["trio", "rewards", "wavegate"], ["trio", "rewards", "wavegate"], 1))
         self.assertIs(page.rows["trio"], row)                               # 没有重画，展开着的选项还在
         self.mouse(row, press, centre("trio"))
         self.mouse(row, move, centre("wavegate") + 6)
         self.mouse(row, release, centre("trio"))
-        self.assertEqual(self.settings["tasks"], ["daily", "wavegate", "trio"])
-        self.settings["checked"] = ["trio", "daily"]
+        self.assertEqual(self.settings["tasks"], ["rewards", "wavegate", "trio"])
+        self.settings["checked"] = ["trio", "rewards", "wavegate"]
         page._nudge("trio", -1)
         page._nudge("trio", -1)
         page._nudge("trio", -1)
-        self.assertEqual([job.key for job in launch.jobs(self.home, self.settings, "")], ["trio", "daily"])      # 真的照这个次序做
+        self.assertEqual([job.key for job in launch.jobs(self.home, self.settings, "")], ["trio", "wavegate"])      # 真的照这个次序做
         page.show_running()
         self.mouse(row, press, centre("trio"))
         self.mouse(row, move, centre("wavegate") + 6)

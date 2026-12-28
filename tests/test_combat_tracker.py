@@ -147,6 +147,20 @@ class Locating(unittest.TestCase):
         self.assertIsNone(track.resolve(NAMES[1]))                            # 这一格没绑键
         self.assertEqual(track.resolve(NAMES[2]), "E")
 
+    def test_one_skill_with_two_icons(self):
+        """莫娅的 V 按住以后换一个图标：不管先认出哪个，两个名字都是这一格，冷却也共用（2026-12-26 反馈包，长按一次都没发出去）。"""
+        icons, twins = K.icons("GATEKEEPER"), T.TWINS[0]
+        others = [name for name in icons if name not in twins][:4]
+        for shown in twins:
+            clock = Clock()
+            tracker = T.BarTracker(Screen(bar(names=[*others, shown], icons=icons)), "GATEKEEPER", clock=clock, sleep=clock.sleep)
+            self.assertEqual([tracker.resolve(name) for name in twins], [tracker.layout.key(4, True)] * 2)
+            tracker.guards[tracker.slots[shown]] = T.CastGuard(clock.now)
+            self.assertEqual([tracker.resolve(name, ready=True) for name in twins], [None, None])
+        clock = Clock()                                                 # 两个图标都在栏上：各是各的
+        tracker = T.BarTracker(Screen(bar(names=[*others, *twins], icons=icons)), "GATEKEEPER", clock=clock, sleep=clock.sleep)
+        self.assertEqual([tracker.resolve(name) for name in twins], [tracker.layout.key(4, True), tracker.layout.key(5, True)])
+
     def test_unknown_skill(self):
         track, _screen, _clock = tracker()
         self.assertIsNone(track.resolve("不存在的技能"))

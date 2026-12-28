@@ -15,6 +15,8 @@
 - 徽章只比金色的图案：它贴在绿色节点的边上时，整块比只有 0.68 分。
 - 当前选中的节点画得更大（面积约 1.65 倍），外面有一圈光晕。先看面积，分不出来再看光晕。
 - 奖励区不写死坐标：先找「通关奖励」四个字，得到界面的缩放和位置，再换算。
+- 节点只会出现在固定的格子上（`COLUMNS`、`ROWS`）：三十四份日志里八千六百多个，全在格子中心 5 像素以内。不在格子上的不是节点：有一位
+  玩家的歌姬每一批都在 (144,424) 多认出一个蓝的，十七次都在（2026-12-26 反馈包）。整张地图都对不上格子时不筛，免得界面挪了就一个都认不出。
 - 一批节点少于 3 个就不是选门界面：别的画面喂进来会误认出一两个（彩色按钮、角色头像）。
 - 城镇的 NPC 图标也可能被认成三个节点，所以认选门界面不能只数节点：要么有刷新按钮，要么
   「通关奖励」在它该在的位置上、同时有三个以上节点。日常任务页也有「通关奖励」，但偏右
@@ -52,6 +54,8 @@ NODE_MIN_SOLIDITY = 0.55
 #: 宽 / 高
 NODE_ASPECT = (0.75, 1.35)
 MIN_NODES = 3
+#: 节点的中心在哪些列、哪些行上，差多少以内算在格子上（像素）。选中的会放大，中心会动几个像素
+COLUMNS, ROWS, OFF_GRID = (220, 305, 390, 475, 560, 645, 730), (72, 154, 239, 324, 409), 12
 
 #: 六种门色，从差到好。也是界面上的展示顺序。
 COLORS = ("blue", "green", "yellow", "red", "purple", "rainbow")
@@ -310,6 +314,10 @@ def _mark_selected(nodes: list[Node]) -> None:
         brightest.selected = True
 
 
+def _on_grid(node: Node) -> bool:
+    return min(abs(node.x - x) for x in COLUMNS) <= OFF_GRID and min(abs(node.y - y) for y in ROWS) <= OFF_GRID
+
+
 def find_nodes(frame) -> list[Node]:
     """找出地图上所有的节点，从上到下、从左到右排好。"""
     frame = to_bgr(frame)
@@ -356,6 +364,9 @@ def find_nodes(frame) -> list[Node]:
         glow = float(gray[top:bottom, left:right][ring].mean()) if ring.any() else 0.0
         nodes.append(Node(cx, cy, color, round(float(share), 3), {name: round(v, 3) for name, v in shares.items()},
                           width, own_height, pixels, round(glow, 1), chest))
+    placed = [node for node in nodes if _on_grid(node)]
+    if len(placed) >= MIN_NODES:
+        nodes = placed
     _mark_selected(nodes)
     nodes.sort(key=lambda node: (node.y // 40, node.x))
     return nodes

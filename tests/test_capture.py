@@ -5,6 +5,7 @@ import time
 import unittest
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -435,9 +436,37 @@ class Frames(unittest.TestCase):
         self.assertTrue(C.loading_screen(party()))
         self.assertTrue(C.loading_screen(party(2)))
         self.assertTrue(C.loading_screen(party(size=(1440, 2560))))
-        self.assertFalse(C.loading_screen(party(3)))
+        self.assertFalse(C.loading_screen(party(3)))            # 只看卡片认不出三个人的
         self.assertFalse(C.loading_screen(black()))
         self.assertFalse(C.loading_screen(np.full((720, 1280, 3), (40, 25, 15), np.uint8)))     # 一整片暗蓝
+
+    def test_card_strip_with_any_number_of_people(self):
+        """人物卡下面那条花纹：三、四个人也认得出（2026-12-28 用户截图，三个人的队伍以前认不出，进巴力读条太久被中止）。"""
+        from anna.vision.templates import template
+        strip = template(C.STRIP)
+        for people in (3, 4):
+            frame = party(people)
+            frame[498:535] = 0
+            left, top = C.STRIP_AT
+            frame[top:top + strip.shape[0], left:left + strip.shape[1]] = strip
+            for size in ((720, 1280), (701, 1280), (1440, 2560)):
+                self.assertTrue(C.loading_screen(cv2.resize(frame, size[::-1], interpolation=cv2.INTER_AREA)), (people, size))
+        dim = np.random.default_rng(2).integers(0, 40, (720, 1280, 3), dtype=np.uint8)
+        self.assertFalse(C.loading_screen(dim))
+
+    def test_black_screen_with_a_note(self):
+        """换角色先是一片黑，中间一个小框「正在进入据点区域…」（2026-12-28 录像）。全黑、别处也亮着的不算。"""
+        frame = black(size=(720, 1280))
+        frame[240:340, 560:720] = (40, 25, 15)
+        frame[240:252, 560:720] = (150, 120, 40)
+        frame[285:295, 600:680] = 220
+        self.assertFalse(C.loading_screen(black(size=(720, 1280))))
+        self.assertTrue(C.loading_screen(frame))
+        bar = frame.copy()
+        bar[700:] = 90                                          # 全屏时盖着任务栏
+        self.assertTrue(C.loading_screen(bar))
+        frame[60:90, 100:1100] = 200
+        self.assertFalse(C.loading_screen(frame))
 
     def test_loading_screen_at_other_sizes(self):
         self.assertTrue(C.loading_screen(loader(size=(720, 1280))))
@@ -657,6 +686,22 @@ class Watching(unittest.TestCase):
             self.assertEqual(watch.reason, "黑屏或纯色")
             self.assertFalse(watch.loading)
             self.assertIs(watch.frame, flat)
+
+    def test_time_spent_loading_is_not_counted(self):
+        """读条的时间单独记着，各个等待算超时时扣掉；每过一分钟说一声；卡死了也不会永远等下去（用户 2026-12-28）。"""
+        watch = self.watch()
+        self.feed(watch, noise(1))
+        for step in range(300):
+            self.feed(watch, loader(seed=step) if "seed" in loader.__code__.co_varnames else loader(), seconds=0.5)
+        self.assertAlmostEqual(watch.paused, 149.5)
+        self.assertEqual(sum("[读条]" in line for line in self.rig.lines), 2)
+        self.feed(watch, noise(2), seconds=0.5)
+        self.feed(watch, noise(3), seconds=30)
+        self.feed(watch, loader(), seconds=5)                   # 中间认不出的那一阵不算读条
+        self.assertAlmostEqual(watch.paused, 149.5)
+        for _ in range(30):
+            self.feed(watch, loader(), seconds=60)
+        self.assertLess(watch.paused, C.LONGEST_LOADING + 61)
 
     def test_loading_screen_is_not_handed_out(self):
         watch = self.watch()

@@ -18,10 +18,10 @@ from anna.vision.roles import CLASS_BY_NAME
 TRIAL = "。实验版：还没在真的游戏里跑熟，请看着它跑。先在「设置」打开「诊断记录」，停下或打得不对时把反馈包发过来"
 #: 任务 → (名字, 一句话说明)
 LABELS = {
-    "daily": ("全套日常", "邮件、签到、每日任务奖励依次做完，一个失败不影响后面的"),
+    "rewards": ("每日、每周奖励", "每个角色打完副本、换人之前，顺手把每日任务和每周任务的奖励领了"),
     "mail": ("邮件领取", "打开邮件，把附件全部领掉，绝不点删除"),
     "sign_in": ("每日签到", "打开活动面板里的签到页"),
-    "reward": ("每日任务奖励", "把每日任务里能领的一次领完"),
+    "reward": ("单独领一次任务奖励", "现在这个角色的每日任务、每周任务奖励，领一次就完"),
     **{key: (entry.name + "（实验版）" * entry.trial, entry.note + TRIAL * entry.trial) for key, entry in DUNGEONS.items()},
     "single": ("波动门 · 单角色调试", "只用现在这个角色，不挑门；也可以只测战斗循环"),
     "check": ("环境自检", "看窗口、权限、截图、界面识别是不是都正常，不动游戏"),
@@ -48,6 +48,9 @@ def summary(name: str, options: dict) -> str:
 
 
 def _summary(name: str, options: dict) -> str:
+    if name == "rewards":
+        chosen = "、".join(entry.name for key, entry in DUNGEONS.items() if options[key])
+        return f"打完{chosen}，每个角色领一次" if chosen else "还没选副本，点开选一下"
     if name == "banquet":
         member = options["team"] == "member"
         runs = f"打 {options['runs']} 趟" if options["runs"] else "一直打" if member else "打到门票用完"
@@ -67,6 +70,14 @@ def _summary(name: str, options: dict) -> str:
     return LABELS[name][1]
 
 
+def options_of(chosen: dict, name: str) -> dict | None:
+    """这个任务这一次用的选项。打完要不要领每日、每周奖励，照清单里那张卡片填进副本的选项。"""
+    options = chosen["options"].get(name)
+    if name not in DUNGEONS:
+        return options
+    return {**options, "rewards": "rewards" in chosen["checked"] and "rewards" in chosen["tasks"] and chosen["options"]["rewards"][name]}
+
+
 def jobs(home: Home, chosen: dict, editing: str) -> list[Job]:
     """勾上的任务，按列表的次序。勾了训练场实测时只做这一件事：它只在训练场里能做，和别的任务排不到一起。
 
@@ -76,9 +87,9 @@ def jobs(home: Home, chosen: dict, editing: str) -> list[Job]:
     训练场实测和自检是给人看结果的，失败了不重试。
     """
     def command(name: str, *extra: str) -> list[str]:
-        options = chosen["options"].get(name)
+        options = options_of(chosen, name)
         return task_command(name, home, *extra, *(("--options", json.dumps(options, ensure_ascii=False)) if options else ()))
-    names = [name for name in chosen["tasks"] if name in chosen["checked"]]
+    names = [name for name in chosen["tasks"] if name in chosen["checked"] and name in settings.RUNNABLE]
     for name in names:
         if name in DUNGEONS and chosen["options"][name].get("training"):
             return [Job(name, f"训练场实测 · {editing}", command(name, "--train", editing))]
@@ -116,7 +127,7 @@ def planned(chosen: dict, plan: dict) -> dict:
 
 def used_settings(home: Home, chosen: dict, queue: list[Job]) -> tuple[dict, dict]:
     """这次运行用到的选项和技能配置，记进反馈包：(任务 → 选项, 角色 → 技能配置)。"""
-    options = {job.key: chosen["options"][job.key] for job in queue if job.key in chosen["options"]}
+    options = {job.key: options_of(chosen, job.key) for job in queue if job.key in chosen["options"]}
     roles: list[tuple[str, str]] = []
     for job in queue:
         if is_training(job):
@@ -144,7 +155,7 @@ class Obstacle:
 def obstacle(home: Home, chosen: dict, queue: list[Job], window: GameWindow | None, admin: bool) -> Obstacle | None:
     """现在能不能开始。可以返回 None。"""
     if not queue:
-        return Obstacle("还没有勾选任务")
+        return Obstacle(f"「{LABELS['rewards'][0]}」是打完副本以后顺手领的，还要再打开一个副本" if "rewards" in chosen["checked"] else "还没有勾选任务")
     names = {job.key for job in queue}
     if names == {"check"}:
         return None                     # 自检就是用来查这些的，什么情况都能跑

@@ -324,6 +324,25 @@ class Countdown(unittest.TestCase):
         frame = self.say(countdown(hall(), 0.5), "clones")
         self.assertEqual(B.words(cv2.resize(cv2.resize(frame, (1910, 1074)), (1280, 720), interpolation=cv2.INTER_AREA)), "clones")
 
+    def test_backdrop(self):
+        """后墙左右挪了多少：左半边的立绘、上面的字怎么变都不管；头一张、换了场景的说看不准。"""
+        rng = np.random.default_rng(3)
+        wall = cv2.GaussianBlur(rng.integers(0, 255, (720, 1700, 3), dtype=np.uint8), (0, 0), 6)
+        wall = cv2.normalize(wall, None, 0, 255, cv2.NORM_MINMAX)
+        eye, at = B.Backdrop(), 200
+        self.assertIsNone(eye.look(wall[:, at:at + 1280].copy(), 0.0))
+        for index, step in enumerate((0, 12, -30, 80, -144)):
+            at -= step
+            frame = wall[:, at:at + 1280].copy()
+            frame[:, :630] = rng.integers(0, 255, 3)
+            frame[140:186, 364:912] = (30, 160, 250)
+            self.assertAlmostEqual(eye.look(frame, 0.1 * index), step, delta=2)
+        self.assertIsNone(eye.look(cv2.flip(wall, 0)[:, :1280].copy(), 1.0))
+        still = wall[:, at:at + 1280].copy()                                    # 切回来了：过一会儿再信
+        self.assertEqual([eye.look(still.copy(), 1.1 + 0.1 * step) is None for step in range(8)], [True] * 5 + [False] * 3)
+        zoomed = cv2.resize(still, None, fx=1.15, fy=1.15)[50:770, 96:1376]     # 镜头拉近：左右两半挪得不一样
+        self.assertIsNone(eye.look(zoomed.copy(), 3.0))
+
     def test_foretold(self):
         """召唤分身之前先说的那句话。"""
         frame = hall()

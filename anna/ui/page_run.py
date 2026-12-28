@@ -102,6 +102,25 @@ class PotionChips(QWidget):
             row.addWidget(chip)
 
 
+class DungeonChips(QWidget):
+    """打完哪些副本去领每日、每周奖励：每个副本一个按钮，点一下开关，亮着的会去领。"""
+
+    changed = Signal(dict)
+
+    def __init__(self, on: dict):
+        super().__init__()
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        self.chips: dict[str, QPushButton] = {}
+        for key, entry in DUNGEONS.items():
+            chip = self.chips[key] = Button(entry.name, checkable=True, tip=f"每个角色打完{entry.name}，换人之前领一次")
+            chip.setAccessibleName(f"打完{entry.name}领奖励")
+            chip.setChecked(on[key])
+            chip.clicked.connect(lambda: self.changed.emit({name: one.isChecked() for name, one in self.chips.items()}))
+            row.addWidget(chip)
+
+
 #: 开始之前要用户自己在游戏里摆好的东西，点开这个任务时说
 TIPS = {"trio": f"""<p>剪刀狐狸要靠下面两处找副本，<b>第一次用之前请先在游戏里摆好</b>：</p>
 <p><b>1. 收藏夹</b><br>打开「整合入场系统」→「收藏夹组」→ <b>第一组</b>，放上这三个副本：<br>
@@ -228,6 +247,11 @@ class TaskRow(QFrame):
         self._refresh()
         self.changed.emit(self.name, dict(self.options))
 
+    def _set_all(self, options: dict) -> None:
+        self.options = dict(options)
+        self._refresh()
+        self.changed.emit(self.name, dict(self.options))
+
     def _refresh(self) -> None:
         self._summary.setText(launch.summary(self.name, self.options))
 
@@ -281,7 +305,11 @@ class TaskRow(QFrame):
         column.setContentsMargins(0, 0, 4, 2)
         column.setSpacing(12)
         column.addWidget(rule())
-        if self.name == "banquet":
+        if self.name == "rewards":
+            chips = DungeonChips(self.options)
+            chips.changed.connect(self._set_all)
+            column.addWidget(Field("打完就领", chips, "亮着的副本，每个角色打完、换人之前，在城镇里把每日任务和每周任务能领的都领掉。副本自己还要在清单里打开"))
+        elif self.name == "banquet":
             column.addWidget(Field("你是", self._choice("team", [("leader", "队长 / 单刷"), ("member", "队员")]),
                                    "队长或一个人打：自己走进图路径。队员：等队长开，弹出确认框就自己点准备。先在游戏里组好队，每队只能有一个队长"))
             column.addWidget(Field("打几趟", self._number("runs", "趟"), "只打现在这个角色，进一次用一张门票。填 0：队长一直打到门票用完，队员一直打到队长 10 分钟没开"))

@@ -78,7 +78,7 @@ class Looking(Agent):
         self.role()
         found = self.call("info")
         self.assertEqual((found["dungeons"], found["roles"]["白"], found["roles"]["J"], found["abort_hotkey"]), ({"wavegate": "波动门", "trio": "剪刀狐狸", "banquet": "巴力"}, True, False, "F9"))
-        self.assertEqual((set(found["tasks"]), found["tasks"]["single"]["options"]["runs"]), (set(settings.TASKS), 1))
+        self.assertEqual((set(found["tasks"]), found["tasks"]["single"]["options"]["runs"]), (set(settings.RUNNABLE), 1))
 
     def test_status(self):
         frame = np.full((720, 1280, 3), 30, np.uint8)
@@ -107,7 +107,7 @@ class Settings(Agent):
     def test_potions(self):
         """每个任务各设各的；不说是哪个任务就都改。"""
         found = self.call("settings", "--set", '{"potions": {"heal": true, "pna": true}}')
-        self.assertEqual({tuple(one["potions"].values()) for one in found["settings"]["options"].values()}, {(True, False, False, True)})
+        self.assertEqual({tuple(one["potions"].values()) for name, one in found["settings"]["options"].items() if name != "rewards"}, {(True, False, False, True)})
         self.assertIn("每个任务各设各的", found["notes"][0])
         found = self.call("settings", "--set", '{"options": {"banquet": {"potions": {"pna": false, "drop": true}}}, "fetch_potions": true}')
         self.assertEqual([tuple(found["settings"]["options"][name]["potions"].values()) for name in ("wavegate", "banquet")], [(True, False, False, True), (False, False, True, True)])
@@ -145,7 +145,7 @@ class Running(Agent):
     def test_options_are_for_this_run_only(self):
         self.role()
         found = self.call("run", "wavegate", "--option", "characters=3", "--option", 'skip=["J"]')
-        self.assertEqual(self.sent(), {"characters": 3, "per_role_limit": 0, "fight_seconds": 200, "training": False, "skip": ["J"], "potions": {"pna": False, "exp": False, "drop": False, "heal": False}})
+        self.assertEqual(self.sent(), {"characters": 3, "per_role_limit": 0, "fight_seconds": 200, "training": False, "skip": ["J"], "potions": {"pna": False, "exp": False, "drop": False, "heal": False}, "rewards": False})
         info = files.read(Path(found["folder"]) / "运行.json")
         self.assertEqual((info["选项"]["wavegate"]["characters"], info["选项"]["wavegate"]["skip"]), (3, ["J"]))
         self.assertFalse(self.home.settings.exists())

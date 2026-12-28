@@ -55,6 +55,8 @@ POPUP_HOLD_MS = (80, 160, 260)
 RECONNECT_AFTER = (5, 15)
 #: 加载画面上只有一个百分比会动，卡在同一个数上好几秒很平常：这么久一点都没变，才当作截图卡住了（秒）
 LOADING_STILL = 20.0
+#: 认得出是在加载的时候，各个等待都先停表（`CaptureWatch.paused`）；一个阶段里最多停这么久，免得游戏真的卡死了一直等（秒）。隔多久在日志里说一声
+LONGEST_LOADING, SAY_LOADING = 900.0, 60.0
 #: 发出切换操作后，黑屏算作正常过渡的时长（秒）
 FADE_SECONDS = 5
 #: 判断画面是否静止、是否黑屏时的取样步长（像素）
@@ -115,6 +117,13 @@ def aim(at: int, corner: int, screen: int) -> int:
 
 #: 进副本的加载画面上，队伍第三、第四格在哪（1280×720 的左、上、宽、高，两格差多少）
 PARTY_SPOT, PARTY_PITCH = (658, 30, 280, 440), 317
+#: 人物卡下面那一长条暗蓝色的菱形花纹：不管队伍里有几个人、每个人读到多少，它都一样。左上角在哪（1280×720），上下左右让几个像素，多像才算
+STRIP, STRIP_AT, STRIP_ROOM, STRIP_MIN = "ui/loading_strip.png", (64, 502), 4, 0.6
+#: 换角色先是一片黑，中间一个小框「正在进入据点区域…」：框在哪（占画面的比例，左、上、右、下），最下面不看（全屏时可能盖着任务栏），
+#: 多亮算亮，框外面最多、框里面最少亮多少
+NOTE_SPOT, NOTE_BOTTOM, NOTE_LIT, NOTE_OUTSIDE, NOTE_INSIDE = (0.33, 0.25, 0.67, 0.68), 0.95, 24, 0.004, 0.04
+#: 去城镇的加载画面上，两条警戒线在哪些行（1280×720）；全屏时界面的大小不一样，线会挪一点
+LINES_AT = (58, 82, 2), (560, 590, 2)
 
 
 def _party_cards(frame: np.ndarray) -> bool:
@@ -127,17 +136,44 @@ def _party_cards(frame: np.ndarray) -> bool:
     return 18 <= fourth.mean() <= 42 and 10 <= fourth[..., 1].std() <= 21 and 12 <= blue <= 30 and float(np.abs(third - fourth).mean()) < 3.5
 
 
+def _card_strip(frame: np.ndarray) -> bool:
+    """进副本时的加载画面，照人物卡下面那条花纹认：三个人、四个人的队伍也认得出（用户 2026-12-28，巴力读条太久被当成认不出画面）。"""
+    from anna.vision.templates import template
+    strip = template(STRIP)
+    if strip is None:
+        return False
+    height, width = frame.shape[:2]
+    (left, top), (down, across) = STRIP_AT, strip.shape[:2]
+    y0, y1 = ((top - STRIP_ROOM) * height // 720, (top + down + STRIP_ROOM) * height // 720)
+    band = frame[y0:y1, :, :3]
+    if not 5 <= band.mean() <= 32:                      # 很暗，但不是全黑：别的画面在这里就挡掉了
+        return False
+    band = cv2.resize(band, (1280, down + 2 * STRIP_ROOM), interpolation=cv2.INTER_AREA)[:, left - STRIP_ROOM:left + across + STRIP_ROOM]
+    return float(cv2.matchTemplate(band, strip, cv2.TM_CCOEFF_NORMED).max()) >= STRIP_MIN
+
+
+def _entering_note(frame: np.ndarray) -> bool:
+    """换角色时先出的那一片黑，中间一个小框写着「正在进入据点区域…」。"""
+    lit = frame[::6, ::6, :3].max(axis=2) > NOTE_LIT
+    height, width = lit.shape
+    lit = lit[:int(height * NOTE_BOTTOM)]
+    x0, y0, x1, y1 = (round(part * size) for part, size in zip(NOTE_SPOT, (width, height) * 2))
+    inside = lit[y0:y1, x0:x1]
+    outside = lit.sum() - inside.sum()
+    return bool(inside.mean() >= NOTE_INSIDE and outside <= NOTE_OUTSIDE * lit.size)
+
+
 def loading_screen(frame: np.ndarray) -> bool:
-    """加载画面：上下各有一条横贯画面的黄色警戒线（去城镇），或者四格人物卡（进副本）。"""
-    return _warning_lines(frame) or _party_cards(frame)
+    """加载画面：一片黑里一个小框，接着上下各有一条横贯画面的黄色警戒线（换角色、去城镇），或者四格人物卡（进副本）。"""
+    return bool(_warning_lines(frame) or _party_cards(frame) or _card_strip(frame) or _entering_note(frame))
 
 
 def _warning_lines(frame: np.ndarray) -> bool:
     height, width = frame.shape[:2]
-    for y in (66, 576):
-        line = frame[y * height // 720, ::max(1, width // 160), :3]
-        yellow = (line[:, 0] < 85) & (line[:, 1] > 125) & (line[:, 2] > 150)
-        if np.mean(yellow) < 0.65:
+    for first, last, step in LINES_AT:
+        lines = frame[np.arange(first, last, step) * height // 720][:, ::max(1, width // 160), :3]
+        yellow = (lines[..., 0] < 85) & (lines[..., 1] > 125) & (lines[..., 2] > 150)
+        if yellow.mean(axis=1).max() < 0.65:
             return False
     return True
 
@@ -373,6 +409,9 @@ class FailureShots:
 class CaptureWatch:
     """一个等待阶段的截图监视：每次读一帧并说明这帧能不能用，连续认不出时重连。
 
+    `paused` 是这个阶段里花在加载画面上的秒数。各个等待算超时的时候要把它扣掉：看得出是在读条，读多久都接着等
+    （用户 2026-12-28，进巴力读条太久，任务被当成认不出画面中止了）。
+
     用法：循环里 `frame = watch.read()`；拿到帧并认出了场景就调 `known()`，没认出就调
     `unknown()`；整个阶段超时调 `timeout()`。发出会引起黑屏过渡的操作后调 `transition()`。
 
@@ -399,6 +438,9 @@ class CaptureWatch:
         self.frame: np.ndarray | None = None
         self.diagnostic: Path | None = None
         self.loading = False
+        self.paused = 0.0
+        self._loading_at: float | None = None       # 上一次看到加载画面的时刻
+        self._said = 0.0
         self.reason = ""
         self.started = 0.0
         self.fade_until = 0.0
@@ -406,7 +448,17 @@ class CaptureWatch:
     def transition(self) -> None:
         self.fade_until = self._clock() + FADE_SECONDS
 
+    def _pause(self) -> None:
+        """又看到了加载画面：从上一次看到到现在，这段时间不算。"""
+        if self._loading_at is not None and self.paused < LONGEST_LOADING:
+            self.paused += self.started - self._loading_at
+        if self.paused - self._said >= SAY_LOADING:
+            self._said = self.paused
+            self._log(f"  [读条] 游戏还在加载，已经 {self.paused:.0f} 秒了，接着等" if self.paused < LONGEST_LOADING
+                      else f"  [读条] 加载了 {self.paused:.0f} 秒还没好，可能卡死了，不再多等")
+
     def read(self) -> np.ndarray | None:
+        before, self._loading_at = self._loading_at, None
         self.frame = None
         self.loading = False
         if self.enabled:
@@ -437,6 +489,10 @@ class CaptureWatch:
             return None
         self.reason = "场景未识别"
         loader = loading_screen(frame)
+        if loader:
+            self._loading_at = before
+            self._pause()
+            self._loading_at = self.started
         still = self.sample is not None and np.array_equal(self.sample, sample)
         if not still:
             self.still_since = self.started

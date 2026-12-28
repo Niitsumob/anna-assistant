@@ -588,7 +588,7 @@ class GroupRunner:
         for name, slot in sorted(self.bar.slots.items(), key=lambda item: (item[1][0] != "top", item[1][1])):
             lit, total = self.bar.lit.get(slot, (0, 0))
             key = self.layout.key(slot[1], slot[0] == "top")
-            if name not in COMMON and slot not in used and key and key not in steps and total >= IDLE_READS and lit >= IDLE_LIT * total:
+            if name not in COMMON and slot not in used and key and key not in steps and key not in keys and total >= IDLE_READS and lit >= IDLE_LIT * total:
                 keys.append(key)
         return keys
 
@@ -650,6 +650,10 @@ class GroupRunner:
             self._held = None
         if self.wall:
             self.wall.pause()
+
+    def leaning(self) -> str | None:
+        """现在按着上还是下，没按是 None。"""
+        return self._lean
 
     def running(self) -> str | None:
         """现在按着的方向键，没按是 None。"""

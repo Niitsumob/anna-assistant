@@ -57,7 +57,7 @@ def _say(text: str) -> None:
 def info(home: Home, _arguments) -> dict:
     return {
         "version": version.VERSION, "commit": version.commit(), "home": str(home.root),
-        "tasks": {name: {"name": launch.LABELS[name][0], "note": launch.LABELS[name][1], "options": settings.options(name)} for name in settings.TASKS},
+        "tasks": {name: {"name": launch.LABELS[name][0], "note": launch.LABELS[name][1], "options": settings.options(name)} for name in settings.RUNNABLE},
         "dungeons": {key: entry.name for key, entry in DUNGEONS.items()},
         "roles": {role: home.role(role).is_file() for role in CLASS_BY_NAME},
         "abort_hotkey": settings.load(home)["hotkey"],
@@ -137,7 +137,9 @@ def change_settings(home: Home, arguments) -> dict:
         options = {}
         for name, before in chosen["options"].items():
             values = asked.get(name) or {}
-            options[name] = {**before, **values, "potions": {**before["potions"], **change.get("potions", {}), **values.get("potions", {})}}
+            options[name] = {**before, **values}
+            if "potions" in before:
+                options[name]["potions"] = {**before["potions"], **change.get("potions", {}), **values.get("potions", {})}
         merged = {**chosen, **{name: value for name, value in change.items() if name not in ("filter", "keys", "options", "potions")}, "options": options}
         settings.save(home, merged)
     layout = settings.load_layout(home, notes.append)
@@ -358,7 +360,7 @@ def parser() -> argparse.ArgumentParser:
     command = add("settings", change_settings, "看设置，或者用 --set 改一部分")
     command.add_argument("--set", type=json.loads, metavar="JSON")
     command = add("run", run, "跑一个任务，跑完才返回")
-    command.add_argument("task", choices=settings.TASKS)
+    command.add_argument("task", choices=settings.RUNNABLE)
     command.add_argument("--option", type=_option, action="append", default=[], metavar="名字=值", help="这一次用的选项，不写进设置。可以写好几个")
     command.add_argument("--train", default="", metavar="角色", help="训练场实测这个角色")
     command.add_argument("--resume", action="store_true", help="接着上次没做完的轮换")

@@ -81,6 +81,17 @@ class Nodes(unittest.TestCase):
         nodes = G.find_nodes(F.gate_canvas(((600, 330, "red"), (100, 350, "blue"), (300, 250, "green"), (50, 500, "purple"))))
         self.assertEqual([node.color for node in nodes], ["green", "blue", "red", "purple"])
 
+    def test_something_off_the_grid(self):
+        """不在格子上的不是节点：有位玩家的歌姬每一批都在 (144,424) 多认出一个蓝的（2026-12-26 反馈包）。选中时中心动几个像素没关系。"""
+        frame = F.gate_canvas((*F.FIVE_NODES, (144, 424, "blue", (44, 50))))
+        nodes = G.find_nodes(frame)
+        self.assertEqual([(node.x, node.y) for node in nodes], [node[:2] for node in F.FIVE_NODES])
+        self.assertFalse(any(node.selected for node in nodes))                  # 它再大也不算选中的
+        shifted = [(x + 5, y - 5, *rest) for x, y, *rest in F.FIVE_NODES]
+        self.assertEqual(len(G.find_nodes(F.gate_canvas(shifted))), 5)
+        moved = [(x + 40, y + 40, *rest) for x, y, *rest in F.FIVE_NODES]       # 整张地图挪了：一个都不筛
+        self.assertEqual(len(G.find_nodes(F.gate_canvas(moved))), 5)
+
     def test_other_shades_of_each_band(self):
         frame = F.gate_canvas(((100, 200, 172), (200, 200, 30), (300, 200, 75), (400, 200, 90), (500, 200, 160)))
         self.assertEqual([node.color for node in G.find_nodes(frame)], ["red", "yellow", "green", "blue", "purple"])

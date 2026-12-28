@@ -273,6 +273,45 @@ class Middle:
         return Spot(round(640 + ((left + right) / 2 - 640) / z), min(LOWEST, round(self.floor)), 0.0)
 
 
+#: 他喊话的时候，立绘占着左半边、橙色大字挡着火把，只有右半边的后墙一直看得见：在哪一块里比（上、下、左、右）
+BACKDROP = 195, 330, 640, 1230
+#: 两张之间最多挪多少（像素）；上下留多少余地；多像才算
+BACKDROP_REACH, BACKDROP_SLACK, BACKDROP_SURE = 150, 24, 0.7
+#: 左半块、右半块各有多宽，挪的最多差多少（像素）；差得多就是镜头被技能拉走了，这以后多久都不信（秒）
+BACKDROP_HALF, BACKDROP_AGREE, BACKDROP_UPSET = 144, 8, 0.5
+
+
+class Backdrop:
+    """后墙在两张画面之间左右挪了多少像素：看不到火把时靠它知道人走了多远。
+
+    自己的一些技能、首领的技能带镜头效果，画面会拉近、切走，看着像挪了几百像素（用户 2026-12-28；十五次喊话的录像里有三次）：那时左右两半挪得不一样，人在走的时候两半是一样的。
+    人前后跑得多的时候也不太准，等看得到火把了再校正。
+    """
+
+    def __init__(self) -> None:
+        self.last: np.ndarray | None = None
+        self.upset = float("-inf")          # 上一次两半对不上的时刻
+
+    def look(self, frame: np.ndarray, t: float) -> float | None:
+        """比上一张往右挪了多少。头一张、看不准是 None。"""
+        top, bottom, left, right = BACKDROP
+        gray = cv2.GaussianBlur(cv2.cvtColor(frame[top:bottom, left:right, :3], cv2.COLOR_BGR2GRAY), (0, 0), 1.2)
+        now = cv2.resize(gray, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+        last, self.last = self.last, now
+        if last is None:
+            return None
+        reach, slack = BACKDROP_REACH // 2, BACKDROP_SLACK // 2
+        right, half = now.shape[1] - reach, BACKDROP_HALF // 2
+
+        def moved(one: int, other: int) -> tuple[float, float]:
+            _least, best, _at, (x, _y) = cv2.minMaxLoc(cv2.matchTemplate(now, last[slack:-slack, one:other], cv2.TM_CCOEFF_NORMED))
+            return best, 2.0 * (x - one)
+        (best, shift), (_, west), (_, east) = moved(reach, right), moved(reach, reach + half), moved(right - half, right)
+        if best < BACKDROP_SURE or max(abs(west - east), abs(shift - west), abs(shift - east)) > BACKDROP_AGREE:
+            self.upset = t
+        return None if t - self.upset < BACKDROP_UPSET else shift
+
+
 # ---------------------------------------------------------------- 血条和倒计时条
 
 #: 倒计时条左边那张狮面：图、找它的范围（左、上、右、下）、门槛

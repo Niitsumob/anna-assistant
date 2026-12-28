@@ -15,6 +15,9 @@
 
 银河的回响格是灰色的特殊技，亮度比不出联动和普通两种图标，另外用颜色判断。
 
+莫娅的特殊技能按住以后换成另一个图标，还是同一个技能（`TWINS`）：认出哪个图标，两个名字都指到那一格。以前先认出一个，
+另一个就一直说不在技能栏上，编在组里的长按从来没发出去过（2026-12-26 反馈包）。
+
 宠物技能：旧的预设里写的可能是别的宠物的名字。技能栏上认出宠物图标时，把「当前宠物」和所有
 宠物的名字都指到那一格，共用它的冷却。
 """
@@ -34,6 +37,8 @@ MIN_SCORE = 0.60
 HUD_MIN = 0.08
 #: 亮度不到可用时的这个比例算没好
 BRIGHT_RATIO = 0.70
+#: 同一个技能的几个图标：按住、放出去以后会换。莫娅的 V：平时是光束，按住一秒左右变成「警戒圆舞」（用户 2026-12-28，2026-12-28 反馈包）
+TWINS = (("GATEKEEPER_COMMON_ATTACK", "GATEKEEPER_COMMON"),)
 #: 找不到要的技能时，隔多久才重新认一遍整条技能栏
 RESCAN_AFTER = 2.0
 
@@ -156,6 +161,11 @@ class BarTracker:
                 continue
             self.slots[name] = slot
             self.base[slot] = max(1, values[slot[0]][slot[1]])
+        for twins in TWINS:
+            slot = next((self.slots[name] for name in twins if name in self.slots), None)
+            if slot is not None:
+                for name in twins:
+                    self.slots.setdefault(name, slot)
         if pets and CURRENT_PET not in self.slots:
             slot = pets[0][1]
             if any(self.slots.get(name) == slot for name in PETS):

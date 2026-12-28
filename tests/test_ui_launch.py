@@ -35,7 +35,7 @@ def chosen(*names, **options):
 
 class Launch(UiTest):
     def test_every_task_has_a_name(self):
-        self.assertEqual(set(L.LABELS), {"daily", "mail", "sign_in", "reward", "wavegate", "trio", "banquet", "single", "check"})
+        self.assertEqual(set(L.LABELS), {"rewards", "mail", "sign_in", "reward", "wavegate", "trio", "banquet", "single", "check"})
 
     def test_trial_is_written_outside(self):
         """实验版写在任务清单的名字上；命令行和日志里的名字不变。"""
@@ -93,9 +93,33 @@ class Launch(UiTest):
         picked = chosen("wavegate", "single", "mail", wavegate={"characters": 5, "skip": ["J"]})
         queue = {job.key: job for job in L.jobs(self.home, picked, "塞特")}
         picked["options"]["wavegate"]["characters"] = 9
-        self.assertEqual(json.loads(queue["wavegate"].argv[-1]), {"characters": 5, "per_role_limit": 0, "fight_seconds": 200, "training": False, "skip": ["J"], "potions": {"pna": False, "exp": False, "drop": False, "heal": False}})
+        self.assertEqual(json.loads(queue["wavegate"].argv[-1]), {"characters": 5, "per_role_limit": 0, "fight_seconds": 200, "training": False, "skip": ["J"], "potions": {"pna": False, "exp": False, "drop": False, "heal": False}, "rewards": False})
         self.assertEqual(json.loads(queue["single"].argv[-1])["runs"], 1)
         self.assertNotIn("--options", queue["mail"].argv)
+
+    def test_rewards_follow_the_dungeons(self):
+        """「每日、每周奖励」自己不跑，照选好的副本填进它们的选项；没开、移出清单、没选的副本都不领（用户 2026-12-28）。"""
+        def asked(picked):
+            return {job.key: json.loads(job.argv[-1])["rewards"] for job in L.jobs(self.home, picked, "塞特")}
+        three = ("wavegate", "trio", "banquet")
+        self.assertEqual(asked(chosen(*three)), dict.fromkeys(three, False))
+        self.assertEqual(asked(chosen("rewards", *three)), dict.fromkeys(three, True))
+        self.assertEqual(asked(chosen("rewards", *three, rewards={"trio": False})), {"wavegate": True, "trio": False, "banquet": True})
+        gone = chosen("rewards", *three)
+        gone["tasks"].remove("rewards")
+        self.assertEqual(asked(gone), dict.fromkeys(three, False))
+        only = chosen("rewards")
+        self.assertEqual(L.jobs(self.home, only, "塞特"), [])
+        self.assertIn("还要再打开一个副本", L.obstacle(self.home, only, [], WINDOW, True).text)
+        self.assertEqual(L.obstacle(self.home, chosen(), [], WINDOW, True).text, "还没有勾选任务")
+        picked = chosen("rewards", "wavegate")
+        self.assertTrue(L.used_settings(self.home, picked, L.jobs(self.home, picked, "塞特"))[0]["wavegate"]["rewards"])
+        plan = L.planned(chosen("rewards", *three), {"tasks": ["trio"]})                          # 定时里没选就不领
+        self.assertEqual(asked(plan), {"trio": False})
+        self.assertEqual(asked(L.planned(chosen(), {"tasks": ["trio", "rewards"]})), {"trio": True})
+        words = settings.options("rewards")
+        self.assertEqual(L.summary("rewards", words), "打完波动门、剪刀狐狸、巴力，每个角色领一次")
+        self.assertEqual(L.summary("rewards", dict.fromkeys(words, False)), "还没选副本，点开选一下")
 
     def test_retries(self):
         picked = {**chosen("wavegate", "mail", "check", "single"), "retries": 5}

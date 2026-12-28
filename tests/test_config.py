@@ -81,7 +81,7 @@ class Files(InFolder):
 
 class Settings(InFolder):
     def test_defaults(self):
-        expected = {"tasks": ["daily", "wavegate", "trio", "banquet"], "shown": ["trio", "banquet"], "checked": ["wavegate"], "plans": [], "hotkey": "F9", "window": None, "dark": None, "check_updates": True, "diagnose": False, "tips_off": [], "tips_version": 2, "retries": 3,
+        expected = {"tasks": ["rewards", "wavegate", "trio", "banquet"], "shown": ["trio", "banquet", "rewards"], "checked": ["wavegate"], "plans": [], "hotkey": "F9", "window": None, "dark": None, "check_updates": True, "diagnose": False, "tips_off": [], "tips_version": 2, "retries": 3,
                     "options": {**{name: {"characters": 2, "per_role_limit": 0, "fight_seconds": 200, "training": False, "skip": []} for name in ("wavegate", "trio")},
                                 "single": {"role": "", "runs": 1, "fight_seconds": 200, "fight_only": False, "stuck_debug": False}}}
         expected["options"]["trio"] = {**expected["options"]["trio"], "check_power": False, "min_power": 10000, "check_pna": False, "big_five": True, "ignore_counts": False}
@@ -89,6 +89,9 @@ class Settings(InFolder):
         del expected["options"]["trio"]["training"]         # 直接进去打就行，不用训练场
         for one in expected["options"].values():
             one["potions"] = {"pna": False, "exp": False, "drop": False, "heal": False}
+        for name in ("wavegate", "trio", "banquet"):
+            expected["options"][name]["rewards"] = False
+        expected["options"]["rewards"] = {"wavegate": True, "trio": True, "banquet": True}
         for raw in ({}, None, [], {"options": 3, "tasks": 3, "checked": 3, "hotkey": 3, "window": 3, "dark": 3}):
             result = settings.normalize(raw)
             self.assertEqual(result, {**expected, "checked": [] if raw and raw["checked"] == 3 else ["wavegate"]})
@@ -101,7 +104,7 @@ class Settings(InFolder):
         self.put(self.home.role("缇娜"), "{")
         self.put(self.home.settings, {"fetch_potions": True})
         chosen = settings.load(self.home)
-        self.assertEqual([one["potions"] for one in chosen["options"].values()], [{"pna": False, "exp": True, "drop": False, "heal": True}] * len(settings.OPTIONS))
+        self.assertEqual([one["potions"] for name, one in chosen["options"].items() if name != "rewards"], [{"pna": False, "exp": True, "drop": False, "heal": True}] * (len(settings.OPTIONS) - 1))
         chosen["options"]["banquet"]["potions"] = {"pna": True, "heal": 1, "没有": True}
         settings.save(self.home, chosen)
         chosen = settings.load(self.home)["options"]
@@ -134,34 +137,44 @@ class Settings(InFolder):
 
     def test_task_list(self):
         result = settings.normalize({"tasks": ["mail", "没有", "wavegate", "mail"], "checked": ["wavegate", "reward", "mail"]})
-        self.assertEqual((result["tasks"], result["checked"]), (["mail", "wavegate", "trio", "banquet"], ["wavegate", "mail"]))
-        self.assertEqual(settings.normalize({"tasks": [], "shown": ["trio", "banquet"]})["tasks"], [])      # 全移除了就是空的，不补回来
+        self.assertEqual((result["tasks"], result["checked"]), (["mail", "wavegate", "trio", "banquet", "rewards"], ["wavegate", "mail"]))
+        self.assertEqual(settings.normalize({"tasks": [], "shown": ["trio", "banquet", "rewards"]})["tasks"], [])      # 全移除了就是空的，不补回来
+
+    def test_everything_daily_became_the_rewards_card(self):
+        """以前的「全套日常」：清单里原地换成「每日、每周奖励」，勾着的照样勾着；定时里换成它原来做的那几样（用户 2026-12-28）。"""
+        result = settings.normalize({"tasks": ["mail", "daily", "wavegate"], "checked": ["daily"], "plans": [{"tasks": ["daily", "wavegate"], "time": "04:00"}]})
+        self.assertEqual((result["tasks"][:3], result["checked"]), (["mail", "rewards", "wavegate"], ["rewards"]))
+        self.assertEqual([plan["tasks"] for plan in result["plans"]], [["mail", "sign_in", "reward", "wavegate"]])
+        self.assertEqual(settings.options("rewards", {"trio": False, "banquet": "x"}), {"wavegate": True, "trio": False, "banquet": True})
+        self.assertNotIn("rewards", settings.RUNNABLE)
+        settings.turn_on(result, ["pna"])                       # 没有喝药选项的任务不管它
 
     def test_newer_task_is_shown_once(self):
         """新任务在老用户的清单里也默认显示、不勾；自己移走以后不再回来。"""
         old = settings.normalize({"tasks": ["wavegate", "check"], "checked": ["wavegate"]})
-        self.assertEqual((old["tasks"], old["checked"]), (["wavegate", "trio", "banquet", "check"], ["wavegate"]))
-        self.assertEqual(settings.normalize({"tasks": ["trio", "wavegate", "check"], "shown": ["trio"]})["tasks"], ["trio", "wavegate", "banquet", "check"])
+        self.assertEqual((old["tasks"], old["checked"]), (["wavegate", "trio", "banquet", "rewards", "check"], ["wavegate"]))
+        self.assertEqual(settings.normalize({"tasks": ["trio", "wavegate", "check"], "shown": ["trio"]})["tasks"], ["trio", "wavegate", "banquet", "rewards", "check"])
         old["tasks"].remove("trio")
         old["tasks"].remove("banquet")
+        old["tasks"].remove("rewards")
         settings.save(self.home, old)
         self.assertEqual(settings.load(self.home)["tasks"], ["wavegate", "check"])
         mine = settings.normalize({"tasks": ["trio", "wavegate"], "checked": ["trio"]})     # 已经自己加过的不动
-        self.assertEqual((mine["tasks"], mine["checked"]), (["trio", "wavegate", "banquet"], ["trio"]))
+        self.assertEqual((mine["tasks"], mine["checked"]), (["trio", "wavegate", "banquet", "rewards"], ["trio"]))
 
     def test_options(self):
         given = {"characters": 100, "per_role_limit": -1, "fight_seconds": "45", "training": 1, "skip": ["白", "没有", "塞特"]}
         self.assertEqual(settings.options("wavegate", given),
-                         {"characters": 99, "per_role_limit": 0, "fight_seconds": 45, "training": False, "skip": ["塞特", "白"], "potions": dict.fromkeys(settings.POTION_KINDS, False)})
+                         {"characters": 99, "per_role_limit": 0, "fight_seconds": 45, "training": False, "skip": ["塞特", "白"], "potions": dict.fromkeys(settings.POTION_KINDS, False), "rewards": False})
         self.assertEqual(settings.options("wavegate", {"characters": "x", "skip": "白", "training": True}),
-                         {"characters": 2, "per_role_limit": 0, "fight_seconds": 200, "training": True, "skip": [], "potions": dict.fromkeys(settings.POTION_KINDS, False)})
+                         {"characters": 2, "per_role_limit": 0, "fight_seconds": 200, "training": True, "skip": [], "potions": dict.fromkeys(settings.POTION_KINDS, False), "rewards": False})
         self.assertEqual(settings.options("single", {"role": "白", "runs": 0, "fight_seconds": 9999})["role"], "白")
         self.assertEqual(settings.options("single", {"role": "没有"})["role"], "")
         self.assertEqual(settings.options("mail", {"x": 1}), {})
 
     def test_one_of_a_few(self):
         """几个里选一个的：不认识的用默认。巴力以前的开关和挑角色的那几项丢掉，关掉过五大的还是不留。"""
-        default = {"team": "leader", "runs": 1, "fight_seconds": 900, "five_at": "clones", "potions": dict.fromkeys(settings.POTION_KINDS, False)}
+        default = {"team": "leader", "runs": 1, "fight_seconds": 900, "five_at": "clones", "potions": dict.fromkeys(settings.POTION_KINDS, False), "rewards": False}
         for given, kept in (({"team": "member", "five_at": "meteor"}, {"team": "member", "five_at": "meteor"}), ({"team": "谁", "five_at": ["off"]}, {}),
                             ({"team": None, "five_at": True}, {}), ({"big_five": True, "check_power": True, "characters": 5, "skip": ["白"]}, {}),
                             ({"big_five": False}, {"five_at": "off"}), ({"big_five": False, "five_at": "meteor"}, {"five_at": "meteor"})):
@@ -169,7 +182,7 @@ class Settings(InFolder):
 
     def test_ranges(self):
         """每个数字的下限和上限都能存，再多一点就被拉回来。"""
-        self.assertEqual(settings.TASKS, ("daily", "mail", "sign_in", "reward", "wavegate", "trio", "banquet", "single", "check"))
+        self.assertEqual(settings.TASKS, ("rewards", "mail", "sign_in", "reward", "wavegate", "trio", "banquet", "single", "check"))
         for task, name, low, high in (("wavegate", "characters", 1, 99), ("wavegate", "per_role_limit", 0, 99), ("wavegate", "fight_seconds", 30, 900),
                                       ("single", "runs", 1, 99), ("single", "fight_seconds", 30, 900)):
             for value, kept in ((low, low), (low - 1, low), (high, high), (high + 1, high)):
@@ -186,10 +199,10 @@ class Settings(InFolder):
 
     def test_round_trip(self):
         settings.save(self.home, {"tasks": ["check"], "多余": 1})
-        self.assertEqual(settings.load(self.home)["tasks"], ["check", "trio", "banquet"])
+        self.assertEqual(settings.load(self.home)["tasks"], ["check", "trio", "banquet", "rewards"])
         self.assertNotIn("多余", files.read(self.home.settings))
         self.put(self.home.settings, "{")
-        self.assertEqual(settings.load(self.home, self.notes.append)["tasks"], ["daily", "wavegate", "trio", "banquet"])
+        self.assertEqual(settings.load(self.home, self.notes.append)["tasks"], ["rewards", "wavegate", "trio", "banquet"])
         self.assertEqual(len(self.notes), 1)
 
     def test_filter(self):
@@ -416,7 +429,7 @@ class Legacy(InFolder):
         self.assertEqual(skills.for_task(self.home, "白")["甲"], {"steps": [{"key": "A"}]})
         self.assertEqual((settings.load_layout(self.home).bottom[0], settings.load_filter(self.home)["max_refresh"]), ("", 4))
         found = settings.load(self.home)
-        self.assertEqual((found["hotkey"], found["options"]["wavegate"]), ("F8", {"characters": 5, "per_role_limit": 0, "fight_seconds": 200, "training": True, "skip": ["白"], "potions": dict.fromkeys(settings.POTION_KINDS, False)}))
+        self.assertEqual((found["hotkey"], found["options"]["wavegate"]), ("F8", {"characters": 5, "per_role_limit": 0, "fight_seconds": 200, "training": True, "skip": ["白"], "potions": dict.fromkeys(settings.POTION_KINDS, False), "rewards": False}))
         self.assertEqual((found["options"]["single"]["role"], found["options"]["single"]["fight_only"]), ("白", True))
         self.assertEqual({path: path.read_bytes() for path in place.rglob("*.json")}, before)
 
@@ -436,9 +449,10 @@ class Legacy(InFolder):
             "farm_single": {"character": "白", "runs": 4, "fight_seconds": 160, "test": True, "stuck_debug": True}}})
         legacy.bring(place, self.home)
         self.assertEqual(settings.load(self.home)["options"], {
-            "wavegate": {"characters": 5, "per_role_limit": 2, "fight_seconds": 150, "training": True, "skip": ["白"], "potions": dict.fromkeys(settings.POTION_KINDS, False)},
+            "wavegate": {"characters": 5, "per_role_limit": 2, "fight_seconds": 150, "training": True, "skip": ["白"], "potions": dict.fromkeys(settings.POTION_KINDS, False), "rewards": False},
             "trio": settings.options("trio"),
             "banquet": settings.options("banquet"),
+            "rewards": {"wavegate": True, "trio": True, "banquet": True},
             "single": {"role": "白", "runs": 4, "fight_seconds": 160, "fight_only": True, "stuck_debug": True, "potions": dict.fromkeys(settings.POTION_KINDS, False)}})
 
     def test_sideways_steps_lose_the_direction(self):
