@@ -114,7 +114,7 @@ class DungeonChips(QWidget):
         row.setSpacing(6)
         self.chips: dict[str, QPushButton] = {}
         for key, entry in DUNGEONS.items():
-            chip = self.chips[key] = Button(entry.name, checkable=True, tip=f"每个角色打完{entry.name}，换人之前领一次")
+            chip = self.chips[key] = Button(entry.name, checkable=True, tip=f"打完{entry.name}后领取")
             chip.setAccessibleName(f"打完{entry.name}领奖励")
             chip.setChecked(on[key])
             chip.clicked.connect(lambda: self.changed.emit({name: one.isChecked() for name, one in self.chips.items()}))
@@ -159,7 +159,8 @@ class TaskRow(QFrame):
         column.setSpacing(10)
         self._from: int | None = None   # 按下的地方；拖起来以后是 None
         self._dragging = False
-        self.movable = True
+        self.pinned = name == settings.PINNED       # 固定在最上面，不能拖
+        self.movable = not self.pinned
         head = QHBoxLayout()
         head.setSpacing(8)
         self.grip = QLabel()
@@ -167,6 +168,7 @@ class TaskRow(QFrame):
         self.grip.setToolTip("按住上下拖，换任务的先后次序")
         self.grip.setCursor(Qt.CursorShape.SizeVerCursor)
         head.addWidget(self.grip)
+        self.grip.setVisible(self.movable)
         self.switch = Switch(on, tip=f"做不做「{launch.LABELS[name][0]}」")
         self.switch.toggled.connect(lambda value: self.checked.emit(name, value))
         head.addWidget(self.switch)
@@ -221,8 +223,8 @@ class TaskRow(QFrame):
         self.setStyleSheet(f"#card {{ border: 2px solid {theme.current().accent}; }}" if on else "")
 
     def set_movable(self, on: bool) -> None:
-        self.movable = on
-        self.grip.setVisible(on)
+        self.movable = on and not self.pinned
+        self.grip.setVisible(self.movable)
 
     def theme_changed(self) -> None:
         self.grip.setPixmap(icons.pixmap("grip", 16, theme.current().muted))
@@ -308,7 +310,7 @@ class TaskRow(QFrame):
         if self.name == "rewards":
             chips = DungeonChips(self.options)
             chips.changed.connect(self._set_all)
-            column.addWidget(Field("打完就领", chips, "亮着的副本，每个角色打完、换人之前，在城镇里把每日任务和每周任务能领的都领掉。副本自己还要在清单里打开"))
+            column.addWidget(Field("触发副本", chips, "角色打完所选副本后，自动领取每日、每周任务奖励"))
         elif self.name == "banquet":
             column.addWidget(Field("你是", self._choice("team", [("leader", "队长 / 单刷"), ("member", "队员")]),
                                    "队长或一个人打：自己走进图路径。队员：等队长开，弹出确认框就自己点准备。先在游戏里组好队，每队只能有一个队长"))
@@ -606,7 +608,7 @@ class RunPage(QWidget):
         column.setSpacing(10)
         head = QHBoxLayout()
         head.addWidget(label("任务", 18, bold=True))
-        head.addWidget(label("从上到下依次做，拖动可以换次序", 12, tone="muted"), 1)
+        head.addWidget(label("从上到下依次执行，可拖动排序", 12, tone="muted"), 1)
         self._add = Button("添加", self._show_add, kind="quiet", picture="plus")
         head.addWidget(self._add)
         column.addLayout(head)
@@ -667,12 +669,16 @@ class RunPage(QWidget):
         self._list.body.insertWidget(to, self.rows[name])
         self._list.body.activate()
 
+    def _first(self) -> int:
+        """能排队的任务从第几个开始：固定在最上面的那张不算。"""
+        return int(self.settings["tasks"][:1] == [settings.PINNED])
+
     def _drag(self, name: str, at: int) -> None:
         """拖到了屏幕上的这一行：越过相邻那张的中线就换过去。"""
         inner = self._list.widget()
         y = inner.mapFromGlobal(QPoint(0, at)).y()
         tasks = self.settings["tasks"]
-        while (index := tasks.index(name)) > 0 and y < self.rows[tasks[index - 1]].geometry().center().y():
+        while (index := tasks.index(name)) > self._first() and y < self.rows[tasks[index - 1]].geometry().center().y():
             self._place(name, index - 1)
         while (index := tasks.index(name)) < len(tasks) - 1 and y > self.rows[tasks[index + 1]].geometry().center().y():
             self._place(name, index + 1)
@@ -680,12 +686,12 @@ class RunPage(QWidget):
 
     def _nudge(self, name: str, step: int) -> None:
         to = self.settings["tasks"].index(name) + step
-        if 0 <= to < len(self.settings["tasks"]):
+        if self._first() <= to < len(self.settings["tasks"]):
             self._place(name, to)
             self.changed.emit()
 
     def add(self, name: str) -> None:
-        self.settings["tasks"].append(name)
+        self.settings["tasks"].insert(0 if name == settings.PINNED else len(self.settings["tasks"]), name)
         self.settings["checked"].append(name)
         self.rebuild()
         self.changed.emit()

@@ -137,13 +137,13 @@ class Settings(InFolder):
 
     def test_task_list(self):
         result = settings.normalize({"tasks": ["mail", "没有", "wavegate", "mail"], "checked": ["wavegate", "reward", "mail"]})
-        self.assertEqual((result["tasks"], result["checked"]), (["mail", "wavegate", "trio", "banquet", "rewards"], ["wavegate", "mail"]))
+        self.assertEqual((result["tasks"], result["checked"]), (["rewards", "mail", "wavegate", "trio", "banquet"], ["wavegate", "mail"]))
         self.assertEqual(settings.normalize({"tasks": [], "shown": ["trio", "banquet", "rewards"]})["tasks"], [])      # 全移除了就是空的，不补回来
 
     def test_everything_daily_became_the_rewards_card(self):
-        """以前的「全套日常」：清单里原地换成「每日、每周奖励」，勾着的照样勾着；定时里换成它原来做的那几样（用户 2026-12-28）。"""
+        """以前的「全套日常」：清单里换成「日常奖励领取」，固定在最上面，勾着的照样勾着；定时里换成它原来做的那几样（用户 2026-12-28）。"""
         result = settings.normalize({"tasks": ["mail", "daily", "wavegate"], "checked": ["daily"], "plans": [{"tasks": ["daily", "wavegate"], "time": "04:00"}]})
-        self.assertEqual((result["tasks"][:3], result["checked"]), (["mail", "rewards", "wavegate"], ["rewards"]))
+        self.assertEqual((result["tasks"][:3], result["checked"]), (["rewards", "mail", "wavegate"], ["rewards"]))
         self.assertEqual([plan["tasks"] for plan in result["plans"]], [["mail", "sign_in", "reward", "wavegate"]])
         self.assertEqual(settings.options("rewards", {"trio": False, "banquet": "x"}), {"wavegate": True, "trio": False, "banquet": True})
         self.assertNotIn("rewards", settings.RUNNABLE)
@@ -152,15 +152,15 @@ class Settings(InFolder):
     def test_newer_task_is_shown_once(self):
         """新任务在老用户的清单里也默认显示、不勾；自己移走以后不再回来。"""
         old = settings.normalize({"tasks": ["wavegate", "check"], "checked": ["wavegate"]})
-        self.assertEqual((old["tasks"], old["checked"]), (["wavegate", "trio", "banquet", "rewards", "check"], ["wavegate"]))
-        self.assertEqual(settings.normalize({"tasks": ["trio", "wavegate", "check"], "shown": ["trio"]})["tasks"], ["trio", "wavegate", "banquet", "rewards", "check"])
+        self.assertEqual((old["tasks"], old["checked"]), (["rewards", "wavegate", "trio", "banquet", "check"], ["wavegate"]))
+        self.assertEqual(settings.normalize({"tasks": ["trio", "wavegate", "check"], "shown": ["trio"]})["tasks"], ["rewards", "trio", "wavegate", "banquet", "check"])
         old["tasks"].remove("trio")
         old["tasks"].remove("banquet")
         old["tasks"].remove("rewards")
         settings.save(self.home, old)
         self.assertEqual(settings.load(self.home)["tasks"], ["wavegate", "check"])
         mine = settings.normalize({"tasks": ["trio", "wavegate"], "checked": ["trio"]})     # 已经自己加过的不动
-        self.assertEqual((mine["tasks"], mine["checked"]), (["trio", "wavegate", "banquet", "rewards"], ["trio"]))
+        self.assertEqual((mine["tasks"], mine["checked"]), (["rewards", "trio", "wavegate", "banquet"], ["trio"]))
 
     def test_options(self):
         given = {"characters": 100, "per_role_limit": -1, "fight_seconds": "45", "training": 1, "skip": ["白", "没有", "塞特"]}
@@ -199,7 +199,7 @@ class Settings(InFolder):
 
     def test_round_trip(self):
         settings.save(self.home, {"tasks": ["check"], "多余": 1})
-        self.assertEqual(settings.load(self.home)["tasks"], ["check", "trio", "banquet", "rewards"])
+        self.assertEqual(settings.load(self.home)["tasks"], ["rewards", "check", "trio", "banquet"])
         self.assertNotIn("多余", files.read(self.home.settings))
         self.put(self.home.settings, "{")
         self.assertEqual(settings.load(self.home, self.notes.append)["tasks"], ["rewards", "wavegate", "trio", "banquet"])

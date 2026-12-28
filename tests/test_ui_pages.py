@@ -78,7 +78,7 @@ class RunPageTest(UiTest):
         self.assertEqual([(chip.text(), chip.isChecked()) for chip in chips.chips.values()], [("波动门", True), ("剪刀狐狸", True), ("巴力", True)])
         chips.chips["trio"].click()
         self.assertEqual(self.settings["options"]["rewards"], {"wavegate": True, "trio": False, "banquet": True})
-        self.assertEqual(row._summary.text(), "打完波动门、巴力，每个角色领一次")
+        self.assertEqual(row._summary.text(), "随副本领取：波动门、巴力")
         self.assertIsNone(self.page._tip)
 
     def test_task_list(self):
@@ -294,9 +294,18 @@ class RunPageTest(UiTest):
         self.assertEqual(self.order(), ["rewards", "wavegate", "trio"])       # 手抖一下不算拖
         self.mouse(row, move, centre("wavegate") - 6)
         self.assertEqual((self.order(), self.changes), (["rewards", "trio", "wavegate"], []))
-        self.mouse(row, move, centre("rewards") - 6)
+        self.mouse(row, move, centre("rewards") - 6)                        # 最上面那张固定着，越不过去
         self.mouse(row, release, centre("rewards"))
-        self.assertEqual((self.order(), self.settings["tasks"], len(self.changes)), (["trio", "rewards", "wavegate"], ["trio", "rewards", "wavegate"], 1))
+        self.assertEqual((self.order(), self.settings["tasks"], len(self.changes)), (["rewards", "trio", "wavegate"], ["rewards", "trio", "wavegate"], 1))
+        top = page.rows["rewards"]                                          # 它自己也拖不动，跑完一轮还是
+        page.show_running()
+        page.show_idle() if hasattr(page, "show_idle") else top.set_movable(True)
+        self.mouse(top, press, centre("rewards"))
+        self.mouse(top, move, centre("wavegate") + 6)
+        self.mouse(top, release, centre("wavegate"))
+        self.assertEqual((self.order()[0], top.movable, top.grip.isVisible()), ("rewards", False, False))
+        for each in page.rows.values():
+            each.set_movable(True)
         self.assertIs(page.rows["trio"], row)                               # 没有重画，展开着的选项还在
         self.mouse(row, press, centre("trio"))
         self.mouse(row, move, centre("wavegate") + 6)
@@ -310,7 +319,7 @@ class RunPageTest(UiTest):
         page.show_running()
         self.mouse(row, press, centre("trio"))
         self.mouse(row, move, centre("wavegate") + 6)
-        self.assertEqual(self.order()[0], "trio")                           # 正在做的时候不能换
+        self.assertEqual(self.order()[1], "trio")                           # 正在做的时候不能换
 
     def test_one_gate_for_each_real_run(self):
         """没挑到门的不画：以前每个角色都先有一个空框，像是漏打了。进门时就有颜色，通关了填实。"""

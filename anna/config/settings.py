@@ -15,9 +15,11 @@ from anna.wavegate import config as filters
 
 #: 任务的名字，按默认的执行次序
 TASKS = ("rewards", "mail", "sign_in", "reward", *DUNGEONS, "single", "check")
-#: 自己能跑的。「每日、每周奖励」是跟着副本一起做的，不单独跑（用户 2026-12-28）
+#: 自己能跑的。「日常奖励领取」是跟着副本一起做的，不单独跑（用户 2026-12-28）
+#: 它不排队，固定在清单最上面
+PINNED = "rewards"
 RUNNABLE = tuple(name for name in TASKS if name != "rewards")
-#: 以前的「全套日常」：清单里换成「每日、每周奖励」，定时里换成它原来做的那几样
+#: 以前的「全套日常」：清单里换成「日常奖励领取」，定时里换成它原来做的那几样
 OLD_DAILY = "daily"
 #: 能定时做的。自检是给人看结果的，定时做没有意义
 PLANNABLE = tuple(name for name in TASKS if name != "check")
@@ -99,6 +101,8 @@ def normalize(raw) -> dict:
         if name not in shown and name not in tasks:
             before = [tasks.index(one) for one in ("wavegate", *NEWER[:NEWER.index(name)]) if one in tasks]
             tasks.insert(max(before) + 1 if before else len(tasks), name)
+    if PINNED in tasks:
+        tasks = [PINNED, *(name for name in tasks if name != PINNED)]
     again = () if raw.get("tips_version") == TIPS_VERSION else TIPS_AGAIN
     window = raw.get("window")
     whole = isinstance(window, list) and len(window) == 4 and all(type(number) is int for number in window)

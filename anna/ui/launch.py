@@ -18,10 +18,10 @@ from anna.vision.roles import CLASS_BY_NAME
 TRIAL = "。实验版：还没在真的游戏里跑熟，请看着它跑。先在「设置」打开「诊断记录」，停下或打得不对时把反馈包发过来"
 #: 任务 → (名字, 一句话说明)
 LABELS = {
-    "rewards": ("每日、每周奖励", "每个角色打完副本、换人之前，顺手把每日任务和每周任务的奖励领了"),
+    "rewards": ("日常奖励领取", "角色打完所选副本后，自动领取每日、每周任务奖励"),
     "mail": ("邮件领取", "打开邮件，把附件全部领掉，绝不点删除"),
     "sign_in": ("每日签到", "打开活动面板里的签到页"),
-    "reward": ("单独领一次任务奖励", "现在这个角色的每日任务、每周任务奖励，领一次就完"),
+    "reward": ("任务奖励", "领取当前角色的每日、每周任务奖励"),
     **{key: (entry.name + "（实验版）" * entry.trial, entry.note + TRIAL * entry.trial) for key, entry in DUNGEONS.items()},
     "single": ("波动门 · 单角色调试", "只用现在这个角色，不挑门；也可以只测战斗循环"),
     "check": ("环境自检", "看窗口、权限、截图、界面识别是不是都正常，不动游戏"),
@@ -50,7 +50,7 @@ def summary(name: str, options: dict) -> str:
 def _summary(name: str, options: dict) -> str:
     if name == "rewards":
         chosen = "、".join(entry.name for key, entry in DUNGEONS.items() if options[key])
-        return f"打完{chosen}，每个角色领一次" if chosen else "还没选副本，点开选一下"
+        return f"随副本领取：{chosen}" if chosen else "未选择副本"
     if name == "banquet":
         member = options["team"] == "member"
         runs = f"打 {options['runs']} 趟" if options["runs"] else "一直打" if member else "打到门票用完"
@@ -155,7 +155,7 @@ class Obstacle:
 def obstacle(home: Home, chosen: dict, queue: list[Job], window: GameWindow | None, admin: bool) -> Obstacle | None:
     """现在能不能开始。可以返回 None。"""
     if not queue:
-        return Obstacle(f"「{LABELS['rewards'][0]}」是打完副本以后顺手领的，还要再打开一个副本" if "rewards" in chosen["checked"] else "还没有勾选任务")
+        return Obstacle(f"「{LABELS['rewards'][0]}」随副本执行，请再打开一个副本" if "rewards" in chosen["checked"] else "还没有勾选任务")
     names = {job.key for job in queue}
     if names == {"check"}:
         return None                     # 自检就是用来查这些的，什么情况都能跑
