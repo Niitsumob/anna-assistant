@@ -13,13 +13,14 @@ import marshal
 import os
 import re
 import secrets
+import socket
 import ssl
 import sys
 import time
 import zlib
 from ctypes import wintypes
 from pathlib import Path
-from urllib import error, request
+from urllib import error, parse, request
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature, InvalidTag
@@ -72,6 +73,10 @@ class Offline(Refused):
     """没能完成验证，但不是被拒绝：断网、服务器出问题、网络被劫持。过一会儿可能就好了。"""
 
     code = None
+
+
+class Unreachable(Offline):
+    """根本没连上服务器。值得用 `netcheck` 查一查是哪里不通。"""
 
 
 class NotActivated(Refused):
@@ -134,34 +139,154 @@ class _Straight(request.HTTPRedirectHandler):
         return None
 
 
+class Impostor(ssl.SSLError):
+    """连上了，但是对方拿出来的证书不是我们的。`maker` 是证书上写的签发者，杀毒软件、抓包工具一般写自己的名字。"""
+
+    maker = ""
+
+
+def _maker(certificate: x509.Certificate) -> str:
+    for kind in (x509.NameOID.ORGANIZATION_NAME, x509.NameOID.COMMON_NAME):
+        for found in certificate.issuer.get_attributes_for_oid(kind):
+            if text := " ".join(str(found.value).split())[:40]:
+                return text
+    return ""
+
+
 class _Pinned(http.client.HTTPSConnection):
     """连上以后先看是不是我们的服务器，不是就断开，这时请求还没有发。"""
 
     def connect(self) -> None:
         super().connect()
-        found = x509.load_der_x509_certificate(self.sock.getpeercert(binary_form=True)).public_key()
+        found_in = x509.load_der_x509_certificate(self.sock.getpeercert(binary_form=True))
+        found = found_in.public_key()
         if hashlib.sha256(found.public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)).hexdigest() not in PINS:
             self.close()
-            raise ssl.SSLError("连到的不是官方的激活服务器")
+            problem = Impostor("连到的不是官方的激活服务器")
+            problem.maker = _maker(found_in)
+            raise problem
+
+
+def _context() -> ssl.SSLContext:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE         # 不看机构，由 `_Pinned` 核对指纹
+    return context
 
 
 class _PinnedHandler(request.HTTPSHandler):
     def https_open(self, req):
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        context.check_hostname, context.verify_mode = False, ssl.CERT_NONE         # 不看机构，由 `_Pinned` 核对指纹
-        return self.do_open(_Pinned, req, context=context)
+        return self.do_open(_Pinned, req, context=_context())
+
+
+def knock(host: str, port: int, timeout: float) -> int:
+    """不经过代理，直接连服务器、核对证书、问一句。返回回应的状态码。什么内容都不带。"""
+    link = _Pinned(host, port, timeout=timeout, context=_context())
+    try:
+        link.request("GET", "/")
+        return link.getresponse().status
+    finally:
+        link.close()
+
+
+def knock_as_usual(address: str, timeout: float) -> int:
+    """和平时一样连（有系统代理就经过它），问一句。返回回应的状态码。"""
+    try:
+        with request.build_opener(_Straight, _PinnedHandler()).open(address, timeout=timeout) as response:
+            return response.status
+    except error.HTTPError as problem:
+        problem.close()
+        return problem.code
+
+
+#: Windows 的错误号：没有网、到不了；被本机的防火墙拦住
+NO_NETWORK, BLOCKED = (10050, 10051, 10065), 10013
+
+
+def proxy(address: str) -> str:
+    """去这个地址要经过的系统代理（主机:端口），不走代理是空的。账号密码不带出来。"""
+    try:
+        parts = parse.urlsplit(address)
+        used = "" if request.proxy_bypass(parts.hostname or "") else request.getproxies().get(parts.scheme, "")
+        found = parse.urlsplit(used if "://" in used else f"//{used}")
+        return f"{found.hostname}:{found.port}" if found.hostname and found.port else found.hostname or ""
+    except (OSError, ValueError):
+        return ""
+
+
+def why(problem: BaseException, port: int) -> str:
+    """不看代理的话，连不上是什么原因、该怎么办，写给用户看。"""
+    cause = _cause(problem)
+    number = getattr(cause, "winerror", None) or getattr(cause, "errno", None)
+    if isinstance(cause, socket.gaierror):
+        return "找不到服务器的地址。看看电脑能不能上网；能上网的话，换成手机热点试试"
+    if number in NO_NETWORK:
+        return "电脑现在没有联网。连上网再试"
+    if number == BLOCKED or isinstance(cause, PermissionError):
+        return "被防火墙或者杀毒软件拦住了。把安娜小助手加进它们的信任名单"
+    if isinstance(cause, ssl.SSLError) and not isinstance(cause, ssl.SSLEOFError):
+        return "加密连接被别的软件换掉了。关掉加速器、VPN，还有杀毒软件里检查加密网页的功能"
+    if isinstance(cause, TimeoutError):
+        return f"服务器一直没有回应，多半是现在的网络不让连 {port} 端口。换成手机热点试试"
+    if isinstance(cause, ConnectionRefusedError):
+        return "服务器没有接，可能正在重启。过几分钟再试，一直这样就换成手机热点试试"
+    if isinstance(cause, (ConnectionError, http.client.HTTPException, ssl.SSLEOFError)):
+        return "连接中途被断开了，多半是杀毒软件、加速器或者现在的网络拦的。关掉它们，或者换成手机热点试试"
+    return "请检查网络后再试"
+
+
+def _cause(problem: BaseException) -> BaseException:
+    return problem.reason if isinstance(problem, error.URLError) and isinstance(problem.reason, BaseException) else problem
+
+
+def mark(problem: BaseException) -> str:
+    """错误的代号，截图发来就能看出是哪一种。"""
+    cause = _cause(problem)
+    return str(getattr(cause, "winerror", None) or (cause.errno if isinstance(cause, socket.gaierror) else 0) or type(cause).__name__)
+
+
+def _why(address: str, problem: BaseException) -> str:
+    text = why(problem, parse.urlsplit(address).port or 443)
+    if used := proxy(address):
+        text += f"。电脑还设了代理（{used}），也可能和它有关，用不到就关掉"
+    return f"连不上激活服务器：{text}（{mark(problem)}）"
+
+
+#: 上次经过系统代理没连上，这次先直接连
+_direct = False
+
+
+def _open(address: str, body: bytes, timeout: float):
+    """有系统代理时，经过它连不上就绕过它直接连，反过来也一样。哪条路通就一直用哪条。"""
+    global _direct
+    ways = (_direct, not _direct) if proxy(address) else (False,)
+    for last, direct in zip((len(ways) == 1, True), ways):
+        sent = request.Request(address, body, {"Content-Type": "application/octet-stream"})       # 走过代理的会被改掉地址，不能接着用
+        opener = request.build_opener(_Straight, *([request.ProxyHandler({})] if direct else []), *([_PinnedHandler()] if PINS else []))
+        try:
+            answer = opener.open(sent, timeout=timeout)
+        except error.HTTPError:             # 已经连到服务器了
+            _direct = direct
+            raise
+        except error.URLError:              # 还没连上，请求没发出去，换一条路再发不会重复
+            if last:
+                raise
+        except (OSError, http.client.HTTPException):    # 请求可能已经到了，服务器不收第二遍，留到下一次再换
+            _direct = len(ways) > 1 and not direct
+            raise
+        else:
+            _direct = direct
+            return answer
 
 
 def _post(address: str, body: bytes, timeout: float = TIMEOUT) -> bytes:
-    sent = request.Request(address, body, {"Content-Type": "application/octet-stream"})
     try:
-        with request.build_opener(_Straight, *([_PinnedHandler()] if PINS else [])).open(sent, timeout=timeout) as response:
+        with _open(address, body, timeout) as response:
             raw = response.read(LIMIT + 1)
     except error.HTTPError as problem:
         problem.close()
         raise Offline(f"激活服务器暂时用不了（{problem.code}），请过一会儿再试") from problem
     except (OSError, http.client.HTTPException) as problem:
-        raise Offline("连不上激活服务器，请检查网络后再试") from problem
+        raise Unreachable(_why(address, problem)) from problem
     if not raw or len(raw) > LIMIT:
         raise Offline("收到的不是正常回应，网络可能需要登录网页")
     return raw

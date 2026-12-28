@@ -7,9 +7,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QLineEdit, QProgressBar, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QGridLayout, QHBoxLayout, QLineEdit, QProgressBar, QVBoxLayout, QWidget
 
-from anna import cloud, update
+from anna import cloud, netcheck, update
 from anna.config.files import program_folder
 from anna.ui.widgets import Button, Card, label, rule, set_tone
 from anna.version import VERSION
@@ -18,6 +18,8 @@ from anna.vision.templates import DATA
 #: 多久看一次后台做完没有（毫秒）
 LOOK = 50
 WIDTH = 420
+#: 检测结果的记号和颜色：正常、不通、只是提醒
+MARKS = {True: ("✓", "accent"), False: ("✕", "bad"), None: ("!", "warn")}
 
 
 def _step(number: int, text: str, *more: QWidget) -> QHBoxLayout:
@@ -33,6 +35,55 @@ def _step(number: int, text: str, *more: QWidget) -> QHBoxLayout:
     for widget in more:
         row.addWidget(widget)
     return row
+
+
+class Report(Card):
+    """连不上时一项一项查出来的结果。"""
+
+    def __init__(self) -> None:
+        super().__init__("连接检测", margin=16)
+        self.note = label("正在检测…", 12, tone="muted")
+        self.copy = Button("复制结果", self._copied)
+        self.copy.setAutoDefault(False)
+        self.head.addWidget(self.note)
+        self.head.addWidget(self.copy)
+        self.rows = QGridLayout()
+        self.rows.setHorizontalSpacing(10)
+        self.rows.setVerticalSpacing(6)
+        self.rows.setColumnStretch(2, 1)
+        self.body.addLayout(self.rows)
+        self.check: netcheck.Check | None = None
+        self._shown = 0
+
+    def begin(self) -> None:
+        while (item := self.rows.takeAt(0)) is not None:
+            item.widget().hide()
+            item.widget().deleteLater()
+        self._shown = 0
+        self.note.setVisible(True)
+        self.copy.setVisible(False)
+        self.copy.setText("复制结果")
+        self.check = netcheck.Check()
+
+    def update_rows(self) -> bool:
+        """把新查出来的几项加上去。返回有没有变。"""
+        fresh = self.check.items[self._shown:]
+        for item in fresh:
+            sign, tone = MARKS[item.good]
+            for column, widget in enumerate((label(sign, bold=True, tone=tone), label(item.name, tone="2"), label(item.text, wrap=True))):
+                widget.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+                self.rows.addWidget(widget, self._shown, column)
+                widget.show()                       # 不等下一轮事件：没显示的不算高度，窗口会矮一截
+            self._shown += 1
+        return bool(fresh)
+
+    def finish(self) -> None:
+        self.note.setVisible(False)
+        self.copy.setVisible(True)
+
+    def _copied(self) -> None:
+        QApplication.clipboard().setText(self.check.text())
+        self.copy.setText("已复制")
 
 
 class Activation(QDialog):
@@ -51,6 +102,9 @@ class Activation(QDialog):
         self.info = label(wrap=True, tone="2")
         self.info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.info)
+        self.report = Report()
+        self.report.setVisible(False)
+        layout.addWidget(self.report)
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
         layout.addWidget(self.bar)
@@ -69,6 +123,8 @@ class Activation(QDialog):
         self._at = (0, 0)               # 更新下载到哪了：(已下载, 总共)
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._look)
+        self._checking = QTimer(self)               # 检测的时候按钮照样能点，所以和上面那个分开
+        self._checking.timeout.connect(self._look_at_check)
         self.finished.connect(self._close)
         self._ask_for_code(False)
         self._begin()
@@ -124,6 +180,7 @@ class Activation(QDialog):
     def _fit(self) -> None:
         """窗口的高度跟着内容走。"""
         layout = self.layout()
+        self.report.layout().activate()
         layout.activate()
         # 没有会换行的字时 totalHeightForWidth 是 -1
         self.setFixedHeight(layout.totalHeightForWidth(WIDTH) if layout.hasHeightForWidth() else layout.totalSizeHint().height())
@@ -135,6 +192,8 @@ class Activation(QDialog):
 
     def _send(self, binding: bool, work, *arguments) -> None:
         self._binding = binding
+        self._checking.stop()
+        self.report.setVisible(False)
         self.again.setVisible(False)
         self.renew.setVisible(False)
         self.form.setEnabled(False)
@@ -210,6 +269,9 @@ class Activation(QDialog):
             self._say("")
             self._ask_for_code(True)
             self.qq.setFocus()
+        except cloud.Unreachable as problem:
+            self._failed(str(problem))
+            self._find_out()
         except cloud.Refused as problem:
             self._failed(str(problem))
         except Exception as problem:  # noqa: BLE001  后台线程里的错误要说出来，不能让窗口一直转
@@ -227,9 +289,27 @@ class Activation(QDialog):
         self.renew.setVisible(not self._binding)
         self._say(text, "bad")
 
+    # 连不上：先把原来的错误说出来，同时在后台查是哪里不通，查完换成查出来的结论
+    def _find_out(self) -> None:
+        self.report.begin()
+        self.report.setVisible(not self._binding)       # 填写的地方开着时窗口已经很高了，只说结论
+        self._fit()
+        self._checking.start(LOOK)
+
+    def _look_at_check(self) -> None:
+        found = self.report.check.found                 # 先看查完没有再看有几项，不会漏掉最后一项
+        changed = self.report.update_rows()
+        if found is not None:
+            self._checking.stop()
+            self.report.finish()
+            self._say(found.text, "accent" if found.fine else "bad")
+        elif changed:
+            self._fit()
+
     def _close(self, _result=0) -> None:
         self._closed = True
         self._timer.stop()
+        self._checking.stop()
         self._pool.shutdown(wait=False, cancel_futures=True)
 
 
