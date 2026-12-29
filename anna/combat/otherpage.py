@@ -43,8 +43,6 @@ class OtherPage:
         self.home: str | None = None
         #: 真用出来过的技能在另一栏的哪一格。一场里不会换位置，图标灰着认不准的时候照它找
         self.known: dict[str, tuple[str, tuple[str, int]]] = {}
-        #: 按了 Shift 等多久没翻过去就再按、最多按几次。平时不改，见 `potions.Potions.rush`
-        self.turning = TURN_SECONDS, skillpage.SHIFT_TRIES
         #: 翻栏、找图标的时候怎么等：平时是干等，巴力那边要接着走位
         self.idle = None
         self._watch_at = float("-inf")
@@ -105,8 +103,7 @@ class OtherPage:
         """上一次没能确认翻回来的话，接着翻。返回现在是不是在原来那一栏。"""
         return self.lost is None or self._back(self.lost)
 
-    def _turn(self, before: skillpage.Look) -> bool:
-        seconds, tries = self.turning
+    def _turn(self, before: skillpage.Look, seconds: float, tries: int) -> bool:
         for _ in range(tries):
             self.runner.kb.tap("SHIFT")
             pressed = self.runner.clock()
@@ -119,8 +116,11 @@ class OtherPage:
         return False
 
     @contextmanager
-    def visit(self):
-        """`with other.visit() as there:`，`there` 是真的翻过去了没有。出来时已经翻回来了。"""
+    def visit(self, turning: tuple[float, int] = (TURN_SECONDS, skillpage.SHIFT_TRIES)):
+        """`with other.visit() as there:`，`there` 是真的翻过去了没有。出来时已经翻回来了。
+
+        `turning` 是按了 Shift 等多久没翻过去就再按、最多按几次。
+        """
         frame = None if self.busy or not self.recover() else self._clear_frame()
         if frame is None:
             if not self.busy:
@@ -130,7 +130,7 @@ class OtherPage:
         before = skillpage.Look(frame, skillbar.page(frame) or self.home, frozenset())
         self.busy = True
         try:
-            yield self._turn(before)
+            yield self._turn(before, *turning)
         finally:
             self.busy = False
             self._back(before)

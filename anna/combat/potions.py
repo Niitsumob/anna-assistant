@@ -9,6 +9,8 @@
 - 图标暗下来才算喝到了；按了没反应的隔一会儿再试，越试隔得越久。只管一场的那几种试过几次就算了。
 - 这一栏上没有的，借用另一栏（`otherpage`）。翻一次要停手将近一秒，所以要稳稳确认这一栏没有才去，去一次把缺的一起找了；
   两次都没找到的，这一场不再找。
+- 管一场的那几种，开打之前就先喝了（`early`，用户 2026-12-29：所有药、所有副本）。以前要在这一栏上连着 2.5 秒没认出来、又等一轮技能放完才翻过去，
+  密室的首领六秒就死，录像里五把只有一把喝到了 PNA 药。
 - 喝完一个，别的药会有一小会儿喝不了（用户 2026-12-24）。以前第二个灰着就当它在冷却，或者把灰的那一下当成喝到了，马上按 Shift 翻回去，
   其实没喝到。现在等它亮回来再按，图标一直暗着才算喝到，都弄完了才翻回来。
 
@@ -21,7 +23,7 @@ from contextlib import contextmanager
 from typing import Callable
 
 from anna.combat.tracker import CastGuard
-from anna.vision import hud
+from anna.vision import hud, skillbar
 from anna.vision.skills import POTION_KINDS
 
 #: 不停手喝的：按下去这么久图标没暗就是没喝到，马上再按；连着这么多次都没喝到，歇一会儿（秒，次数，秒）
@@ -34,6 +36,8 @@ HEAL_BELOW = 0.5
 MISSING_SECONDS = 2.5
 #: 在另一栏喝过回血胶囊以后隔多久、没喝成隔多久再试（秒）。连着没喝成，每次多等一倍，最多等 RETRY_MAX
 DRUNK_SECONDS, RETRY_SECONDS, RETRY_MAX = 12.0, 8.0, 60.0
+#: 没能翻过去、按了没反应的，隔这么久就再试（秒），连着不成也是每次多等一倍：多半是正好被打断，不是没有或者在冷却
+MISSED_SECONDS = 1.0
 #: 另一栏也没找到几次以后，这一场不再去；一场一次的药试几次还没喝成就算了
 NOT_THERE_LIMIT, ONCE_TRIES = 2, 6
 #: 在这一栏上按一次以后等图标变暗多久（秒），没暗最多按几次
@@ -44,10 +48,10 @@ SECOND_LOOKS = 3
 LOCKED, STEADY = 4.0, 0.5
 #: 在这一栏上喝完一个，隔多久才喝下一个（秒）
 BETWEEN = 1.5
-#: 抢着喝的时候：按了 Shift 等多久没翻过去就再按、最多按几次；按药等多久没暗就再按（秒）
-RUSH_TURN, RUSH_DARKEN = (0.5, 10), 0.45
-#: 抢着喝的时候图标是灰的：剩的时间比这多（秒）就接着试，可能只是首领的出场动画里不让用
-RUSH_COLD = 4.0
+#: 按了 Shift 等多久没翻过去就再按、最多按几次：平时、抢着喝的时候。抢着喝的时候按药等多久没暗就再按（秒）
+TURN, RUSH_TURN, RUSH_DARKEN = (0.6, 4), (0.5, 10), 0.45
+#: 开打之前最多花多久喝药（秒）：有的副本开场动画还没放完，这时按了不一定算数，要一直按到算数为止
+EARLY_SECONDS = 6.0
 NOWHERE, COLD = "另一栏也没有", "还在冷却"
 
 
@@ -73,21 +77,41 @@ class Potions:
         self._sipped: tuple[tuple[str, int], float, str] | None = None     # 刚按过回血胶囊，在等它变暗：(哪一格, 什么时候按的, 按的键)
         self._missed, self._sip_at = 0, float("-inf")   # 连着几次没喝到；这个时刻之前不按
         self._next = float("-inf")              # 刚喝完一个：这个时刻之前别的也喝不了
-        self._rush: tuple[str, float] | None = None     # 正抢着喝的：(哪种, 到什么时候为止)，见 `rush`
+        self._rush: tuple[tuple[str, ...], float, float] | None = None     # 正抢着喝的：(哪几种, 到什么时候为止, 图标是灰的也接着试到什么时候)，见 `rush`
 
     @contextmanager
-    def rush(self, kind: str, until: float):
-        """这期间抢着喝 `kind`：没翻过去、没喝到都不歇，接着按，到 `until` 为止。平时没喝到要歇好几秒再试，时间长的副本没关系；
-        密室的首领几秒就死了，慢一点药就白喝（用户 2026-12-29）。只有密室用。"""
-        other, turning = self.runner.other, self.runner.other.turning
-        self._rush, other.turning = (kind, until), RUSH_TURN
+    def rush(self, kinds: tuple[str, ...], until: float, grey: float = float("-inf")):
+        """这期间抢着喝 `kinds`：没翻过去、没喝到都不歇，接着按，到 `until` 为止。
+
+        图标是灰的多半真的在冷却，不试了；`grey` 是在这个时刻之前灰的也接着试：可能只是首领的出场动画里不让用。
+        """
+        self._rush = kinds, until, grey
         try:
             yield
         finally:
-            self._rush, other.turning = None, turning
+            self._rush = None
 
     def _rushing(self, kind: str) -> bool:
-        return self._rush is not None and self._rush[0] == kind and self.runner.clock() < self._rush[1]
+        return self._rush is not None and kind in self._rush[0] and self.runner.clock() < self._rush[1]
+
+    def early(self, over: Callable[[object], bool] = lambda frame: False) -> None:
+        """开打之前把管一场的药都喝了，一瓶一场只喝一次的都在里面；先按住不喝的（`held`）和回血的不算。`over(画面)` 说不在战斗了就不喝了。"""
+        runner = self.runner
+        kinds = tuple(kind for kind in self.kinds if kind != HEAL and kind not in self.held)
+        if not kinds or runner.bar is None:
+            return
+        until = runner.clock() + EARLY_SECONDS
+        with self.rush(kinds, until):
+            while runner.clock() < until and any(self.waiting(kind) for kind in kinds):
+                try:
+                    frame = runner.capture()
+                except Exception:  # noqa: BLE001  截图偶尔失败，等下一帧
+                    frame = None
+                if frame is not None and over(frame):
+                    return
+                # 技能栏还在淡入的时候认不准，会当成这一栏没有
+                if frame is None or not skillbar.lit(frame) or not self.drink(frame):
+                    runner.sleep(0.05)
 
     # ------------------------------------------------------------ 该不该喝
     def _wants(self, what: str, kind: str, hp: float) -> bool:
@@ -239,7 +263,8 @@ class Potions:
         results: list[tuple[str, str, str]] = []            # (哪种, 哪瓶, 没喝成的原因)
         ask = [kind for kind in self.kinds if not self._here(kind) and (kind == HEAL or kind not in self._there or set(self._there[kind]) - self.taken)]
         self.runner.lean(None)
-        with other.visit() as there:
+        rush = any(self._rushing(kind) for kind in kinds)
+        with other.visit(RUSH_TURN if rush else TURN) as there:
             spots = other.look([name for kind in ask for name in POTION_KINDS[kind].icons]) if there else {}
             first = {spot[1]: name for name, spot in reversed(spots.items())}
             spots = {name: spot for name, spot in spots.items() if first[spot[1]] == name}      # 同一格先后认成了两瓶的，只算一瓶
@@ -278,10 +303,10 @@ class Potions:
     def _done(self, kind: str, what: str, drunk: bool, note: str, away: bool = False) -> None:
         failed = self._failed.get(what, 0)
         self._failed[what] = 0 if drunk else failed + 1
-        if not drunk and self._rushing(kind) and note != NOWHERE and (note != COLD or self._rush[1] - self.runner.clock() > RUSH_COLD):
+        if not drunk and self._rushing(kind) and note != NOWHERE and (note != COLD or self.runner.clock() < self._rush[2]):
             self._failed[what] = failed                     # 抢着喝：不歇，马上再试
         elif not drunk:
-            self._again[what] = self.runner.clock() + min(RETRY_MAX, RETRY_SECONDS * 2 ** failed)
+            self._again[what] = self.runner.clock() + min(RETRY_MAX, (RETRY_SECONDS if note in (NOWHERE, COLD) else MISSED_SECONDS) * 2 ** failed)
         elif kind != HEAL:
             self.taken.add(what)
         elif away:                                          # 在这一栏上的看图标亮没亮就知道，另一栏的看不到
