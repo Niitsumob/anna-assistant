@@ -43,6 +43,11 @@ MAP_TITLE = (1090, 3, 1280, 25)
 SAME_NAME = 0.6
 
 
+def slots() -> list[tuple[int, int]]:
+    """屏幕上那六张卡片的星星平时在哪。「副本分类」里的卡片也是这样摆的，没收藏的星星是暗的，所以按位置找。"""
+    return [(FIRST_STAR[0] + PITCH[0] * (slot % PER_ROW), FIRST_STAR[1] + PITCH[1] * (slot // PER_ROW)) for slot in range(PER_ROW * ROWS)]
+
+
 def spots(frame) -> list[tuple[int, int]]:
     """卡片上星星的位置，从左到右、从上到下。中间不会空着，所以第一个没有的后面不再看。"""
     frame = to_bgr(frame)

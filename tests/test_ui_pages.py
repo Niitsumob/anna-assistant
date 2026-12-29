@@ -75,15 +75,16 @@ class RunPageTest(UiTest):
         row = self.page.rows["rewards"]
         row.open_options()
         chips, = row.findChildren(DungeonChips)
-        self.assertEqual([(chip.text(), chip.isChecked()) for chip in chips.chips.values()], [("波动门", True), ("剪刀狐狸", True), ("巴力", True)])
+        self.assertEqual([(chip.text(), chip.isChecked()) for chip in chips.chips.values()], [("波动门", True), ("剪刀狐狸", True), ("巴力", True), ("密室", True), ("储物舱", True)])
         chips.chips["trio"].click()
-        self.assertEqual(self.settings["options"]["rewards"], {"wavegate": True, "trio": False, "banquet": True})
-        self.assertEqual(row._summary.text(), "随副本领取：波动门、巴力")
+        self.assertEqual(self.settings["options"]["rewards"], {"wavegate": True, "trio": False, "banquet": True, "chamber": True, "storage": True})
+        self.assertEqual(row._summary.text(), "随副本领取：波动门、巴力、密室、储物舱")
         self.assertIsNone(self.page._tip)
 
     def test_task_list(self):
-        self.assertEqual(list(self.page.rows), ["rewards", "wavegate", "trio", "banquet"])
-        self.page.remove("banquet")
+        self.assertEqual(list(self.page.rows), ["rewards", "wavegate", "trio", "banquet", "chamber", "storage"])
+        for name in ("banquet", "chamber", "storage"):
+            self.page.remove(name)
         self.page.rows["rewards"].switch.setChecked(True)
         self.page.rows["wavegate"].switch.setChecked(False)
         self.assertEqual(self.settings["checked"], ["rewards"])
@@ -91,7 +92,7 @@ class RunPageTest(UiTest):
         self.assertEqual((self.settings["tasks"], self.settings["checked"], list(self.page.rows)), (["rewards", "wavegate", "trio", "check"], ["rewards", "check"], ["rewards", "wavegate", "trio", "check"]))
         for name in ("rewards", "wavegate", "trio", "check"):
             self.page.remove(name)
-        self.assertEqual((self.settings["tasks"], self.settings["checked"], self.page.rows, len(self.changes)), ([], [], {}, 8))
+        self.assertEqual((self.settings["tasks"], self.settings["checked"], self.page.rows, len(self.changes)), ([], [], {}, 10))
 
     def test_tip_before_the_first_use(self):
         """点开剪刀狐狸时说清楚收藏夹和状态面板怎么摆；勾了「不再提示」以后不再弹。"""
@@ -138,6 +139,35 @@ class RunPageTest(UiTest):
         five.button("meteor").click()
         kept = self.settings["options"]["banquet"]
         self.assertEqual((kept["team"], kept["five_at"], row._summary.text()), ("member", "meteor", "队员，打 1 趟，陨石时放五大"))
+
+    def test_chamber_options(self):
+        row = self.page.rows["chamber"]
+        wanted = []
+        self.page.plan_wanted.connect(wanted.append)
+        row.open_options()
+        self.assertIn("不用放收藏夹", self.page._tip.text())
+        self.page._tip.accept()
+        self.assertEqual(row.findChildren(page_run.RoleChips), [])
+        drop, plan = row.findChildren(page_run.Segments)
+        self.assertEqual((drop.value(), plan.value()), ("second", "wavegate"))
+        drop.button("third").click()
+        plan.button("trio").click()
+        next(button for button in row.findChildren(page_run.Button) if button.text() == "去设置").click()
+        kept = self.settings["options"]["chamber"]
+        self.assertEqual((kept["drop_from"], kept["plan"], wanted), ("third", "trio", ["trio"]))
+
+    def test_storage_options(self):
+        """点开先说状态面板第一页和收藏夹都要放上；能选职业、能按战力排除（用户 2026-12-29）。"""
+        row = self.page.rows["storage"]
+        row.open_options()
+        for words in ("副本状态面板", "1组", "第一页", "收藏夹组", "懒惰之储物舱"):
+            self.assertIn(words, self.page._tip.text())
+        self.page._tip.accept()
+        words = {one.text() for one in row.findChildren(page_run.QLabel)}
+        self.assertTrue({"打几个角色", "同名角色最多", "战力不够就换人", "技能沿用哪个副本的"} <= words)
+        self.assertFalse({"训练场实测", "检查 PNA", "开局五大"} & words)
+        row.findChild(page_run.RoleChips)._chips["J"].click()
+        self.assertEqual(self.settings["options"]["storage"]["skip"], ["J"])
 
     def test_trio_has_no_training_ground(self):
         row = self.page.rows["trio"]
@@ -283,7 +313,8 @@ class RunPageTest(UiTest):
     def test_drag_changes_the_order_of_the_tasks(self):
         from PySide6.QtCore import QEvent
         page, (press, move, release) = self.page, (QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove, QEvent.Type.MouseButtonRelease)
-        page.remove("banquet")
+        for name in ("banquet", "chamber", "storage"):
+            page.remove(name)
         self.changes.clear()
         page.resize(1100, 760)
         page.show()

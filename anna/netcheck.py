@@ -157,6 +157,14 @@ def look(say: Callable[[Item], object], address: str = "") -> Found:
         else:
             say(Item("经过代理", True, "能连上服务器"))
             trouble = ""                # 平时就是这样连的，这样能通就行
+    if trouble and online and cloud.astray(address):
+        try:
+            cloud.knock(host, port, TIMEOUT, spare=True)
+        except Exception as problem:  # noqa: BLE001  各种断法都算不通
+            say(Item("备用地址", False, f"也连不上（{cloud.mark(problem)}）"))
+        else:
+            say(Item("备用地址", True, "能连上服务器"))
+            return Found("这台电脑把服务器的地址解析错了。点「重试」，会直接连正确的地址", fine=True)
     if login and trouble:
         return Found("现在的网络要先登录才能用：打开浏览器随便开一个网页，按提示登录，再点「重试」")
     if trouble and not online:

@@ -293,11 +293,12 @@ SAME_PORTRAIT = 0.80
 
 @dataclass(frozen=True)
 class Column:
-    """面板里某个副本的那一列：名字、表头上那几个字的图、次数的中心在字的中心右边多少像素。"""
+    """面板里某个副本的那一列：名字、表头上那几个字的图、次数的中心在字的中心右边多少像素、至少多像才算（0 是用 `COLUMN_MIN_SCORE`）。"""
 
     name: str
     image: str
     shift: int
+    least: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -333,7 +334,7 @@ def find_columns(canon, columns: Columns) -> dict[str, tuple[int, int]]:
         x = int(maps[one.name].argmax())
         score = float(maps[one.name][x])
         rival = max((float(other[max(0, x - 12):x + 13].max(initial=0.0)) for name, other in maps.items() if name != one.name), default=0.0)
-        if score >= COLUMN_MIN_SCORE and score > rival:
+        if score >= (one.least or COLUMN_MIN_SCORE) and score > rival:
             middle = x + template(one.image).shape[1] // 2 + one.shift
             found[one.name] = middle - COUNT_HALF, middle + COUNT_HALF
     return found

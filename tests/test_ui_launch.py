@@ -35,13 +35,13 @@ def chosen(*names, **options):
 
 class Launch(UiTest):
     def test_every_task_has_a_name(self):
-        self.assertEqual(set(L.LABELS), {"rewards", "mail", "sign_in", "reward", "wavegate", "trio", "banquet", "single", "check"})
+        self.assertEqual(set(L.LABELS), {"rewards", "mail", "sign_in", "reward", "wavegate", "trio", "banquet", "chamber", "storage", "single", "check"})
 
     def test_trial_is_written_outside(self):
         """实验版写在任务清单的名字上；命令行和日志里的名字不变。"""
         self.assertEqual((L.LABELS["trio"][0], L.LABELS["banquet"][0]), ("剪刀狐狸", "巴力（实验版）"))
         self.assertTrue(L.LABELS["banquet"][1].endswith(L.TRIAL))
-        self.assertEqual([name for name, words in L.LABELS.items() if "实验" in "".join(words)], ["banquet"])
+        self.assertEqual([name for name, words in L.LABELS.items() if "实验" in "".join(words)], ["banquet", "chamber", "storage"])
 
     def test_banquet_says_how_many_runs(self):
         def words(**chosen):
@@ -49,6 +49,17 @@ class Launch(UiTest):
         self.assertEqual(words(runs=3), "队长/单刷，打 3 趟，分身时放五大")
         self.assertEqual(words(runs=0, five_at="off"), "队长/单刷，打到门票用完，不留着五大")
         self.assertEqual(words(team="member", runs=0, five_at="meteor"), "队员，一直打，陨石时放五大")
+
+    def test_chamber_and_storage(self):
+        def words(name, **given):
+            return L.summary(name, settings.options(name, given))
+        self.assertEqual(words("chamber"), "打到入场券用完，技能照波动门放")
+        drinks = {"pna": True, "drop": True}
+        self.assertEqual(words("chamber", runs=300, plan="trio", potions=drinks), "打 300 把，技能照剪刀狐狸放，喝PNA、掉落（第二个 Boss 起）药")
+        self.assertEqual(words("chamber", drop_from="first", potions=drinks), "打到入场券用完，技能照波动门放，喝PNA、掉落药")
+        self.assertEqual(words("storage", characters=8, check_power=True, skip=["J"]), "打 8 个角色，22 种职业参加，战力不到 10000 万的跳过，技能照波动门放")
+        chamber, storage = L.jobs(self.home, chosen("chamber", "storage"), "")
+        self.assertEqual((chamber.skip_argv, storage.skip_argv), ([], ["--skip-current"]))        # 密室不换人，储物舱照常换
 
     def test_banquet_never_skips_to_another_role(self):
         job, = L.jobs(self.home, chosen("banquet"), "")
@@ -118,7 +129,7 @@ class Launch(UiTest):
         self.assertEqual(asked(plan), {"trio": False})
         self.assertEqual(asked(L.planned(chosen(), {"tasks": ["trio", "rewards"]})), {"trio": True})
         words = settings.options("rewards")
-        self.assertEqual(L.summary("rewards", words), "随副本领取：波动门、剪刀狐狸、巴力")
+        self.assertEqual(L.summary("rewards", words), "随副本领取：波动门、剪刀狐狸、巴力、密室、储物舱")
         self.assertEqual(L.summary("rewards", dict.fromkeys(words, False)), "未选择副本")
 
     def test_retries(self):

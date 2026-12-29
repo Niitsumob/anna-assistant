@@ -5,7 +5,7 @@ from __future__ import annotations
 from anna import schedule
 from anna.config import files, skills
 from anna.config.files import Home
-from anna.dungeon import DUNGEONS
+from anna.dungeon import DUNGEONS, own_plans
 from anna.platform.hotkey import parse_hotkey
 from anna.platform.keys import normalize_key
 from anna.vision.roles import CLASS_BY_NAME
@@ -24,7 +24,7 @@ OLD_DAILY = "daily"
 #: 能定时做的。自检是给人看结果的，定时做没有意义
 PLANNABLE = tuple(name for name in TASKS if name != "check")
 #: 后来才有的任务：在清单里默认显示出来，不勾。老用户的清单里补一次，自己移走以后不再补
-NEWER = ("trio", "banquet", "rewards")
+NEWER = ("trio", "banquet", "chamber", "storage", "rewards")
 #: 「点开时说一声」的内容改过第几版，和这一版要重新说给谁听：以前勾了「不再提示」的也再弹一次
 TIPS_VERSION, TIPS_AGAIN = 2, ("banquet",)      # 2：巴力要关掉所有技能特效（用户 2026-12-25）
 DEFAULT_HOTKEY = "F9"
@@ -50,6 +50,16 @@ OPTIONS["trio"] |= {"check_power": (False,), "min_power": (10000, 1, 9999999), "
 #: 五大在首领的哪个机制放：召唤分身、陨石、不特意留着。一场比别的长得多
 OPTIONS["banquet"] = {"team": ("leader", ("leader", "member")), "runs": (1, 0, 99), "fight_seconds": (900, 60, 1800),
                       "five_at": ("clones", ("clones", "meteor", "off"))}
+#: 懒惰博士的密室：只打现在这个角色，一把接一把。打几把由用户填，0 是打到入场券用完；掉落药从第几个首领出来才喝
+#: （第一个掉的东西不值得，用户 2026-12-29）
+OPTIONS["chamber"] = {"runs": (0, 0, 9999), "fight_seconds": (120, 30, 900), "drop_from": ("second", ("first", "second", "third"))}
+#: 懒惰之储物舱：每个角色每周一次，照常轮换；战力不到多少（万）就换下一个角色
+OPTIONS["storage"] |= {"fight_seconds": (120, 30, 900), "check_power": (False,), "min_power": (10000, 1, 9999999)}
+del OPTIONS["storage"]["training"]
+#: 没有自己一套释放策略的，沿用哪个副本的
+for _task in DUNGEONS:
+    if _task not in own_plans():
+        OPTIONS[_task]["plan"] = (own_plans()[0], own_plans())
 #: 战斗中自己喝哪几种药。每种副本各记各的：波动门喝 PNA、巴力喝掉落，不用来回改（用户 2026-12-25）
 for _task in (*DUNGEONS, "single"):
     OPTIONS[_task]["potions"] = (dict.fromkeys(POTION_KINDS, False),)
@@ -82,6 +92,11 @@ def options(task: str, saved=None) -> dict:
     if task == "banquet" and saved.get("big_five") is False:        # 以前是一个开关
         saved = {"five_at": "off", **saved}
     return {name: _option(*rule, value=saved.get(name, rule[0])) for name, rule in OPTIONS.get(task, {}).items()}
+
+
+def plan_of(task: str, chosen: dict) -> str:
+    """这个任务用哪个副本的释放策略。`chosen` 是这个任务的选项。"""
+    return chosen.get("plan", task)
 
 
 def _known(names, daily=("rewards",)) -> list[str]:

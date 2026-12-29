@@ -15,7 +15,7 @@ from anna.combat.strong import AFTER_HIGH, AFTER_LOW
 from anna.config import share
 from anna.config.files import Home
 from anna.platform.keys import VK
-from anna.dungeon import DUNGEONS
+from anna.dungeon import DUNGEONS, own_plans
 from anna.catalog import FIRST
 from anna.ui import launch, skill_names, tiles
 from anna.ui.model import MAIN, SkillModel
@@ -399,7 +399,7 @@ class PlanTab(QWidget):
         top = QHBoxLayout()
         top.setSpacing(8)
         top.addWidget(label("哪个副本", tone="2"))
-        self.dungeons = Segments([(key, launch.LABELS[key][0]) for key in DUNGEONS], model.dungeon)
+        self.dungeons = Segments([(key, launch.LABELS[key][0]) for key in own_plans()], model.dungeon)
         self.dungeons.chosen.connect(self.show_dungeon)
         top.addWidget(self.dungeons)
         self._whose = label("", 12, tone="muted", wrap=True)

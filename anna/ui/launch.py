@@ -41,20 +41,28 @@ FIVE_AT = {"clones": "分身时放五大", "meteor": "陨石时放五大", "off"
 POTIONS = {"pna": "PNA", "exp": "经验", "drop": "掉落", "heal": "回血"}
 
 
+#: 密室的掉落药从第几个首领出来才喝：按钮上的字
+DROP_FROM = {"first": "进图就喝", "second": "第二个 Boss", "third": "第三个 Boss"}
+
+
 def summary(name: str, options: dict) -> str:
     """任务那一行右边的摘要：现在的设置是什么。"""
-    drinks = "、".join(short for kind, short in POTIONS.items() if options.get("potions", {}).get(kind))
+    later = {"drop": f"掉落（{DROP_FROM[options['drop_from']]} 起）"} if options.get("drop_from", "first") != "first" else {}
+    drinks = "、".join(later.get(kind, short) for kind, short in POTIONS.items() if options.get("potions", {}).get(kind))
     return _summary(name, options) + (f"，喝{drinks}药" if drinks and not options.get("training") else "")
 
 
 def _summary(name: str, options: dict) -> str:
     if name == "rewards":
-        chosen = "、".join(entry.name for key, entry in DUNGEONS.items() if options[key])
+        chosen = "、".join(entry.brief for key, entry in DUNGEONS.items() if options[key])
         return f"随副本领取：{chosen}" if chosen else "未选择副本"
     if name == "banquet":
         member = options["team"] == "member"
         runs = f"打 {options['runs']} 趟" if options["runs"] else "一直打" if member else "打到门票用完"
         return f"{'队员' if member else '队长/单刷'}，{runs}，{FIVE_AT[options['five_at']]}"
+    plan = f"，技能照{DUNGEONS[options['plan']].name}放" if "plan" in options else ""
+    if name == "chamber":
+        return (f"打 {options['runs']} 把" if options["runs"] else "打到入场券用完") + plan
     if name in DUNGEONS:
         if options.get("training"):
             return "训练场实测"
@@ -63,7 +71,7 @@ def _summary(name: str, options: dict) -> str:
         more = f"，战力不到 {options['min_power']} 万的跳过" if options.get("check_power") else ""
         more += "，查 PNA" if options.get("check_pna") else ""
         more += "，不看次数" if options.get("ignore_counts") else ""
-        return f"打 {options['characters']} 个角色{limit}，{playing} 种职业参加{more}"
+        return f"打 {options['characters']} 个角色{limit}，{playing} 种职业参加{more}{plan}"
     if name == "single":
         role = options["role"] or "还没选角色"
         return f"{role}，只测战斗循环" if options["fight_only"] else f"{role}，{options['runs']} 趟"
@@ -135,7 +143,7 @@ def used_settings(home: Home, chosen: dict, queue: list[Job]) -> tuple[dict, dic
         elif job.key == "single":
             roles.append((options["single"]["role"], "wavegate"))
         elif job.key in DUNGEONS:
-            roles += [(role, job.key) for role in CLASS_BY_NAME if role not in options[job.key].get("skip", ())]
+            roles += [(role, settings.plan_of(job.key, options[job.key])) for role in CLASS_BY_NAME if role not in options[job.key].get("skip", ())]
     return options, {role: cfg for role, name in roles if (cfg := skills.for_task(home, role, name))}
 
 

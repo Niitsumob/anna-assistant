@@ -36,6 +36,8 @@ from anna.version import VERSION
 
 #: 服务器的地址和几个公钥，换服务器才要改
 URL = "https://an1.sixarea.top:8443"
+#: 上面那个名字指向的地址。有的电脑把名字解析错了（hosts 被改、DNS 坏了），连不上时直接连它。换服务器要一起改
+SPARE = "103.242.2.128"
 VERIFY = "c640d3742504fbb28efd622ef054b981bf7e6f38451493df64443751972618c5"
 RELEASE_KEY = "fa9dedc48b1e6dfe82bde08c31fd607fe382e28c5465d153381f970961eb28d3"
 #: 换密钥时新旧并存：编号 → 公钥。对方说了用的是哪个编号就用哪个；没说，或者这里没有那个编号，就用上面两个
@@ -167,6 +169,14 @@ class _Pinned(http.client.HTTPSConnection):
             raise problem
 
 
+class _Spare(_Pinned):
+    """不解析名字，直接连 `SPARE`。别的都一样，证书照样核对。"""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._create_connection = lambda address, *rest, **more: socket.create_connection((SPARE, address[1]), *rest, **more)
+
+
 def _context() -> ssl.SSLContext:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname, context.verify_mode = False, ssl.CERT_NONE         # 不看机构，由 `_Pinned` 核对指纹
@@ -174,13 +184,17 @@ def _context() -> ssl.SSLContext:
 
 
 class _PinnedHandler(request.HTTPSHandler):
+    def __init__(self, link: type[_Pinned] = _Pinned) -> None:
+        super().__init__()
+        self._link = link
+
     def https_open(self, req):
-        return self.do_open(_Pinned, req, context=_context())
+        return self.do_open(self._link, req, context=_context())
 
 
-def knock(host: str, port: int, timeout: float) -> int:
-    """不经过代理，直接连服务器、核对证书、问一句。返回回应的状态码。什么内容都不带。"""
-    link = _Pinned(host, port, timeout=timeout, context=_context())
+def knock(host: str, port: int, timeout: float, spare: bool = False) -> int:
+    """不经过代理，直接连服务器、核对证书、问一句。返回回应的状态码。什么内容都不带。`spare` 是不解析名字，连 `SPARE`。"""
+    link = (_Spare if spare else _Pinned)(host, port, timeout=timeout, context=_context())
     try:
         link.request("GET", "/")
         return link.getresponse().status
@@ -251,31 +265,56 @@ def _why(address: str, problem: BaseException) -> str:
     return f"连不上激活服务器：{text}（{mark(problem)}）"
 
 
+def astray(address: str) -> bool:
+    """这台电脑上，服务器的名字解析不出来，或者解析成了别的地址。别家的网址、没有指纹可核对的不管。"""
+    parts = parse.urlsplit(address)
+    if not (SPARE and PINS) or parts.hostname != parse.urlsplit(URL).hostname:
+        return False
+    try:
+        return SPARE not in {found[4][0] for found in socket.getaddrinfo(parts.hostname, parts.port or 443, type=socket.SOCK_STREAM)}
+    except (OSError, UnicodeError):
+        return True
+
+
 #: 上次经过系统代理没连上，这次先直接连
 _direct = False
+#: 上次是不解析名字、直接连 `SPARE` 才通的，这次先这样连
+_spare = False
+
+
+def _ways(address: str):
+    """依次可以试的路：(绕不绕过代理, 是不是直接连 `SPARE`)。前一条没连上才会来问下一条。"""
+    first = _spare
+    if first:
+        yield True, True
+    yield from ((_direct, False), (not _direct, False)) if proxy(address) else ((False, False),)
+    if not first and astray(address):
+        yield True, True
 
 
 def _open(address: str, body: bytes, timeout: float):
-    """有系统代理时，经过它连不上就绕过它直接连，反过来也一样。哪条路通就一直用哪条。"""
-    global _direct
-    ways = (_direct, not _direct) if proxy(address) else (False,)
-    for last, direct in zip((len(ways) == 1, True), ways):
+    """平常的路连不上就换一条：有系统代理的绕过它（反过来也一样），名字解析错了的直接连 `SPARE`。哪条路通就一直用哪条。"""
+    global _direct, _spare
+    trouble, real = None, False             # 直接连 `SPARE` 是怎么断的，比名字解析错了那条路上的说得准
+    for direct, spare in _ways(address):
         sent = request.Request(address, body, {"Content-Type": "application/octet-stream"})       # 走过代理的会被改掉地址，不能接着用
-        opener = request.build_opener(_Straight, *([request.ProxyHandler({})] if direct else []), *([_PinnedHandler()] if PINS else []))
+        opener = request.build_opener(_Straight, *([request.ProxyHandler({})] if direct else []),
+                                      *([_PinnedHandler(_Spare if spare else _Pinned)] if PINS else []))
         try:
             answer = opener.open(sent, timeout=timeout)
         except error.HTTPError:             # 已经连到服务器了
-            _direct = direct
+            _direct, _spare = _direct if spare else direct, spare
             raise
-        except error.URLError:              # 还没连上，请求没发出去，换一条路再发不会重复
-            if last:
-                raise
+        except error.URLError as problem:   # 还没连上，请求没发出去，换一条路再发不会重复
+            if spare or not real:
+                trouble, real = problem, spare
         except (OSError, http.client.HTTPException):    # 请求可能已经到了，服务器不收第二遍，留到下一次再换
-            _direct = len(ways) > 1 and not direct
+            _direct, _spare = _direct if spare else bool(proxy(address)) and not direct, False
             raise
         else:
-            _direct = direct
+            _direct, _spare = _direct if spare else direct, spare
             return answer
+    raise trouble
 
 
 def _post(address: str, body: bytes, timeout: float = TIMEOUT) -> bytes:

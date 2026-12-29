@@ -53,6 +53,8 @@ class Potions:
         self.kinds = [kind for kind in POTION_KINDS if (wanted or {}).get(kind) is True]
         #: 这一场喝过的、一场一次的药，按瓶记
         self.taken: set[str] = set()
+        #: 先不喝的那几种：在哪一栏照样记着，等外面拿掉了再喝
+        self.held: set[str] = set()
         #: 现在能不能动。被怪连击的时候按什么都没反应；`GroupRunner` 换成照 `stagger` 判断
         self.able: Callable[[], bool] = lambda: True
         # 下面两个按瓶记；没能翻过去、另一栏也没找到时，还不知道是哪一瓶，记在哪种上
@@ -69,7 +71,7 @@ class Potions:
     # ------------------------------------------------------------ 该不该喝
     def _wants(self, what: str, kind: str, hp: float) -> bool:
         """`what` 是一瓶药，还不知道有哪几瓶的时候就是这一种。"""
-        if self.runner.clock() < self._again.get(what, 0.0):
+        if kind in self.held or self.runner.clock() < self._again.get(what, 0.0):
             return False
         if kind == HEAL:
             return hp < HEAL_BELOW
@@ -84,6 +86,10 @@ class Potions:
         if self._here(kind) or self._absent.get(kind, 0) >= NOT_THERE_LIMIT:
             return []
         return [what for what in self._there.get(kind) or [kind] if self._wants(what, kind, hp)]
+
+    def waiting(self, kind: str) -> bool:
+        """这种药现在该喝、还没喝成。刚试过没喝成、要歇一会儿的不算。"""
+        return kind in self.kinds and bool(any(self._wants(name, kind, 1.0) for name in self._here(kind)) or self._wants_away(kind, 1.0))
 
     def _second(self) -> str | None:
         """这一栏上还没认出来的另一瓶。没有、找过几次了就是 None。"""

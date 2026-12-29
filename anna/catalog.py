@@ -14,4 +14,6 @@ NAMES = tuple(one.name for one in MAPS)
 
 
 BANQUET = (Map("饥饿之王的宴会厅", "巴力"),)
+CHAMBER = (Map("懒惰博士的密室", "密室"),)
+STORAGE = (Map("懒惰之储物舱", "储物舱"),)
 FIRST = ("强制打断", "超能爆发", CURRENT_PET)

@@ -13,8 +13,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QFrame, QHBoxLayout, QLa
                                QToolTip, QVBoxLayout, QWidget)
 
 from anna.config import settings
-from anna.dungeon import DUNGEONS
-from anna.catalog import BANQUET, MAPS
+from anna.dungeon import DUNGEONS, own_plans
+from anna.catalog import BANQUET, CHAMBER, MAPS, STORAGE
 from anna.ui import icons, launch, theme, tiles
 from anna.ui.widgets import Button, Card, Choice, Column, Field, Flow, Number, Picture, Segments, Switch, label, rule, set_tone
 from anna.vision.gate import COLOR_LABELS
@@ -114,7 +114,7 @@ class DungeonChips(QWidget):
         row.setSpacing(6)
         self.chips: dict[str, QPushButton] = {}
         for key, entry in DUNGEONS.items():
-            chip = self.chips[key] = Button(entry.name, checkable=True, tip=f"打完{entry.name}后领取")
+            chip = self.chips[key] = Button(entry.brief, checkable=True, tip=f"打完{entry.name}后领取")
             chip.setAccessibleName(f"打完{entry.name}领奖励")
             chip.setChecked(on[key])
             chip.clicked.connect(lambda: self.changed.emit({name: one.isChecked() for name, one in self.chips.items()}))
@@ -135,7 +135,15 @@ TIPS = {"trio": f"""<p>剪刀狐狸要靠下面两处找副本，<b>第一次用
 <p><b>站到要打的角色上</b><br>只打游戏里现在这个角色，不会换人。进一次用一张门票，打几趟自己填，填 0 就一直打到用完。疲劳度不够时会自动用恢复疲劳的道具，不想用掉就先收进仓库。</p>
 <p><b>几个人一起挂</b><br>先在游戏里自己组好队。带队的那个人选「队长 / 单刷」，其他人都选「队员」：队员的助手会等着，队长一开就按准备。</p>
 <p><b>打法</b><br>倒下就用复活胶囊起来，<b>不限次数</b>；最后召唤分身时放五大，组队时几个人可以错开。终结技用哪个，在「技能」页选。</p>
-<p><b>中途停下了</b><br>人还在图里（站着或停在复活界面都行）就直接点开始，会起来接着打，不用回城，也不会多花门票。</p>"""}
+<p><b>中途停下了</b><br>人还在图里（站着或停在复活界面都行）就直接点开始，会起来接着打，不用回城，也不会多花门票。</p>""",
+        "chamber": f"""<p>刷密室之前，<b>请先在游戏里弄好下面几样</b>：</p>
+<p><b>站到要刷的角色上</b><br>只打游戏里现在这个角色，不会换人。每把用一张入场券，打几把自己填，填 0 就一直打到用完。<br>助手从「整合入场系统」→「副本分类」→「突破挑战」里找「{CHAMBER[0].name}」，<b>不用放收藏夹</b>。</p>
+<p><b>疲劳度</b><br>不够时会自动用恢复疲劳的道具，不想用掉就先收进仓库。</p>
+<p><b>药放在主技能栏</b><br>放在另一栏要翻过去喝，每次多花一秒左右。掉落药默认等第二个 Boss 出来才喝。</p>""",
+        "storage": f"""<p>储物舱要靠下面两处找副本，<b>第一次用之前请先在游戏里摆好</b>：</p>
+<p><b>1. 副本状态面板</b><br>在面板的 <b>1组</b>（第一页）里放上「{STORAGE[0].name}」，助手靠它看每个角色这周打过没有。</p>
+<p><b>2. 收藏夹</b><br>打开「整合入场系统」→「收藏夹组」→ <b>第一组</b>，也放上「{STORAGE[0].name}」，要在前六个里，不用往下翻就看得到。</p>
+<p>少了哪一个，助手会停下来告诉你，不会去改你的设置。</p>"""}
 
 
 class TaskRow(QFrame):
@@ -286,6 +294,11 @@ class TaskRow(QFrame):
         chips.changed.connect(lambda on: self._set("potions", on))
         return Field("喝药", chips, "亮着的会喝，只管这个任务。药最好放在主技能栏")
 
+    def _plan(self) -> list[Field]:
+        """技能照哪个副本的释放策略放，和去改那一套的按钮。"""
+        return [Field("技能沿用哪个副本的", self._choice("plan", [(key, DUNGEONS[key].name) for key in own_plans()]), "用那个副本编好的释放策略。那边没有单独编过的，就照波动门的"),
+                Field("技能怎么放", Button("去设置", lambda: self.plan_wanted.emit(self.options["plan"]), picture="skills"), "打开上面选中的那一套")]
+
     def _least_power(self) -> QWidget:
         """战力的下限，后面跟着开关；关着时数字改不了。"""
         box = QWidget()
@@ -322,6 +335,15 @@ class TaskRow(QFrame):
             column.addWidget(self._potions())
             column.addWidget(Field("技能怎么放、终结技用哪个", Button("去设置", lambda: self.plan_wanted.emit(self.name), picture="skills"),
                                    "巴力可以有自己的一套释放策略，和波动门分开"))
+        elif self.name == "chamber":
+            runs = self._number("runs", "把")
+            runs.setFixedWidth(104)
+            column.addWidget(Field("打几把", runs, "只打现在这个角色，每把用一张入场券。填 0 就一直打到用完"))
+            column.addWidget(self._potions())
+            column.addWidget(Field("掉落药什么时候喝", self._choice("drop_from", list(launch.DROP_FROM.items())), "等这个 Boss 出来，先喝了再打。上面的掉落药要亮着"))
+            for field in self._plan():
+                column.addWidget(field)
+            column.addWidget(Field("一把最多打", self._number("fight_seconds", "秒"), "到时间还没打完就停下任务，人留在原地"))
         elif self.name in DUNGEONS:
             column.addWidget(Field("打几个角色", self._number("characters", "个"), "打够这么多就停"))
             column.addWidget(Field("同名角色最多", self._number("per_role_limit", "个"), "0 是不限。同一个职业有好几个号时用"))
@@ -335,6 +357,10 @@ class TaskRow(QFrame):
                 column.addWidget(Field("技能怎么放、终结技用哪个", Button("去设置", lambda: self.plan_wanted.emit(self.name), picture="skills"),
                                        "剪刀狐狸可以有自己的一套释放策略，和波动门分开"))
                 column.addWidget(Field("不看次数直接进", self._toggle("ignore_counts"), "照常换角色，每人三张图各打一遍，次数用完了也照样进去打。用来试技能、试换角色"))
+            elif self.name == "storage":
+                column.addWidget(Field("战力不够就换人", self._least_power(), "每换到一个角色先看综合战斗力，不到这么多就跳过他。10000 万就是 1 亿"))
+                for field in self._plan():
+                    column.addWidget(field)
             else:
                 column.addWidget(Field("训练场实测", self._toggle("training"), "在训练场里只跑「技能」页选着的角色的技能循环，不做别的任务"))
             column.addWidget(rule())
