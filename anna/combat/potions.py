@@ -11,6 +11,8 @@
   两次都没找到的，这一场不再找。
 - 管一场的那几种，开打之前就先喝了（`early`，用户 2026-12-29：所有药、所有副本）。以前要在这一栏上连着 2.5 秒没认出来、又等一轮技能放完才翻过去，
   密室的首领六秒就死，录像里五把只有一把喝到了 PNA 药。
+- 自己放大招的立绘会挡住半边技能栏，图标一两秒认不出来（2026-12-29 录像：三次第二个首领出来都是这样，看了半秒就当成没有这种药）。这一场见过它在
+  另一栏的，没认出来就是被挡住了，接着看、接着试，不算没有。
 - 喝完一个，别的药会有一小会儿喝不了（用户 2026-12-24）。以前第二个灰着就当它在冷却，或者把灰的那一下当成喝到了，马上按 Shift 翻回去，
   其实没喝到。现在等它亮回来再按，图标一直暗着才算喝到，都弄完了才翻回来。
 
@@ -38,6 +40,8 @@ MISSING_SECONDS = 2.5
 DRUNK_SECONDS, RETRY_SECONDS, RETRY_MAX = 12.0, 8.0, 60.0
 #: 没能翻过去、按了没反应的，隔这么久就再试（秒），连着不成也是每次多等一倍：多半是正好被打断，不是没有或者在冷却
 MISSED_SECONDS = 1.0
+#: 图标被挡住了的，隔这么久再去（秒）：立绘一两秒就退了，去早了白翻一次
+COVERED_SECONDS = 2.5
 #: 另一栏也没找到几次以后，这一场不再去；一场一次的药试几次还没喝成就算了
 NOT_THERE_LIMIT, ONCE_TRIES = 2, 6
 #: 在这一栏上按一次以后等图标变暗多久（秒），没暗最多按几次
@@ -49,10 +53,14 @@ LOCKED, STEADY = 4.0, 0.5
 #: 在这一栏上喝完一个，隔多久才喝下一个（秒）
 BETWEEN = 1.5
 #: 按了 Shift 等多久没翻过去就再按、最多按几次：平时、抢着喝的时候。抢着喝的时候按药等多久没暗就再按（秒）
-TURN, RUSH_TURN, RUSH_DARKEN = (0.6, 4), (0.5, 10), 0.45
+TURN, RUSH_TURN, RUSH_DARKEN = (0.6, 4), (0.5, 10), 0.3
 #: 开打之前最多花多久喝药（秒）：有的副本开场动画还没放完，这时按了不一定算数，要一直按到算数为止
 EARLY_SECONDS = 6.0
-NOWHERE, COLD = "另一栏也没有", "还在冷却"
+NOWHERE, COLD, COVERED = "另一栏也没有", "还在冷却", "图标被挡住了"
+#: 抢着喝的时候，第一瓶暗下来这么久就算喝到了（秒）：这时没有刚喝完别的药，不会是跟着灰一下
+RUSH_STEADY = 0.25
+#: 抢着喝、不知道摆了几瓶、只认出一瓶的，提前这么久就不再等另一瓶了（秒）
+ONE_SEEN = 1.0
 
 
 class Potions:
@@ -83,7 +91,7 @@ class Potions:
     def rush(self, kinds: tuple[str, ...], until: float, grey: float = float("-inf")):
         """这期间抢着喝 `kinds`：没翻过去、没喝到都不歇，接着按，到 `until` 为止。
 
-        图标是灰的多半真的在冷却，不试了；`grey` 是在这个时刻之前灰的也接着试：可能只是首领的出场动画里不让用。
+        图标是灰的多半真的在冷却，不试了；`grey` 是在这个时刻之前灰的也接着试：可能只是首领的出场动画里不让用。在这之前图标没认出来，也接着看。
         """
         self._rush = kinds, until, grey
         try:
@@ -265,7 +273,7 @@ class Potions:
         self.runner.lean(None)
         rush = any(self._rushing(kind) for kind in kinds)
         with other.visit(RUSH_TURN if rush else TURN) as there:
-            spots = other.look([name for kind in ask for name in POTION_KINDS[kind].icons]) if there else {}
+            spots = self._find([name for kind in ask for name in POTION_KINDS[kind].icons], kinds) if there else {}
             first = {spot[1]: name for name, spot in reversed(spots.items())}
             spots = {name: spot for name, spot in spots.items() if first[spot[1]] == name}      # 同一格先后认成了两瓶的，只算一瓶
             cold = {name for name, spot in spots.items() if other.cooling(spot[1])}     # 刚翻过来就灰着的才是真的在冷却
@@ -275,11 +283,11 @@ class Potions:
                 names = [name for name in POTION_KINDS[kind].icons if name in spots]
                 if names:
                     self._there[kind] = list(dict.fromkeys(self._there.get(kind, []) + names))
-                else:
+                elif kind not in self._there:
                     self._absent[kind] = self._absent.get(kind, 0) + 1
                 if kind not in kinds:
                     continue
-                results += [(kind, what, NOWHERE) for what in due if not names or what != kind and what not in names]
+                results += [(kind, what, COVERED if kind in self._there else NOWHERE) for what in due if not names or what != kind and what not in names]
                 for name in names:
                     if not self._wants(name, kind, hp):
                         continue
@@ -290,7 +298,7 @@ class Potions:
                         other.lights_up(spots[name][1], LOCKED)
                     rush = self._rushing(kind)
                     until = self.runner.clock() + LOCKED if drunk else self._rush[1] if rush else 0.0
-                    if other.press(spots[name], until, STEADY, **({"darken": RUSH_DARKEN} if rush else {})):
+                    if other.press(spots[name], until, STEADY if drunk or not rush else RUSH_STEADY, **({"darken": RUSH_DARKEN} if rush else {})):
                         drunk = True
                         results.append((kind, name, ""))
                     else:
@@ -300,13 +308,28 @@ class Potions:
         for kind, what, note in results:
             self._done(kind, what, not note, note or "在另一栏喝的", away=True)
 
+    def _find(self, names: list[str], kinds: list[str]) -> dict:
+        """这些药在现在这一栏的哪一格。抢着喝的时候没认全就接着看：要喝的那几瓶以前见过的都要认出来；没见过的不知道摆了几瓶，
+        只认出一瓶时多看一阵，另一瓶可能还被挡着。"""
+        other, spots = self.runner.other, {}
+        want = {name for kind in kinds for name in self._there.get(kind, ()) if name not in self.taken}
+        icons = {name for kind in kinds for name in POTION_KINDS[kind].icons}
+        while True:
+            spots = other.look(names)
+            seen = icons & spots.keys()
+            if self._rush is None or (want <= seen if want else seen == icons):
+                return spots
+            if self.runner.clock() >= self._rush[2] - (ONE_SEEN if seen and not want else 0):
+                return spots
+            self.runner.sleep(0.05)
+
     def _done(self, kind: str, what: str, drunk: bool, note: str, away: bool = False) -> None:
         failed = self._failed.get(what, 0)
         self._failed[what] = 0 if drunk else failed + 1
         if not drunk and self._rushing(kind) and note != NOWHERE and (note != COLD or self.runner.clock() < self._rush[2]):
             self._failed[what] = failed                     # 抢着喝：不歇，马上再试
         elif not drunk:
-            self._again[what] = self.runner.clock() + min(RETRY_MAX, (RETRY_SECONDS if note in (NOWHERE, COLD) else MISSED_SECONDS) * 2 ** failed)
+            self._again[what] = self.runner.clock() + min(RETRY_MAX, {NOWHERE: RETRY_SECONDS, COLD: RETRY_SECONDS, COVERED: COVERED_SECONDS}.get(note, MISSED_SECONDS) * 2 ** failed)
         elif kind != HEAL:
             self.taken.add(what)
         elif away:                                          # 在这一栏上的看图标亮没亮就知道，另一栏的看不到
