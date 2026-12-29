@@ -94,6 +94,60 @@ class Jobs(unittest.TestCase):
         self.assertEqual(job.argv, ["task", "farm"])
 
 
+class WrappingUp(unittest.TestCase):
+    """定时到点了，要正在跑的先收工：不结束进程，放个文件让任务自己停。"""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.flag = Path(folder.name) / "记录" / "收工"
+
+    def test_waits_for_the_task_and_drops_the_rest(self):
+        jobs = [R.Job("banquet", "巴力", ["task"], pausable=True, retries=5), R.Job("mail", "邮件领取", ["mail"])]
+        seen = []
+
+        def on_line(line):
+            if line == "第二趟":
+                seen.append((h.queue.wrap_up(), self.flag.is_file(), h.queue.wrap_up()))
+        process = FakeProcess(["第一趟", "第二趟", "回城了"], code=R.EARLY, on_line=on_line)
+        h = Harness([process], jobs, called_off=self.flag)
+        self.assertFalse(h.queue.run())
+        self.assertEqual((seen, h.queue.wrapped, self.flag.exists()), ([(True, True, False)], True, False))
+        self.assertNotIn("terminate", process.calls)
+        self.assertEqual((h.commands, h.waits), ([["task"]], []))                   # 不重试，后面的也不做
+        self.assertEqual(h.shown[-2:], ["回城了", "\n[收工] 邮件领取这次不做了"])
+
+    def test_already_finishing(self):
+        """最后一个任务正好做完了：照常算全部做完。"""
+        h = Harness([FakeProcess(["好"], on_line=lambda line: h.queue.wrap_up())], called_off=self.flag)
+        self.assertTrue(h.queue.run())
+
+    def test_no_more_retries(self):
+        h = Harness([FakeProcess(["坏了"], code=1)], [R.Job("farm", "波动门", ["task"], retries=5)], called_off=self.flag)
+        h.on_wait = h.queue.wrap_up
+        self.assertFalse(h.queue.run())
+        self.assertEqual(len(h.commands), 1)
+
+    def test_not_while_paused_or_stopped(self):
+        h = Harness([], called_off=self.flag)
+        h.queue._can_pause = True
+        h.queue.pause()
+        self.assertEqual((h.queue.wrap_up(), self.flag.exists()), (False, False))
+        h.queue.resume()
+        self.assertTrue(h.queue.wrap_up())
+        self.assertFalse(Harness([]).queue.wrap_up())                               # 命令行跑的没有定时
+        h = Harness([], called_off=self.flag)
+        h.queue.stop()
+        self.assertFalse(h.queue.wrap_up())
+
+    def test_leftover_flag_is_cleared(self):
+        self.flag.parent.mkdir()
+        self.flag.touch()
+        seen = []
+        Harness([FakeProcess(["开始"], on_line=lambda line: seen.append(self.flag.exists()))], called_off=self.flag).queue.run()
+        self.assertEqual(seen, [False])
+
+
 class Running(unittest.TestCase):
     def test_output_is_shown_line_by_line(self):
         h = Harness([FakeProcess(["第一行", "第二行"])])

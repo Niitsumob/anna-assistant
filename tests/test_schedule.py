@@ -17,7 +17,7 @@ def at(hour, minute=0, second=0, day=0):
 
 
 def plan(time="20:00", days=range(7), tasks=("mail",), on=True):
-    return {"time": time, "days": list(days), "tasks": list(tasks), "on": on}
+    return {"time": time, "days": list(days), "tasks": list(tasks), "on": on, "interrupt": False}
 
 
 class Saved(unittest.TestCase):
@@ -36,6 +36,17 @@ class Saved(unittest.TestCase):
                          [plan("09:30", [0, 6], ["mail", "wavegate"], False)])
         self.assertEqual(saved({"time": "09:30"}), [plan("09:30", tasks=[])])               # 没写星期几是每天
         self.assertEqual(saved({"time": "09:30", "days": [], "tasks": "mail"}), [plan("09:30", [], [])])
+        self.assertEqual([saved({"time": "09:30", "interrupt": one})[0]["interrupt"] for one in (True, 1, None)], [True, False, False])      # 以前存的没有这一项
+
+
+class CuttingIn(unittest.TestCase):
+    def test_only_the_one_that_asked(self):
+        one, other = plan("20:00", tasks=["mail"]), {**plan("20:05", tasks=["mail"]), "interrupt": True}
+        keeper = S.Timekeeper(at(19))
+        keeper.tick([one, other], at(20), True)
+        self.assertIsNone(keeper.cutting_in)
+        keeper.tick([one, other], at(20, 5), True)
+        self.assertIs(keeper.cutting_in.plan, other)
 
 
 class Times(unittest.TestCase):

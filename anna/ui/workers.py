@@ -47,7 +47,7 @@ class QueueThread(QThread):
     done = Signal(bool, float)
 
     def __init__(self, jobs: list[Job], log_folder: Path, version: str, *, cwd: Path, keys=None, recorder: Recorder | None = None,
-                 core: cloud.Shared | None = None):
+                 core: cloud.Shared | None = None, called_off: Path | None = None):
         super().__init__()
         if keys is None:
             from anna.platform.keys import Keyboard, Win32Keys
@@ -60,7 +60,7 @@ class QueueThread(QThread):
             callbacks = recorder.callbacks(lambda: self.queue.stopped, **callbacks)
         core = core or cloud.Shared()
         self.queue = TaskQueue(jobs, release_key=keys[0], release_mouse=keys[1], spawn=lambda command: runner.spawn(command, cwd, core.get()),
-                               log_folder=log_folder, version=version, **callbacks)
+                               log_folder=log_folder, called_off=called_off, version=version, **callbacks)
 
     def run(self) -> None:
         self.queue.run()

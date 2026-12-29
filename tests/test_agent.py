@@ -117,7 +117,7 @@ class Settings(Agent):
 
     def test_plans(self):
         found = self.call("settings", "--set", '{"plans": [{"time": "6:10", "tasks": ["mail"]}, {"time": "25:00", "tasks": ["mail"]}]}')
-        self.assertEqual(found["settings"]["plans"], [{"time": "06:10", "days": [0, 1, 2, 3, 4, 5, 6], "tasks": ["mail"], "on": True}])
+        self.assertEqual(found["settings"]["plans"], [{"time": "06:10", "days": [0, 1, 2, 3, 4, 5, 6], "tasks": ["mail"], "on": True, "interrupt": False}])
 
     def test_refused(self):
         for text, why in (("[1]", "JSON 对象"), ('{"乱写": 1}', "没有这些设置：乱写"), ('{"keys": {"top": ["没有这个键"], "bottom": []}}', "keys 要写成")):

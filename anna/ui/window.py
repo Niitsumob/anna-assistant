@@ -422,7 +422,7 @@ class MainWindow(QMainWindow):
         recorder = Recorder(self.home, queue, env=environment(self._game, self._admin), options=options, skills=skills,
                             diagnosing=chosen["diagnose"])
         self._recorder = recorder
-        thread = self._spawn_queue(queue, self.home.logs, VERSION, cwd=program_folder(), recorder=recorder, core=cloud.Shared())
+        thread = self._spawn_queue(queue, self.home.logs, VERSION, cwd=program_folder(), recorder=recorder, core=cloud.Shared(), called_off=self.home.called_off)
         thread.log.connect(self._log)
         thread.event.connect(self._event)
         thread.started_job.connect(lambda job: self.run_page.show_job(job.key, job.label, pausable=job.pausable))
@@ -488,17 +488,18 @@ class MainWindow(QMainWindow):
             self.run_page.log.write(f"[提示] {due.at:%H:%M} 的定时也不做了")
             self.save_settings()
         self.show_plans()
-        title = "已停止" if stopped else "全部做完了" if ok else "有任务没做完"
+        wrapped = queue.queue.wrapped and not stopped and not ok
+        title = "已停止" if stopped else "全部做完了" if ok else "已收工，接着做定时的任务" if wrapped else "有任务没做完"
         retried = f"自动重试过 {self.run_page.retried} 次。" if self.run_page.retried else ""
         if ok and self.run_page.skipped:
             retried += "有角色做不下去跳过了，是谁、为什么写在日志最后几行。"
         reason = ""
-        if not ok and not stopped:
+        if not ok and not stopped and not wrapped:
             reason = self._recorder.info["原因"]
             reason = f"原因：{reason}" if reason else "看日志里最后几行的原因。"
         if self._recorder.diagnosis is not None:    # 没出错也写：开着它就是要拿这些去查问题的
             self.run_page.log.write(f"[反馈] 这次的日志和诊断记录都在这个文件夹，整个发给开发的人就行。里面有很多游戏画面，可能有一两 GB：{self._recorder.folder}")
-        elif not ok and not stopped:
+        elif not ok and not stopped and not wrapped:
             self.run_page.log.write(f"[反馈] 这次的日志和截图都在这个文件夹，整个压缩了发给开发的人就行：{self._recorder.folder}")
         self.run_page.show_idle(title, f"用时 {duration(seconds)}。{retried}{reason}")
         if self._saw_reward:
@@ -514,7 +515,7 @@ class MainWindow(QMainWindow):
         coming = schedule.upcoming(self.settings["plans"], now)
         if self._timekeeper.waiting:
             due = self._timekeeper.waiting[0]
-            self.run_page.show_plan(f"{due.at:%H:%M} 的定时在等：{due.problem or '现在的任务做完就开始'}")
+            self.run_page.show_plan(f"{due.at:%H:%M} 的定时在等：{due.problem or ('打完手上这一把就开始' if self.queue is not None and self.queue.queue.wrapped else '现在的任务做完就开始')}")
         else:
             self.run_page.show_plan(f"下一次定时：{schedule.when_text(coming[0], now)}，{self._plan_names(coming[1])}" if coming else "")
         if (coming is not None) != self._awake:
@@ -536,6 +537,9 @@ class MainWindow(QMainWindow):
         due, missed = self._timekeeper.tick(self.settings["plans"], now, self.queue is not None)
         for gone in missed:
             write(f"[提示] {gone.at:%H:%M} 的定时（{self._plan_names(gone.plan)}）错过了：{gone.problem or '电脑那时候睡着了'}")
+        cutting = self._timekeeper.cutting_in if self.queue is not None else None
+        if cutting is not None and self.queue.queue.wrap_up():
+            write(f"[提示] {cutting.at:%H:%M} 到点了，正在跑的任务打完手上这一把就回城，接着做{self._plan_names(cutting.plan)}")
         started = False
         if due is not None:
             problem = self._start_planned(due)

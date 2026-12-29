@@ -1,10 +1,12 @@
 """定时开始：到了用户设的时间自己开始做任务。这里只算时间，不含界面，也不启动任务。
 
 一个定时是一个字典，存在设置里：`time` 是「时:分」，`days` 是星期几（0 是星期一，空的是只做一次），`tasks` 是做哪些，
-`on` 是开没开。助手要一直开着才会到点开始。
+`on` 是开没开，`interrupt` 是到点时还在跑别的任务的话，要不要打断它。助手要一直开着才会到点开始。
 
 到点时没法开始（在跑别的任务、游戏没开、电脑锁屏）就等着，能开始了马上开始。`LATE` 以后还不行就算错过，不再补：
 过了很久才突然抢走鼠标键盘，比没做更糟。在跑别的任务的那段时间不算在内。
+
+打断也不是马上停：打完手上这一把，回了城才换（用户 2026-12-29）。
 """
 
 from __future__ import annotations
@@ -38,7 +40,7 @@ def normalize(raw, known) -> list[dict]:
             continue
         days = item.get("days")
         plans.append({"time": at, "days": [day for day in range(7) if day in days] if isinstance(days, list) else list(range(7)),
-                      "tasks": known(item.get("tasks")), "on": item.get("on") is not False})
+                      "tasks": known(item.get("tasks")), "on": item.get("on") is not False, "interrupt": item.get("interrupt") is True})
     return plans
 
 
@@ -127,6 +129,11 @@ class Timekeeper:
                 due.deadline = max(due.deadline, now + LATE)
             return None, missed
         return (self.waiting[0] if self.waiting else None), missed
+
+    @property
+    def cutting_in(self) -> Due | None:
+        """等着的里面，要打断正在跑的任务的那一个。"""
+        return next((due for due in self.waiting if due.plan.get("interrupt")), None)
 
     def finish(self, due: Due) -> None:
         """这一次了结了。只做一次的顺便关掉。"""

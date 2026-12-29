@@ -26,10 +26,10 @@ class Queue(QObject):
     started_job, resumed_job = Signal(object), Signal(object)
     finished_job, done = Signal(object, bool, float), Signal(bool, float)
 
-    def __init__(self, jobs, folder, version, *, cwd, recorder, core):
+    def __init__(self, jobs, folder, version, *, cwd, recorder, core, called_off):
         super().__init__()
         self.jobs, self.folder, self.cwd, self.recorder, self.core = jobs, folder, cwd, recorder, core
-        self.calls, self.paused, self.stopped = [], False, False
+        self.calls, self.paused, self.stopped, self.wrapped, self.called_off = [], False, False, False, called_off
         self.queue = self
 
     def start(self):
@@ -46,6 +46,13 @@ class Queue(QObject):
     def resume(self):
         self.calls.append("resume")
         self.paused = False
+
+    def wrap_up(self):
+        if self.wrapped or self.paused:
+            return False
+        self.wrapped = True
+        self.calls.append("收工")
+        return True
 
     def stop(self, hard=False):
         self.calls.append("kill" if hard else "stop")
@@ -438,6 +445,43 @@ class WindowTest(UiTest):
         self.assertIsNone(window.queue)
         self.assertIn("20:30 的定时也不做了", self.said())
 
+    def test_interrupts_what_is_running(self):
+        """开着「到点打断」：正在跑的打完手上这一把就收工，接着做定时的；关着就等它全部做完（用户 2026-12-29）。"""
+        for on in (True, False):
+            window = self.planned(("20:00", ["mail"], {"interrupt": on}), checked=["wavegate"])
+            self.tick(19, 30)
+            window.start()
+            running = window.queue
+            self.assertEqual(running.called_off, self.home.called_off)
+            self.tick(19, 59)
+            self.assertNotIn("收工", running.calls)
+            for second in (0, 5, 10):
+                self.tick(20, 0, second)
+            self.assertEqual(running.calls.count("收工"), int(on))
+            self.assertIn("打完手上这一把就开始" if on else "现在的任务做完就开始", window.run_page._plan.text())
+            self.assertIs(window.queue, running)
+            self.assertEqual(self.said().count("打完手上这一把就回城"), int(on))
+            for minute in (8, 16, 24):                                              # 这一把打了很久，也不算错过
+                self.tick(20, minute)
+            running.done.emit(False, 5.0)
+            self.assertEqual("反馈" in self.said().rsplit("到点了", 1)[-1], not on)
+            self.tick(20, 26)
+            self.assertEqual([job.key for job in window.queue.jobs], ["mail"])
+            window.queue.done.emit(True, 1.0)
+            self.tearDown()
+            self.setUp()
+
+    def test_does_not_interrupt_a_pause(self):
+        """用户自己按了暂停：不去动它，继续了才收工。"""
+        window = self.planned(("20:00", ["mail"], {"interrupt": True}), checked=["wavegate"])
+        window.start()
+        window.toggle_pause()
+        self.tick(20)
+        self.assertNotIn("收工", window.queue.calls)
+        window.toggle_pause()
+        self.tick(20, 1)
+        self.assertIn("收工", window.queue.calls)
+
     def test_started_while_asking(self):
         """手动开始时弹着「上次没做完」，定时的先开始了：不能同时跑两个。"""
         window = self.planned(("20:00", ["mail"], {}), checked=["wavegate"])
@@ -455,15 +499,17 @@ class WindowTest(UiTest):
         self.assertEqual(window.run_page._plan.isHidden(), True)
         page.add()
         card, = page.cards
-        self.assertEqual(settings.load(self.home)["plans"], [{"time": "20:00", "days": [0, 1, 2, 3, 4, 5, 6], "tasks": ["wavegate"], "on": True}])
+        self.assertEqual(settings.load(self.home)["plans"], [{"time": "20:00", "days": [0, 1, 2, 3, 4, 5, 6], "tasks": ["wavegate"], "on": True, "interrupt": False}])
         self.assertEqual(card._when.text(), "每天，下一次是今天 20:00")
         card.time.setTime(card.time.time().fromString("18:30", "HH:mm"))
         card.tasks["mail"].click()
         card._all_days(False)
-        self.assertEqual(settings.load(self.home)["plans"], [{"time": "18:30", "days": [], "tasks": ["mail", "wavegate"], "on": True}])
+        self.assertEqual(settings.load(self.home)["plans"], [{"time": "18:30", "days": [], "tasks": ["mail", "wavegate"], "on": True, "interrupt": False}])
         self.assertEqual(window.run_page._plan.text(), "下一次定时：明天 18:30，邮件领取、波动门")
         card.days[2].click()
         self.assertEqual(card._when.text(), "每周三，下一次是明天 18:30")
+        card.interrupt.click()
+        self.assertTrue(settings.load(self.home)["plans"][0]["interrupt"])
         card.switch.click()
         self.assertEqual((card._when.text(), window.run_page._plan.isHidden()), ("每周三，现在关着", True))
         for name in ("mail", "wavegate"):

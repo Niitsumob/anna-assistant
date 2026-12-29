@@ -59,6 +59,11 @@ class Home:
         return self.root / "记录" / f"轮换断点-{dungeon}.json"
 
     @property
+    def called_off(self) -> Path:
+        """有这个文件，正在跑的任务打完手上这一把就收工，见 `runner.TaskQueue.wrap_up`。"""
+        return self.root / "记录" / "收工"
+
+    @property
     def claims(self) -> Path:
         return self.root / "记录" / "领奖记录.jsonl"
 

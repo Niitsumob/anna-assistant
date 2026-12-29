@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QHBoxLayout, QTimeEdit, QVBoxLayout, QWidget
 from anna import schedule
 from anna.config import settings
 from anna.ui import launch
-from anna.ui.widgets import Button, Card, Column, Flow, Switch, _NoWheel, label, set_tone
+from anna.ui.widgets import Button, Card, Column, Field, Flow, Switch, _NoWheel, label, set_tone
 
 
 class TimeBox(_NoWheel, QTimeEdit):
@@ -72,6 +72,9 @@ class PlanCard(Card):
             self.tasks[name] = chip
             flow.addWidget(chip)
         self.body.addWidget(chips)
+        self.interrupt = Switch(plan["interrupt"], tip="关着的话，等正在跑的任务全部做完才开始")
+        self.interrupt.toggled.connect(lambda on: self._set("interrupt", on))
+        self.body.addWidget(Field("到点打断正在跑的任务", self.interrupt, "打完手上这一把再回城，不会中途退出副本。被打断的任务留着断点，不会自动接着做。"))
 
     def _set(self, key: str, value) -> None:
         self.plan[key] = value
@@ -150,7 +153,7 @@ class PlansPage(QWidget):
     def add(self) -> None:
         """新的一个：每天、「运行」页上勾着的任务。"""
         tasks = [name for name in settings.PLANNABLE if name in self._settings["checked"] and name in self._settings["tasks"]]
-        self._settings["plans"].append({"time": schedule.USUAL_TIME, "days": list(range(7)), "tasks": tasks, "on": True})
+        self._settings["plans"].append({"time": schedule.USUAL_TIME, "days": list(range(7)), "tasks": tasks, "on": True, "interrupt": False})
         self.rebuild()
         self.changed.emit()
         self.cards[-1].time.setFocus()
