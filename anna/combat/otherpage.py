@@ -43,6 +43,8 @@ class OtherPage:
         self.home: str | None = None
         #: 真用出来过的技能在另一栏的哪一格。一场里不会换位置，图标灰着认不准的时候照它找
         self.known: dict[str, tuple[str, tuple[str, int]]] = {}
+        #: 按了 Shift 等多久没翻过去就再按、最多按几次。平时不改，见 `potions.Potions.rush`
+        self.turning = TURN_SECONDS, skillpage.SHIFT_TRIES
         #: 翻栏、找图标的时候怎么等：平时是干等，巴力那边要接着走位
         self.idle = None
         self._watch_at = float("-inf")
@@ -104,10 +106,11 @@ class OtherPage:
         return self.lost is None or self._back(self.lost)
 
     def _turn(self, before: skillpage.Look) -> bool:
-        for _ in range(skillpage.SHIFT_TRIES):
+        seconds, tries = self.turning
+        for _ in range(tries):
             self.runner.kb.tap("SHIFT")
             pressed = self.runner.clock()
-            while self.runner.clock() - pressed < TURN_SECONDS:
+            while self.runner.clock() - pressed < seconds:
                 self._rest(0.12)
                 frame = self._frame()
                 if frame is not None and before.turned(frame):

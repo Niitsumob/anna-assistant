@@ -73,6 +73,9 @@ PAGE_AREA = np.s_[608:636, 517:562, :3]
 PAGE_MIN = 0.70
 #: SHIFT 标记的明暗对比至少是正常时的几倍，才算没有被压暗
 LIT_MIN = 0.70
+#: SHIFT 标记要多像才算。它后面是透明的，地板很亮的时候只有 0.82 到 0.85，这时旁边的「A槽」「B槽」也认得出就算。以前一律要 0.86：药水那一栏明明
+#: 翻过去了，却当成没翻过去，又按了回来，药就没喝（2026-12-29 录像，密室）。八百多帧录像里，看得见的最低 0.67（正在淡出），看不见的全是 0
+SHIFT_SURE, SHIFT_LIKELY = 0.86, 0.74
 #: 变灰的技能格：三个颜色通道平均最多差多少（变灰的都在 6 以下，亮着的多在 25 以上），「Lv.」字样至少要多像
 GREY_MAX = 12
 LEVEL_MIN = 0.60
@@ -502,13 +505,17 @@ def _shift_mark(frame) -> tuple[float, float]:
 
 def shift_visible(frame) -> bool:
     """技能栏左边的 SHIFT 标记在不在。它在就说明技能栏画出来了。"""
-    return _shift_mark(frame)[0] >= .86
+    return _really(frame, _shift_mark(frame)[0])
+
+
+def _really(frame, score: float) -> bool:
+    return score >= SHIFT_SURE or score >= SHIFT_LIKELY and page(frame) is not None
 
 
 def lit(frame) -> bool:
     """技能栏是不是正常亮度。淡入淡出、被界面压暗的时候图标认不全，不能拿来下结论。"""
     score, contrast = _shift_mark(frame)
-    return score >= .86 and contrast >= LIT_MIN
+    return contrast >= LIT_MIN and _really(frame, score)
 
 
 @lru_cache(maxsize=None)
