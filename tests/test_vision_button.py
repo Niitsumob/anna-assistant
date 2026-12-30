@@ -116,6 +116,29 @@ class TownNotice(unittest.TestCase):
         self.assertIsNone(N.town_notice(None))
 
 
+EVENT, EVENT_OK = "ui/event_training_title.png", "ui/event_training_ok.png"
+
+
+class EventNotice(unittest.TestCase):
+    # 截图上标题贴在 (708,214)，「确认」贴在 (655,474)
+    def test_title_and_button(self):
+        self.assertEqual(N.town_notice(paste((EVENT, 708, 214), (EVENT_OK, 655, 474))), (681, 483))
+        self.assertEqual(N.town_notice(paste((EVENT, 728, 204), (EVENT_OK, 675, 464))), (701, 473))
+        self.assertIsNone(N.town_notice(paste((EVENT, 708, 214))))
+        self.assertIsNone(N.town_notice(paste((EVENT_OK, 655, 474))))
+        self.assertIsNone(N.town_notice(paste((EVENT, 708, 214), (EVENT_OK, 655, 560))))        # 按钮离标题的位置不对
+
+    def test_full_screen(self):
+        """全屏的画面缩小回来，字会错开一点。"""
+        big = cv2.resize(paste((EVENT, 708, 214), (EVENT_OK, 655, 474)), (1920, 1080), interpolation=cv2.INTER_CUBIC)
+        self.assertEqual(N.town_notice(cv2.resize(big, (1280, 720), interpolation=cv2.INTER_AREA)), (681, 483))
+
+    def test_other_pictures(self):
+        for picture in (GROUND, F.battle(seed=1), paste((TITLE, 560, 30))):
+            self.assertIsNone(N.event_notice(picture))
+        self.assertIsNone(N.event_notice(None))
+
+
 class ExpiryNotice(unittest.TestCase):
     # 提示文字贴在 (600,600)，中心 (645,607)：按钮范围从 (589,532) 起，空框范围从 (571,594) 起
     def test_box_and_button(self):

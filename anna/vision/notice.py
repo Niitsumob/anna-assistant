@@ -1,4 +1,4 @@
-"""会自己弹出来的提示：城镇公告（两种版式）、「道具过期」提醒，每天重置时的「每日作战区域入场限制已初始化」，打完副本的「额外奖励」，还有「某某没有作战区域入场道具」。
+"""会自己弹出来的提示：城镇公告（两种版式）、活动介绍（友情大特训）、「道具过期」提醒，每天重置时的「每日作战区域入场限制已初始化」，打完副本的「额外奖励」，还有「某某没有作战区域入场道具」。
 
 都要求标题（或提示文字）和按钮同时出现、相对位置也对得上，免得把别的对话框当成公告点掉。
 位置关系和分数线来自旧项目的实机截图。
@@ -21,6 +21,12 @@ TOWN_NOTICES = (
 )
 TOWN_OK = "ui/town_notice_ok.png"
 TOWN_OK_SIZE = (180, 54)
+
+#: 活动介绍的弹窗，进城镇时弹出来，多在换完角色以后（用户 2026-12-30 截图，活动到 2027-03-25）：标题的模板、找它的范围，
+#: 「确认」两个字的模板、找它的范围相对标题中心的偏移和大小。它挡住了后面的按钮，后面的城镇照样认得出来，所以不关掉会一直点空
+EVENT_TITLE = ("ui/event_training_title.png", (640, 150, 270, 160))
+EVENT_OK = ("ui/event_training_ok.png", (-150, 235, 112, 42))
+EVENT_MIN = 0.80
 
 EXPIRY_HINT = ("ui/expiry_today.png", (470, 515, 340, 185), 0.84)
 EXPIRY_OK = "ui/expiry_ok.png"
@@ -67,12 +73,30 @@ def bonus(frame) -> tuple[int, int] | None:
 
 
 def town_notice(frame) -> tuple[int, int] | None:
-    """城镇公告的确认按钮在哪。没有公告返回 None。"""
+    """城镇公告、活动介绍的确认按钮在哪。没有返回 None。"""
     for title, region, (dx, dy) in TOWN_NOTICES:
         at = button.find(frame, title, region)
         if at:
             return button.find(frame, TOWN_OK, (at[0] + dx, at[1] + dy, *TOWN_OK_SIZE))
-    return None
+    return event_notice(frame)
+
+
+def event_notice(frame) -> tuple[int, int] | None:
+    """活动介绍（友情大特训）的确认按钮在哪。没有返回 None。"""
+    frame = to_bgr(frame)
+    if frame is None:
+        return None
+    at = _soft_find(frame, EVENT_TITLE[0], EVENT_TITLE[1])
+    if at is None:
+        return None
+    name, (dx, dy, width, height) = EVENT_OK
+    return _soft_find(frame, name, (at[0] + dx, at[1] + dy, width, height))
+
+
+def _soft_find(frame, name: str, region: tuple[int, int, int, int]) -> tuple[int, int] | None:
+    left, top, width, height = region
+    score, (x, y) = _soft_match(cv2.cvtColor(frame[top:top + height, left:left + width], cv2.COLOR_BGR2GRAY), name)
+    return (left + x, top + y) if score >= EVENT_MIN else None
 
 
 def expiry_notice(frame) -> tuple[tuple[int, int], tuple[int, int] | None] | None:

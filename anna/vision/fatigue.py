@@ -57,6 +57,7 @@ def find(frame, reader: ocr.Reader | None = None) -> Window | None:
 
 
 def level(frame, window: Window, reader: ocr.Reader | None = None) -> int | None:
-    """现在的疲劳度。读不出返回 None。"""
+    """窗口上写的疲劳度：喝完选中的这一瓶以后是多少，不是现在多少（2026-12-30 日志：写着 40，喝完正好打 4 把，写着 200 正好打 20 把，
+    一把 10 点）。没有选中的就是现在的。读不出返回 None。"""
     read = re.search(r"(\d{1,3})\s*/\s*\d{2,3}", ocr.line(normalize(frame), _around(window.use, LEVEL_AT), reader))
     return int(read[1]) if read else None
