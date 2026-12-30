@@ -64,7 +64,7 @@ LIMIT = 16 * 1024 * 1024
 ENV = "ANNA_CORE"
 #: 同一轮里上一次联网确认的回执，用这个环境变量交给下一个任务进程
 KEPT = "ANNA_KEPT"
-#: 打开软件时那次验证带回来的免验证时段，用这个环境变量交给任务进程
+#: 打开软件时收到的免联网时段，用这个环境变量交给任务进程
 FREE = "ANNA_FREE"
 #: 任务进程用这个退出码表示「联系不上服务器」：不算任务失败，等网好了接着做
 CUT = 31
@@ -449,7 +449,7 @@ def bind(qq: str, code: str) -> None:
         raise NotBound(str(said.get("why") or "没有通过核对，请重新获取授权码"))
 
 
-#: 上一次取到的核心，和服务器给的免验证时段：(核心, 交给任务进程的回执, 服务器的时间减去本机开机的时间, [(开始, 结束)])
+#: 上一次取到的核心，和服务器给的免联网时段：(核心, 交给任务进程的回执, 服务器的时间减去本机开机的时间, [(开始, 结束)])
 _lately: tuple[bytes, str, float, list[tuple[int, int]]] | None = None
 
 
@@ -471,7 +471,7 @@ def _remember(core: bytes, said: dict, reply: dict, began: float) -> None:
 
 
 def _free_now() -> bytes | None:
-    """正在免验证时段里：返回上一次取到的核心。时间从开机算，改电脑的时间没有用。"""
+    """正在免联网时段里：返回上一次取到的核心。时间从开机算，改电脑的时间没有用。"""
     if _lately is not None:
         core, _, ahead, spans = _lately
         if any(start <= time.monotonic() + ahead < end for start, end in spans):
@@ -578,14 +578,14 @@ kept = free = ""
 
 
 class Shared:
-    """一轮任务共用的一份核心：第一次用到时才去取，取到了就一直用这一份，这一轮不再重复下载。免验证时段里用打开软件时取的。"""
+    """一轮任务共用的一份核心：第一次用到时才去取，取到了就一直用这一份，这一轮不再重复下载。免联网时段里用打开软件时取的。"""
 
     def __init__(self, core: bytes | None = None) -> None:
         self._core = core
         self.kept = ""                      # 这一轮最近一次联网确认的回执
 
     def keep(self, kept: str) -> None:
-        """空的是被拒绝了：回执和免验证时段都作废。"""
+        """空的是被拒绝了：回执和免联网时段都作废。"""
         self.kept = kept
         if not kept:
             forget()
