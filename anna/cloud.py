@@ -38,7 +38,7 @@ from anna.version import VERSION
 URL = "https://an1.sixarea.top:8443"
 #: 上面那个名字指向的地址。有的电脑把名字解析错了（hosts 被改、DNS 坏了），连不上时直接连它。换服务器要一起改
 SPARE = "103.242.2.128"
-#: 备用线路：另一台电脑，把连接原样转给服务器，看不到内容。上面两条都连不上时走它。不走系统代理，证书照样核对。空的就是没有
+#: 备用服务器：平常那台连不上、出了问题时问它。不走系统代理，证书照样核对。空的就是没有
 RELAY = "an2.sixarea.top"
 VERIFY = "c640d3742504fbb28efd622ef054b981bf7e6f38451493df64443751972618c5"
 RELEASE_KEY = "fa9dedc48b1e6dfe82bde08c31fd607fe382e28c5465d153381f970961eb28d3"
@@ -333,7 +333,12 @@ def _open(address: str, body: bytes, timeout: float):
                                       *([_PinnedHandler(_link(to))] if PINS else []))
         try:
             answer = opener.open(sent, timeout=timeout)
-        except error.HTTPError:             # 已经连到服务器了
+        except error.HTTPError as problem:  # 已经连到服务器了
+            if problem.code in (502, 503, 504) and relayed(address):     # 可是它自己出了问题，没收下请求：换备用线路
+                problem.close()
+                trouble = trouble if real else problem
+                real = True
+                continue
             _direct, _spare = _direct if to else direct, to
             raise
         except error.URLError as problem:   # 还没连上，请求没发出去，换一条路再发不会重复
