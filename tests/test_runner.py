@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from anna import cloud  # noqa: E402
 from anna import events as E  # noqa: E402
 from anna import runner as R  # noqa: E402
 
@@ -479,7 +480,7 @@ def failing(reason="进不了波动门", code=1, then=lambda: None):
 class Retrying(unittest.TestCase):
     """失败了自己再来。等待是假的，记在 `waits` 里。"""
 
-    def queue(self, *processes, retries=3, rotation=True, marks=("银河",)):
+    def queue(self, *processes, retries=3, rotation=True, marks=("银河",), **extra):
         """`marks` 是断点依次走到的地方，最后一个一直用下去；None 是没有断点。"""
         self.mark = list(marks)
 
@@ -488,7 +489,7 @@ class Retrying(unittest.TestCase):
         more = dict(pausable=True, resume_argv=["--resume"], skip_argv=["--skip-current"], has_progress=lambda: at() is not None, mark=at,
                     stuck=lambda: at() or "") if rotation else {}
         self.job = R.Job("farm", "波动门", ["farm"], retries=retries, **more)
-        self.h = Harness(processes, [self.job])
+        self.h = Harness(processes, [self.job], **extra)
         return self.h
 
     def move(self):
@@ -633,6 +634,78 @@ class Retrying(unittest.TestCase):
         h.on_wait = lambda: paused.append(h.queue.pause())
         self.assertTrue(h.queue.run())
         self.assertEqual(paused, [False])
+
+    # 连不上服务器
+
+    def cut(self, then=lambda: None):
+        return failing("联系不上服务器", cloud.CUT, then)
+
+    def test_offline_is_not_a_failure(self):
+        """等到通了再照原来的命令来一次：不占重试次数，不跳过角色，设成失败就停的也等。"""
+        for retries in (0, 3):
+            answers = [False] * 10 + [True] * 9
+            h = self.queue(*[self.cut() for _ in range(5)], FakeProcess(["好了"]), retries=retries, online=lambda: answers.pop(0))
+            self.assertTrue(h.queue.run())
+            self.assertEqual((h.commands, h.waits), ([["farm"]] * 6, [30] * 15))
+            self.assertEqual((self.said(), self.told("retry"), self.told("offline")[0], self.told("online")[0]),
+                             ([], [], {"seconds": 3600, "reason": "联系不上服务器"}, {"seconds": 330}))
+            self.assertFalse(any("退出码" in line for line in h.shown))
+
+    def test_offline_before_the_process_starts(self):
+        h = self.queue(cloud.Unreachable("连不上"), FakeProcess(), rotation=False)
+        self.assertTrue(h.queue.run())
+        self.assertEqual(h.waits, [30])
+
+    def test_offline_halfway_goes_on_from_the_checkpoint(self):
+        h = self.queue(self.cut(self.move), FakeProcess(), marks=("银河", "塞特"))
+        self.assertTrue(h.queue.run())
+        self.assertEqual(h.commands, [["farm"], ["farm", "--resume"]])
+
+    def test_offline_while_skipping_a_role(self):
+        """正要跳过一个角色时断网：通了还是跳过它。跳过以后往前走了才断的，不能再多跳一个。"""
+        for moves, after in ((False, ["farm", "--resume", "--skip-current"]), (True, ["farm", "--resume"])):
+            h = self.queue(failing(), self.cut(self.move if moves else lambda: None), FakeProcess(), retries=1, marks=("银河", "塞特"))
+            self.assertTrue(h.queue.run())
+            self.assertEqual(h.commands[1:], [["farm", "--resume", "--skip-current"], after])
+            self.assertIn("跳过了 银河", self.said()[-1])
+
+    def test_offline_too_long(self):
+        """最多等一小时，几个任务合起来算；中间联系上过就重新算。"""
+        jobs = [R.Job(name, name, [name], retries=3) for name in "甲乙丙"]
+        kept = FakeProcess([E.encode("kept", text="回执")], code=cloud.CUT)
+        h = Harness([self.cut(), self.cut(), kept, FakeProcess()], jobs, online=lambda: len(h.commands) == 3)
+        self.assertFalse(h.queue.run())
+        self.assertEqual((h.commands, len(h.waits)), ([["甲"], ["乙"], ["丙"], ["丙"]], 121))
+        self.assertEqual([item[2] for item in h.happened if item[0] == "finished"], [False, False, True])
+        self.assertEqual(sum("放弃这个任务" in line for line in h.shown), 2)
+
+    def test_offline_and_stopped_or_wrapped_up(self):
+        for act in ("stop", "wrap"):
+            with tempfile.TemporaryDirectory() as folder:
+                h = self.queue(self.cut(), called_off=Path(folder) / "收工", online=lambda: self.fail("不用再看了"))
+                h.on_wait = h.queue.stop if act == "stop" else h.queue.wrap_up
+                self.assertFalse(h.queue.run())
+                self.assertEqual((len(h.commands), h.waits), (1, [30]))
+
+    def test_offline_and_paused(self):
+        h = self.queue(self.cut(), FakeProcess())
+        h.on_wait = h.queue.pause
+        show = h.queue._on_log
+        h.queue._on_log = lambda text: (show(text), text.startswith("[暂停]") and h.queue.resume())
+        self.assertTrue(h.queue.run())
+        self.assertEqual((len(h.commands), h.waits), (2, [30]))
+
+    def test_offline_after_everybody_played(self):
+        h = self.queue(FakeProcess([E.encode("progress"), "断了"], code=cloud.CUT, on_line=lambda line: line == "断了" and self.move()), marks=("银河", None))
+        self.assertFalse(h.queue.run())
+        self.assertEqual((len(h.commands), h.waits), (1, []))
+
+    def test_receipt_is_kept(self):
+        """回执交给下一个任务，不给界面和反馈包看；空的是被拒绝了。"""
+        kept = []
+        h = self.queue(FakeProcess([E.encode("kept", text="回执"), E.encode("kept", text="")], code=R.POINTLESS), keep=kept.append)
+        h.queue.run()
+        self.assertEqual((kept, self.told("kept"), any("回执" in line for line in h.shown)), (["回执", ""], [], False))
 
     def test_real_waiting_ends_at_once(self):
         for act in ("stop", "pause"):

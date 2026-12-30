@@ -15,7 +15,7 @@ CONTEXT = b"anna/session/v3\0"
 OPS = ("bind", "core", "tick")
 STATES = ("active", "waiting", "blocked", "update", "refused", "clock")
 FIELDS = ("op", "device", "stamp", "nonce", "release", "share", "qq", "code", "proof",
-          "app", "state", "why", "exp", "now", "payload", "signature", "core", "delivery", "digest", "issued")
+          "app", "state", "why", "exp", "now", "payload", "signature", "core", "delivery", "digest", "issued", "free")
 ENUMS = {"op": OPS, "state": STATES}
 NUMBERS = {"stamp", "exp", "issued", "now"}
 MAX = 16 * 1024 * 1024

@@ -204,8 +204,8 @@ def _run_queue(home: Home, jobs, recorder: feedback.Recorder, arguments) -> bool
     stop_file = home.root / STOP_FILE
     stop_file.unlink(missing_ok=True)
     queue, core = None, cloud.Shared()
-    queue = TaskQueue(jobs, release_key=keys[0], release_mouse=keys[1], spawn=lambda command: spawn(command, program_folder(), core.get()), log_folder=home.logs,
-                      version=version.VERSION, **recorder.callbacks(lambda: queue.stopped, on_log=_say))
+    queue = TaskQueue(jobs, release_key=keys[0], release_mouse=keys[1], spawn=lambda command: spawn(command, program_folder(), core.get(), core.notes),
+                      online=cloud.online, keep=core.keep, log_folder=home.logs, version=version.VERSION, **recorder.callbacks(lambda: queue.stopped, on_log=_say))
     done = threading.Event()
 
     def halt(reason: str) -> None:

@@ -466,7 +466,7 @@ class LogView(QTextEdit):
         if "[奖励]" in line:
             for color, name in COLOR_LABELS.items():
                 text = re.sub(rf"({name}门 [^ &]+)", rf'<span style="color:{theme.GATES[color]}">\1</span>', text)
-        elif re.search(r"\[警告\]|\[提示\]|\[暂停\]|\[恢复\]|\[重试\]", line):
+        elif re.search(r"\[警告\]|\[提示\]|\[暂停\]|\[恢复\]|\[重试\]|\[联网\]", line):
             text = f'<span style="color:{palette.warn}">{text}</span>'
         elif re.search(r"失败|中止|\[启动失败\]|\[退出码|出错", line):
             text = f'<span style="color:{palette.bad}">{text}</span>'
@@ -622,7 +622,7 @@ class RunPage(QWidget):
         self._clock.timeout.connect(self._tick)
         self._new_count()
         self._started = self._paused_at = None
-        self._waiting = None                    # 等着重试：(到什么时候, 倒数前面的话, 后面的话)
+        self._waiting = None                    # 等着重试：(到什么时候, 按剩下的秒数写成一句话)
         self.rebuild()
         self.show_idle()
 
@@ -915,13 +915,23 @@ class RunPage(QWidget):
         """失败了，过一会儿自己再来。"""
         count = f"{retry['failures']}/{retry['limit']}"
         what = f"跳过{retry['skip']}，接着往下做" if retry["skip"] else "自动重试"
-        self._waiting = time.monotonic() + retry["seconds"], f"第 {retry['failures']} 次失败：{retry['reason']}。", f" 秒后{what}（{count}）"
+        self._waiting = time.monotonic() + retry["seconds"], lambda left: f"第 {retry['failures']} 次失败：{retry['reason']}。{left} 秒后{what}（{count}）"
         if name in self.rows:
             self.rows[name].set_state(f"等着重试 {count}", "warn")
         self._tick()
 
     def show_restarted(self, name: str) -> None:
         self.retried += 1
+        self.show_online(name)
+
+    def show_offline(self, name: str, seconds: int) -> None:
+        """连不上服务器，等网络恢复。不算失败。"""
+        self._waiting = time.monotonic() + seconds, lambda left: f"连不上服务器，网络恢复后自动接着做（最多再等 {duration(left)}）"
+        if name in self.rows:
+            self.rows[name].set_state("等网络恢复", "warn")
+        self._tick()
+
+    def show_online(self, name: str) -> None:
         self._waiting = None
         if name in self.rows:
             self.rows[name].set_state("进行中", "accent")
@@ -954,8 +964,8 @@ class RunPage(QWidget):
         if self._started is None:
             return
         if self._waiting:
-            until, before, after = self._waiting
-            self._detail.setText(f"{before}{max(0, round(until - time.monotonic()))}{after}")
+            until, words = self._waiting
+            self._detail.setText(words(max(0, round(until - time.monotonic()))))
             return
         elapsed = duration((self._paused_at or time.monotonic()) - self._started)
         state = "已暂停" if self._paused_at is not None else "已运行"

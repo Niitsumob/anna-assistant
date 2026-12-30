@@ -59,7 +59,8 @@ class QueueThread(QThread):
         if recorder is not None:
             callbacks = recorder.callbacks(lambda: self.queue.stopped, **callbacks)
         core = core or cloud.Shared()
-        self.queue = TaskQueue(jobs, release_key=keys[0], release_mouse=keys[1], spawn=lambda command: runner.spawn(command, cwd, core.get()),
+        self.queue = TaskQueue(jobs, release_key=keys[0], release_mouse=keys[1], spawn=lambda command: runner.spawn(command, cwd, core.get(), core.notes),
+                               online=cloud.online, keep=core.keep,
                                log_folder=log_folder, called_off=called_off, version=version, **callbacks)
 
     def run(self) -> None:

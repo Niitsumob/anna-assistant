@@ -13,12 +13,13 @@ from anna import cloud
 
 
 def main(argv: list[str] | None = None) -> int:
+    cloud.kept, cloud.free = os.environ.pop(cloud.KEPT, ""), os.environ.pop(cloud.FREE, "")
     try:
         core = sys.stdin.buffer.read(cloud.LIMIT + 1) if os.environ.pop(cloud.ENV, "") == "stdin" else cloud.fetch()
         commit = cloud.install(core)
     except cloud.Refused as problem:
         print(f"[启动失败] {problem}", flush=True)
-        return 1 if problem.code is None else problem.code
+        return problem.code
     del core
     print(f"[核心] {commit}", flush=True)
     from anna import task_impl

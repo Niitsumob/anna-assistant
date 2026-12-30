@@ -56,7 +56,7 @@ class Agent(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def spawn(self, command, cwd, core):
+    def spawn(self, command, cwd, core, notes):
         self.commands.append(command)
         return runner.spawn([sys.executable, "-X", "utf8", "-u", "-c", self.program], cwd)
 

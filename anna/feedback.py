@@ -136,7 +136,7 @@ class Recorder:
         for line in text.split("\n"):
             if line.strip():
                 self._line(LOG, f"{self._at():9.2f}  {line}")
-                if not line.startswith(("[退出码", "[重试]", "[截图", "[诊断")):
+                if not line.startswith(("[退出码", "[重试]", "[联网]", "[截图", "[诊断")):
                     self._last = line.strip()
                 if line.startswith("[截图") and "已保存到" in line:
                     self._collect()
@@ -164,6 +164,9 @@ class Recorder:
                 self._save()                # 马上存：后面助手自己也可能出事
             except OSError:
                 pass
+        elif event.kind == "online":            # 断过网，等了多久
+            self.info["任务"][self._jobs.index(job)].setdefault("断网", []).append({"时间": self._at(), "等了": event.data["seconds"]})
+            self.info["原因"] = self._reason_before
         self.event(event.kind, event.data)
 
     def _start(self, job: Job) -> None:

@@ -223,6 +223,14 @@ class WindowTest(UiTest):
         self.assertEqual(page.rewards._total.text(), "1 个角色，通关 2 趟，领奖 2 次")
         queue.event.emit(job, events.Event("retry", {"failures": 3, "limit": 3, "seconds": 30, "reason": "卡住", "skip": "塞特"}))
         self.assertIn("跳过塞特，接着往下做（3/3）", page._detail.text())
+        queue.event.emit(job, events.Event("restarted", {"resume": True}))
+        with mock.patch("anna.ui.page_run.time.monotonic", return_value=page._started + 1):     # 断网：等，不算重试
+            queue.event.emit(job, events.Event("offline", {"seconds": 3600, "reason": "x"}))
+            self.assertEqual((page._detail.text(), page.rows["wavegate"].state.text()), ("连不上服务器，网络恢复后自动接着做（最多再等 1 小时 00 分）", "等网络恢复"))
+        queue.event.emit(job, events.Event("online", {"seconds": 60}))
+        self.assertEqual((page.rows["wavegate"].state.text(), page.retried), ("进行中", 2))
+        page.retried = 1
+        queue.event.emit(job, events.Event("retry", {"failures": 3, "limit": 3, "seconds": 30, "reason": "卡住", "skip": "塞特"}))
         page.show_paused(True)                                                      # 等着的时候点暂停
         self.assertIn("已暂停", page._detail.text())
         page.show_paused(False)

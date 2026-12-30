@@ -38,6 +38,8 @@ from anna.version import VERSION
 URL = "https://an1.sixarea.top:8443"
 #: 上面那个名字指向的地址。有的电脑把名字解析错了（hosts 被改、DNS 坏了），连不上时直接连它。换服务器要一起改
 SPARE = "103.242.2.128"
+#: 备用线路：另一台电脑，把连接原样转给服务器，看不到内容。上面两条都连不上时走它。不走系统代理，证书照样核对。空的就是没有
+RELAY = "an2.sixarea.top"
 VERIFY = "c640d3742504fbb28efd622ef054b981bf7e6f38451493df64443751972618c5"
 RELEASE_KEY = "fa9dedc48b1e6dfe82bde08c31fd607fe382e28c5465d153381f970961eb28d3"
 #: 换密钥时新旧并存：编号 → 公钥。对方说了用的是哪个编号就用哪个；没说，或者这里没有那个编号，就用上面两个
@@ -60,13 +62,19 @@ WAITS = (1.0, 3.0)
 LIMIT = 16 * 1024 * 1024
 #: 任务进程看到这个环境变量，就从标准输入读核心，不自己联网
 ENV = "ANNA_CORE"
+#: 同一轮里上一次联网确认的回执，用这个环境变量交给下一个任务进程
+KEPT = "ANNA_KEPT"
+#: 打开软件时那次验证带回来的免验证时段，用这个环境变量交给任务进程
+FREE = "ANNA_FREE"
+#: 任务进程用这个退出码表示「联系不上服务器」：不算任务失败，等网好了接着做
+CUT = 31
 #: 核心要用到的外部模块。打包工具看不到核心的源码，要按这里把它们带进程序；打核心包的时候会核对有没有漏
 NEEDS = ("abc", "argparse", "collections", "contextlib", "ctypes", "cv2", "dataclasses", "datetime", "enum", "importlib", "json", "maa.library", "math",
          "cryptography.exceptions", "cryptography.hazmat.primitives.asymmetric.ed25519", "secrets", "threading", "concurrent.futures", "struct", "numpy", "pathlib", "random", "re", "statistics", "sys", "time", "traceback", "typing")
 
 
 class Refused(Exception):
-    """不能开始。内容直接给用户看。`code` 是任务进程该用的退出码：2 是再试也一样，空的是可以再试。"""
+    """不能开始。内容直接给用户看。`code` 是任务进程该用的退出码：2 是再试也一样，`CUT` 是等网好了再试。"""
 
     code: int | None = 2
 
@@ -74,7 +82,7 @@ class Refused(Exception):
 class Offline(Refused):
     """没能完成验证，但不是被拒绝：断网、服务器出问题、网络被劫持。过一会儿可能就好了。"""
 
-    code = None
+    code = CUT
 
 
 class Unreachable(Offline):
@@ -169,12 +177,16 @@ class _Pinned(http.client.HTTPSConnection):
             raise problem
 
 
-class _Spare(_Pinned):
-    """不解析名字，直接连 `SPARE`。别的都一样，证书照样核对。"""
+def _link(to: str = "") -> type[_Pinned]:
+    """`to` 不是空的就改连这个地址（`SPARE` 或 `RELAY`）。别的都一样，证书照样核对。"""
+    if not to:
+        return _Pinned
 
-    def __init__(self, *args, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self._create_connection = lambda address, *rest, **more: socket.create_connection((SPARE, address[1]), *rest, **more)
+    class Other(_Pinned):
+        def __init__(self, *args, **kwargs) -> None:
+            super().__init__(*args, **kwargs)
+            self._create_connection = lambda address, *rest, **more: socket.create_connection((to, address[1]), *rest, **more)
+    return Other
 
 
 def _context() -> ssl.SSLContext:
@@ -192,9 +204,9 @@ class _PinnedHandler(request.HTTPSHandler):
         return self.do_open(self._link, req, context=_context())
 
 
-def knock(host: str, port: int, timeout: float, spare: bool = False) -> int:
-    """不经过代理，直接连服务器、核对证书、问一句。返回回应的状态码。什么内容都不带。`spare` 是不解析名字，连 `SPARE`。"""
-    link = (_Spare if spare else _Pinned)(host, port, timeout=timeout, context=_context())
+def knock(host: str, port: int, timeout: float, to: str = "") -> int:
+    """不经过代理，直接连服务器、核对证书、问一句。返回回应的状态码。什么内容都不带。`to` 是改连哪个地址，见 `_link`。"""
+    link = _link(to)(host, port, timeout=timeout, context=_context())
     try:
         link.request("GET", "/")
         return link.getresponse().status
@@ -265,10 +277,20 @@ def _why(address: str, problem: BaseException) -> str:
     return f"连不上激活服务器：{text}（{mark(problem)}）"
 
 
+def _ours(address: str) -> bool:
+    """是我们的服务器，而且有指纹可核对：这样的才能换一个地址连。"""
+    return bool(PINS) and parse.urlsplit(address).hostname == parse.urlsplit(URL).hostname
+
+
+def relayed(address: str) -> bool:
+    """这个地址有没有备用线路。"""
+    return bool(RELAY) and _ours(address)
+
+
 def astray(address: str) -> bool:
     """这台电脑上，服务器的名字解析不出来，或者解析成了别的地址。别家的网址、没有指纹可核对的不管。"""
     parts = parse.urlsplit(address)
-    if not (SPARE and PINS) or parts.hostname != parse.urlsplit(URL).hostname:
+    if not SPARE or not _ours(address):
         return False
     try:
         return SPARE not in {found[4][0] for found in socket.getaddrinfo(parts.hostname, parts.port or 443, type=socket.SOCK_STREAM)}
@@ -278,41 +300,50 @@ def astray(address: str) -> bool:
 
 #: 上次经过系统代理没连上，这次先直接连
 _direct = False
-#: 上次是不解析名字、直接连 `SPARE` 才通的，这次先这样连
-_spare = False
+#: 上次是改连这个地址才通的（`SPARE` 或 `RELAY`），这次先连它。空的是平常那样连
+_spare = ""
 
 
 def _ways(address: str):
-    """依次可以试的路：(绕不绕过代理, 是不是直接连 `SPARE`)。前一条没连上才会来问下一条。"""
+    """依次可以试的路：(绕不绕过代理, 改连哪个地址)。前一条没连上才会来问下一条。"""
     first = _spare
     if first:
-        yield True, True
-    yield from ((_direct, False), (not _direct, False)) if proxy(address) else ((False, False),)
-    if not first and astray(address):
-        yield True, True
+        yield True, first
+    yield from ((_direct, ""), (not _direct, "")) if proxy(address) else ((False, ""),)
+    if first != SPARE and astray(address):
+        yield True, SPARE
+    if first != RELAY and relayed(address):
+        yield True, RELAY
+
+
+def _broken(address: str, direct: bool, to: str) -> None:
+    """这条路连上了，但是半路断了：下一次换一条。经过代理的下次直接连，直接连的下次走备用线路，备用线路的下次照平常那样连。"""
+    global _direct, _spare
+    through = bool(proxy(address)) and not direct
+    _direct, _spare = _direct if to else through, RELAY if not (to or through) and relayed(address) else ""
 
 
 def _open(address: str, body: bytes, timeout: float):
-    """平常的路连不上就换一条：有系统代理的绕过它（反过来也一样），名字解析错了的直接连 `SPARE`。哪条路通就一直用哪条。"""
+    """平常的路连不上就换一条：有系统代理的绕过它（反过来也一样），名字解析错了的直接连 `SPARE`，再不行走备用线路。哪条路通就一直用哪条。"""
     global _direct, _spare
     trouble, real = None, False             # 直接连 `SPARE` 是怎么断的，比名字解析错了那条路上的说得准
-    for direct, spare in _ways(address):
+    for direct, to in _ways(address):
         sent = request.Request(address, body, {"Content-Type": "application/octet-stream"})       # 走过代理的会被改掉地址，不能接着用
         opener = request.build_opener(_Straight, *([request.ProxyHandler({})] if direct else []),
-                                      *([_PinnedHandler(_Spare if spare else _Pinned)] if PINS else []))
+                                      *([_PinnedHandler(_link(to))] if PINS else []))
         try:
             answer = opener.open(sent, timeout=timeout)
         except error.HTTPError:             # 已经连到服务器了
-            _direct, _spare = _direct if spare else direct, spare
+            _direct, _spare = _direct if to else direct, to
             raise
         except error.URLError as problem:   # 还没连上，请求没发出去，换一条路再发不会重复
-            if spare or not real:
-                trouble, real = problem, spare
+            if trouble is None or to == SPARE or not (real or to):        # 备用线路为什么不通，用户不用管
+                trouble, real = problem, to == SPARE
         except (OSError, http.client.HTTPException):    # 请求可能已经到了，服务器不收第二遍，留到下一次再换
-            _direct, _spare = _direct if spare else bool(proxy(address)) and not direct, False
+            _broken(address, direct, to)
             raise
         else:
-            _direct, _spare = _direct if spare else direct, spare
+            _direct, _spare = _direct if to else direct, to
             return answer
     raise trouble
 
@@ -320,7 +351,11 @@ def _open(address: str, body: bytes, timeout: float):
 def _post(address: str, body: bytes, timeout: float = TIMEOUT) -> bytes:
     try:
         with _open(address, body, timeout) as response:
-            raw = response.read(LIMIT + 1)
+            try:
+                raw = response.read(LIMIT + 1)
+            except (OSError, http.client.HTTPException):
+                _broken(address, _direct, _spare)
+                raise
     except error.HTTPError as problem:
         problem.close()
         raise Offline(f"激活服务器暂时用不了（{problem.code}），请过一会儿再试") from problem
@@ -348,6 +383,18 @@ def _server() -> str:
     if not re.fullmatch(r"v\d+\.\d+\.\d+", VERSION):
         raise Refused("开发版不能联网取任务核心，请下载官方完整包")
     return URL.rstrip("/")
+
+
+def online(timeout: float = 5.0) -> bool:
+    """服务器现在用得了吗。只问一声，什么内容都不带。"""
+    try:
+        with _open(_server() + "/v3", b"", timeout):
+            return True
+    except error.HTTPError as problem:      # 空的请求它不收，不过说明它在
+        problem.close()
+        return problem.code < 500
+    except (OSError, http.client.HTTPException, Refused):
+        return False
 
 
 def _key(keys: dict[str, str], default: str, kid) -> Ed25519PublicKey:
@@ -397,9 +444,40 @@ def bind(qq: str, code: str) -> None:
         raise NotBound(str(said.get("why") or "没有通过核对，请重新获取授权码"))
 
 
+#: 上一次取到的核心，和服务器给的免验证时段：(核心, 交给任务进程的回执, 服务器的时间减去本机开机的时间, [(开始, 结束)])
+_lately: tuple[bytes, str, float, list[tuple[int, int]]] | None = None
+
+
+def forget() -> None:
+    global _lately
+    _lately = None
+
+
+def _remember(core: bytes, said: dict, reply: dict, began: float) -> None:
+    """时段是服务器签过名的，核心自己还会再核对一遍。没有设时段的什么都不记。"""
+    global _lately
+    try:
+        spans = [tuple(map(int, one.split("-"))) for one in said["free"].split(",")]
+        if any(len(one) != 2 for one in spans):
+            raise ValueError
+        _lately = core, f"{began}|{said['nonce']}|{reply['payload']}|{reply['signature']}", said["issued"] - began, spans
+    except (AttributeError, KeyError, TypeError, ValueError):
+        _lately = None
+
+
+def _free_now() -> bytes | None:
+    """正在免验证时段里：返回上一次取到的核心。时间从开机算，改电脑的时间没有用。"""
+    if _lately is not None:
+        core, _, ahead, spans = _lately
+        if any(start <= time.monotonic() + ahead < end for start, end in spans):
+            return core
+    return None
+
+
 def fetch(waits=WAITS, sleep=time.sleep) -> bytes:
     """连不上时按 `waits` 再试几次。"""
     for wait in (*waits, None):
+        began = time.monotonic()
         try:
             said, reply, share = _ask("core")
             break
@@ -407,7 +485,11 @@ def fetch(waits=WAITS, sleep=time.sleep) -> bytes:
             if wait is None:
                 raise
             sleep(wait)
+        except Refused:
+            forget()
+            raise
     if said["state"] != "active":
+        forget()
         raise NotActivated("这台电脑还没有激活。请重新打开安娜小助手，按提示激活")
     try:
         sealed = base64.b64decode(reply["core"], validate=True)
@@ -422,6 +504,7 @@ def fetch(waits=WAITS, sleep=time.sleep) -> bytes:
         raw = bytes.fromhex(reply["payload"])
         core = RECEIPT + len(raw).to_bytes(4, "big") + raw + bytes.fromhex(reply["signature"]) + core
     _opened(core)
+    _remember(core, said, reply, began)
     return core
 
 
@@ -485,13 +568,29 @@ def from_source() -> bool:
     return not getattr(sys, "frozen", False) and importlib.util.find_spec("anna.game") is not None
 
 
+#: 任务进程从 `KEPT`、`FREE` 收到的回执，核心来核对。没有就是空的
+kept = free = ""
+
+
 class Shared:
-    """一轮任务共用的一份核心：第一次用到时才去取，取到了就一直用这一份，这一轮不再重复下载。"""
+    """一轮任务共用的一份核心：第一次用到时才去取，取到了就一直用这一份，这一轮不再重复下载。免验证时段里用打开软件时取的。"""
 
     def __init__(self, core: bytes | None = None) -> None:
         self._core = core
+        self.kept = ""                      # 这一轮最近一次联网确认的回执
+
+    def keep(self, kept: str) -> None:
+        """空的是被拒绝了：回执和免验证时段都作废。"""
+        self.kept = kept
+        if not kept:
+            forget()
+
+    @property
+    def notes(self) -> dict[str, str]:
+        """交给任务进程的两张回执：环境变量名 → 内容。"""
+        return {KEPT: self.kept, FREE: _lately[1] if _lately else ""}
 
     def get(self) -> bytes:
         if self._core is None:
-            self._core = b"" if from_source() else fetch()
+            self._core = b"" if from_source() else _free_now() or fetch()
         return self._core

@@ -465,6 +465,10 @@ class MainWindow(QMainWindow):
             self.run_page.show_retry(job.key, event.data)
         elif event.kind == "restarted":
             self.run_page.show_restarted(job.key)
+        elif event.kind == "offline":
+            self.run_page.show_offline(job.key, event.data["seconds"])
+        elif event.kind == "online":
+            self.run_page.show_online(job.key)
 
     def toggle_pause(self) -> None:
         if self.queue is None:

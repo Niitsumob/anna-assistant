@@ -36,6 +36,8 @@ LOG_BACKUPS = 2
 POINTLESS = 2
 #: 任务进程用这个退出码表示「照要求提前收工了」：没做完，但不是失败，不重试
 EARLY = 30
+#: 连不上服务器时隔多久看一次通了没有、最多等多久（秒）。没联系上就一直没成的几个任务合起来算
+ONLINE_EVERY, ONLINE_LIMIT = 30, 3600
 #: 第几次失败以后等多久再试（秒），再往后都等最后这么久
 RETRY_WAITS = (5, 15, 30, 60)
 #: 日志里说明为什么停下的行。「[恢复] 已参与……」是续跑成功了，不是原因
@@ -140,13 +142,16 @@ class Retries:
         return RETRY_WAITS[min(self.failures, len(RETRY_WAITS)) - 1]
 
 
-def spawn(command: list[str], cwd: Path | None = None, core: bytes = b"") -> subprocess.Popen:
-    """启动一个任务进程：不弹黑窗口，输出按行、按 UTF-8 接出来。`core` 从标准输入交过去，不经过硬盘。"""
+def spawn(command: list[str], cwd: Path | None = None, core: bytes = b"", notes: dict[str, str] | None = None) -> subprocess.Popen:
+    """启动一个任务进程：不弹黑窗口，输出按行、按 UTF-8 接出来。`core` 从标准输入交过去，不经过硬盘。`notes` 是 `cloud.Shared.notes`。"""
     env = os.environ.copy()
     env.update({"PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1", events.ENV: "1"})
     env.pop(cloud.ENV, None)
     if core:
         env[cloud.ENV] = "stdin"
+    for name in (cloud.KEPT, cloud.FREE):
+        env.pop(name, None)
+    env.update({name: note for name, note in (notes or {}).items() if note})
     process = subprocess.Popen(
         command, cwd=str(cwd) if cwd else None, env=env,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.PIPE if core else subprocess.DEVNULL,
@@ -177,6 +182,8 @@ class TaskQueue:
                  spawn: Callable[[list[str]], object] = spawn,
                  log_folder: Path | None = None,
                  called_off: Path | None = None,
+                 online: Callable[[], bool] = lambda: True,
+                 keep: Callable[[str], object] = _nothing,
                  version: str = "",
                  clock: Callable[[], float] = time.time,
                  wait: Callable[[threading.Event, float], object] = _wait,
@@ -192,6 +199,8 @@ class TaskQueue:
         self._spawn = spawn
         self._log_folder = log_folder
         self._called_off = called_off       # 放在这里的文件告诉任务收工
+        self._online, self._keep = online, keep     # 看服务器通了没有；记下任务进程交来的回执，空的是作废
+        self._cut_since: float | None = None        # 从什么时候起联系不上服务器
         self._wrap = False
         self._version = version
         self._clock, self._wait = clock, wait
@@ -354,13 +363,19 @@ class TaskQueue:
         paused = 0.0
         self._moved = False
         while True:
+            before = job.mark()
             code = self._run_one(job)
             if self._stop:
                 return False, paused
             if code in (0, EARLY):
                 retries.ended(True)
                 return code == 0, paused
-            if not self._interrupted:
+            if code == cloud.CUT and not self._interrupted:
+                if not self._get_online(job, retries, before):
+                    return False, paused
+                if not self._interrupted:
+                    continue
+            elif not self._interrupted:
                 if self._wrap or not self._try_again(job, retries, code) or self._stop or self._wrap:
                     return False, paused
                 if not self._interrupted:
@@ -378,6 +393,37 @@ class TaskQueue:
             job.resume, job.skip = bool(job.has_progress()), False
             self._on_job_resumed(job)
 
+    def _done_before_it_failed(self, job: Job) -> bool:
+        """断点只在每个角色都做完或者跳过了才删掉，从头再来会把打过的角色又打一遍。"""
+        return bool(self._moved and job.resume_argv and not job.has_progress())
+
+    def _get_online(self, job: Job, retries: Retries, before: object) -> bool:
+        """联系不上服务器：不算失败，等通了接着做。`before` 是进程启动时断点在哪。返回假是不做了：等太久、停止、收工；等的时候暂停了也返回真。"""
+        if self._wrap or self._done_before_it_failed(job):
+            return False
+        if job.mark() != before:            # 做到一半断的，从断点接着；一开始就没连上的，照原来的命令再来一次
+            retries.ended(False)
+            job.resume, job.skip = bool(job.has_progress()), False
+        started = self._clock()
+        if self._cut_since is None:
+            self._cut_since = started
+        until = self._cut_since + ONLINE_LIMIT
+        if started < until:
+            self._on_event(job, events.Event("offline", {"seconds": round(until - started), "reason": self._reason}))
+            self._report(f"[联网] 等网络恢复后自动接着做，最多再等 {round((until - started) / 60)} 分钟")
+        while not (self._stop or self._wrap or self._interrupted):
+            if self._clock() >= until:
+                self._report(f"[联网] 等了 {ONLINE_LIMIT // 60} 分钟还是连不上服务器，放弃这个任务")
+                return False
+            self._wake.clear()
+            if not (self._stop or self._wrap or self._interrupted):
+                self._wait(self._wake, ONLINE_EVERY)
+            if not (self._stop or self._wrap or self._interrupted) and self._online():
+                self._on_event(job, events.Event("online", {"seconds": round(self._clock() - started)}))
+                self._report(f"[联网] 又能连上服务器了，{'接着断点做' if job.resume else '开始做'}")
+                return True
+        return not (self._stop or self._wrap)
+
     def _try_again(self, job: Job, retries: Retries, code: int | None) -> bool:
         """失败以后决定还试不试，要试就先等一会儿。等的时候被停止或暂停也返回真，由外面处理。"""
         if not job.retries:
@@ -385,8 +431,7 @@ class TaskQueue:
         if code == POINTLESS:
             self._report("[重试] 这种情况再试也一样，不重试")
             return False
-        if self._moved and job.resume_argv and not job.has_progress():
-            # 断点只在每个角色都做完或者跳过了才删掉，从头再来会把打过的角色又打一遍
+        if self._done_before_it_failed(job):
             retries.ended(True)
             self._report("[重试] 该打的角色都试过了，没有能接着做的，不重试")
             return False
@@ -415,7 +460,7 @@ class TaskQueue:
         except Exception as exc:  # noqa: BLE001
             self._report(f"[启动失败] {exc}")
             self._reason = str(exc)
-            return getattr(exc, "code", None)       # 没通过验证的，再试也一样
+            return getattr(exc, "code", None)       # 见 `cloud.Refused`
         self._process = process
         if self._stop or self._interrupted:        # 启动的那一瞬间收到了停止或暂停
             process.terminate()
@@ -432,6 +477,9 @@ class TaskQueue:
                     reason = next(filter(None, found.groups())) if found else reason
                 elif held.feed(event):
                     self._on_input(job, event)
+                elif event.kind == "kept":          # 只给下一个进程用，不写进日志和反馈包
+                    self._cut_since = None
+                    self._keep(str(event.data.get("text", "")))
                 else:
                     self._moved = self._moved or event.kind == "progress"
                     self._on_event(job, event)
@@ -448,6 +496,6 @@ class TaskQueue:
             held.release(self._release_key, self._release_mouse)
         code = process.returncode
         self._reason = (reason or last).rstrip("。") or f"退出码 {code}"      # 没写明原因的，最后说的那句话多半就是
-        if code not in (0, EARLY) and not self._stop and not self._interrupted:
+        if code not in (0, EARLY, cloud.CUT) and not self._stop and not self._interrupted:
             self._report(f"[退出码 {code}]")
         return code
