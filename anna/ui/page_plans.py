@@ -13,6 +13,10 @@ from anna.ui import launch
 from anna.ui.widgets import Button, Card, Column, Field, Flow, Switch, _NoWheel, label, set_tone
 
 
+#: 固定写在页面上面的一句：定时没有自己的选项，都照「运行」页的卡片。舞会单独提一下：没改过的会一直喝疲劳药（用户 2026-12-31）
+OPTIONS_TIP = "所有副本都按「运行」页卡片上的设置打，请先在那边设好。舞会没改过的话，是「单角色连刷，打到疲劳药用完」。"
+
+
 class TimeBox(_NoWheel, QTimeEdit):
     def __init__(self, text: str):
         super().__init__(QTime.fromString(text, "HH:mm"))
@@ -129,8 +133,9 @@ class PlansPage(QWidget):
         head.addStretch(1)
         head.addWidget(Button("添加定时", self.add, kind="primary", picture="plus"))
         page.addLayout(head)
-        page.addWidget(label("到点自己开始。能选的是「运行」页清单里的任务，选项也用那边现在的。助手和游戏都要开着，人物在城镇，电脑不能锁屏。开着定时的时候，电脑不会自动睡眠。",
+        page.addWidget(label("到点自己开始。能选的是「运行」页清单里的任务。助手和游戏都要开着，人物在城镇，电脑不能锁屏。开着定时的时候，电脑不会自动睡眠。",
                              tone="2", wrap=True))
+        page.addWidget(label(OPTIONS_TIP, tone="warn", wrap=True))
         self._list = Column(10, (0, 0, 10, 0))
         page.addWidget(self._list, 1)
         self.cards: list[PlanCard] = []

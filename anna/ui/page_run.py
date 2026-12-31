@@ -321,9 +321,9 @@ class TaskRow(QFrame):
         set_tone(self.state, tone)
 
     # ------------------------------------------------------------ 选项
-    def _number(self, key: str, unit: str) -> Number:
+    def _number(self, key: str, unit: str, step: int = 1) -> Number:
         _default, low, high = settings.OPTIONS[self.name][key]
-        box = Number(low, high, unit)
+        box = Number(low, high, unit, step)
         box.setValue(self.options[key])
         box.setFixedWidth(92)
         box.valueChanged.connect(lambda value: self._set(key, value))
@@ -353,6 +353,7 @@ class TaskRow(QFrame):
         both.setSpacing(8)
         least = self._number("min_power", "万")
         least.setFixedWidth(116)
+        least.setAccessibleName("最低战力")
         least.setEnabled(self.options["check_power"])
         switch = self._toggle("check_power")
         switch.toggled.connect(least.setEnabled)
@@ -388,13 +389,16 @@ class TaskRow(QFrame):
             mode = Segments([("same", "单角色连刷"), ("rotate", "多角色清疲劳")], self.options["mode"])
             mode.chosen.connect(self._set_mode)
             same = self.options["mode"] == "same"
-            column.addWidget(Field("怎么打", mode, "只打现在这个角色，疲劳度不够就用疲劳药" if same else "刷空疲劳度就换下一个，不用疲劳药。固定在最后做"))
+            column.addWidget(Field("怎么打", mode, "只打现在这个角色，疲劳度不够就用疲劳药" if same else "刷完剩下的疲劳度就换下一个，不用疲劳药。固定在最后做"))
             if same:
                 runs = self._number("runs", "把")
                 runs.setFixedWidth(104)
                 column.addWidget(Field("打几把", runs, "填 0 就一直打到疲劳药用完"))
             else:
-                column.addWidget(Field("打几个角色", self._number("characters", "个"), "刷空这么多个角色就停。一把都没打成的不算"))
+                column.addWidget(Field("打几个角色", self._number("characters", "个"), "刷完这么多个角色就停。一把都没打成的不算"))
+                keep = self._number("keep", "疲劳", settings.RUN_COST)
+                keep.setFixedWidth(104)
+                column.addWidget(Field("剩多少疲劳就换人", keep, "每个角色开打前先看还有多少疲劳，算好打几把。10 的倍数；填 0 就是刷空才换"))
             column.addWidget(self._potions())
             column.addWidget(Field("一把最多打", self._number("fight_seconds", "秒"), "到时间还没打完就停下任务，人留在原地" if same else "到时间还没打完就退出来，换下一个角色"))
             if not same:
@@ -418,6 +422,8 @@ class TaskRow(QFrame):
             elif self.name == "storage":
                 column.addWidget(Field("战力不够就换人", self._least_power(), "每换到一个角色先看综合战斗力，不到这么多就跳过他。10000 万就是 1 亿"))
             else:
+                if "check_power" in self.options:
+                    column.addWidget(Field("战力不够就换人", self._least_power(), "每换到一个角色先看综合战斗力，不到这么多就跳过他。10000 万就是 1 亿"))
                 column.addWidget(Field("训练场实测", self._toggle("training"), "在训练场里只跑「技能」页选着的角色的技能循环，不做别的任务"))
             column.addWidget(rule())
             chips = RoleChips(self.options["skip"])

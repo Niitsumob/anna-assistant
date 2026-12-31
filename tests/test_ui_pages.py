@@ -110,7 +110,14 @@ class RunPageTest(UiTest):
         self.assertTrue("打几把" in words() and "打几个角色" not in words())
         next(button for button in row.findChildren(page_run.QPushButton) if button.text() == "多角色清疲劳").click()
         pump()
-        self.assertTrue("打几个角色" in words() and "打几把" not in words())
+        self.assertTrue({"打几个角色", "剩多少疲劳就换人"} <= words() and "打几把" not in words())
+        keep = next(box for box in row.findChildren(page_run.Number) if box.suffix() == " 疲劳")
+        keep.stepUp()
+        self.assertEqual(self.settings["options"]["ball"]["keep"], 10)
+        keep.lineEdit().setText("57 疲劳")                                  # 只收 10 的倍数
+        keep.interpretText()
+        self.assertEqual((keep.value(), self.settings["options"]["ball"]["keep"]), (50, 50))
+        self.assertIn("剩 50 疲劳就换人", row._summary.text())
         self.assertEqual((self.settings["options"]["ball"]["mode"], self.settings["tasks"][-1], row.movable), ("rotate", "ball", False))
         self.assertIn("多角色清疲劳，10 个角色", row._summary.text())
         page._nudge("ball", -1) if row.movable else None
@@ -120,6 +127,19 @@ class RunPageTest(UiTest):
         self.assertEqual(self.order()[-1], "ball")
         page.rows["ball"].set_movable(True)                                 # 跑完一轮还是固定着
         self.assertFalse(page.rows["ball"].movable)
+
+    def test_wavegate_can_skip_the_weak(self):
+        """波动门也能按战力换人，默认关着（用户 2026-12-31：和剪刀狐狸一样）。"""
+        row = self.page.rows["wavegate"]
+        row.open_options()
+        self.assertIn("战力不够就换人", [one.text() for one in row.findChildren(page_run.QLabel)])
+        least = next(box for box in row.findChildren(page_run.Number) if box.suffix() == " 万")
+        self.assertFalse(least.isEnabled() or self.settings["options"]["wavegate"]["check_power"])
+        switch = least.parent().findChild(page_run.Switch)
+        switch.setChecked(True)
+        least.setValue(20000)
+        self.assertTrue(least.isEnabled())
+        self.assertIn("战力不到 20000 万的跳过", row._summary.text())
 
     def test_tip_before_the_first_use(self):
         """点开剪刀狐狸时说清楚收藏夹和状态面板怎么摆；勾了「不再提示」以后不再弹。"""
@@ -210,8 +230,8 @@ class RunPageTest(UiTest):
         row = self.page.rows["wavegate"]
         row.open_options()
         boxes = {box.accessibleName(): box for box in row.findChildren(page_run.Number)}
-        self.assertEqual(list(boxes), ["打几个角色", "同名角色最多", "一场最多打"])
-        self.assertEqual([(box.minimum(), box.maximum(), box.value()) for box in boxes.values()], [(1, 99, 2), (0, 99, 0), (30, 900, 200)])
+        self.assertEqual(list(boxes), ["打几个角色", "同名角色最多", "一场最多打", "最低战力"])
+        self.assertEqual([(box.minimum(), box.maximum(), box.value()) for box in boxes.values()], [(1, 99, 2), (0, 99, 0), (30, 900, 200), (1, 9999999, 10000)])
         boxes["打几个角色"].setValue(5)
         chips = row.findChild(page_run.RoleChips)
         chips._chips["塞特"].click()

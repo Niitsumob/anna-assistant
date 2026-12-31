@@ -26,6 +26,8 @@ NEWER = ("trio", "banquet", "chamber", "storage", "ball")
 #: 「点开时说一声」的内容改过第几版，和这一版要重新说给谁听：以前勾了「不再提示」的也再弹一次
 TIPS_VERSION, TIPS_AGAIN = 2, ("banquet",)      # 2：巴力要关掉所有技能特效（用户 2026-12-25）
 DEFAULT_HOTKEY = "F9"
+#: 舞会打一把用几点疲劳度
+RUN_COST = 10
 #: 任务连续失败几次就放弃：默认值和范围。0 是失败就停，不重试
 RETRIES = (3, 0, 99)
 
@@ -40,6 +42,8 @@ OPTIONS: dict[str, dict[str, tuple]] = {
 #: 打完哪些副本去领每日、每周奖励。总开关是设置里的 `claim`
 OPTIONS["rewards"] = {key: (True,) for key in DUNGEONS}
 
+#: 波动门：战力不到多少（万）就换下一个角色（用户 2026-12-31：和剪刀狐狸一样）
+OPTIONS["wavegate"] |= {"check_power": (False,), "min_power": (10000, 1, 9999999)}
 #: 剪刀狐狸自己的开关：战力不到多少（万）就换下一个角色，开打前把 PNA 换对，开局五大，不看次数。
 #: 次数用完了也进得去，试技能直接进去打就行，不用训练场实测
 del OPTIONS["trio"]["training"]
@@ -55,8 +59,8 @@ OPTIONS["chamber"] = {"runs": (0, 0, 9999), "fight_seconds": (120, 30, 900), "dr
 OPTIONS["storage"] |= {"fight_seconds": (120, 30, 900), "check_power": (False,), "min_power": (10000, 1, 9999999)}
 del OPTIONS["storage"]["training"]
 #: 深夜摩天大厦的舞会：没有次数限制，只花疲劳度。`same` 一个角色连着刷，疲劳度不够就用道具补，打几把由用户填，0 是打到道具用完；
-#: `rotate` 把每个角色剩下的疲劳度刷完就换下一个，不用道具，打够几个角色停（用户 2026-12-31）
-OPTIONS["ball"] = {"mode": ("same", ("same", "rotate")), "runs": (0, 0, 9999), "characters": (10, 1, 99), "fight_seconds": (60, 30, 900), "skip": ([],)}
+#: `rotate` 把每个角色的疲劳度刷到剩 `keep` 就换下一个，不用道具，打够几个角色停（用户 2026-12-31）。一把 10 点，所以 `keep` 是 10 的倍数
+OPTIONS["ball"] = {"mode": ("same", ("same", "rotate")), "runs": (0, 0, 9999), "characters": (10, 1, 99), "keep": (0, 0, 990), "fight_seconds": (60, 30, 900), "skip": ([],)}
 #: 没有自己一套释放策略的，沿用哪个副本的
 for _task in DUNGEONS:
     if _task not in own_plans():
@@ -92,7 +96,10 @@ def options(task: str, saved=None) -> dict:
     saved = saved if isinstance(saved, dict) else {}
     if task == "banquet" and saved.get("big_five") is False:        # 以前是一个开关
         saved = {"five_at": "off", **saved}
-    return {name: _option(*rule, value=saved.get(name, rule[0])) for name, rule in OPTIONS.get(task, {}).items()}
+    chosen = {name: _option(*rule, value=saved.get(name, rule[0])) for name, rule in OPTIONS.get(task, {}).items()}
+    if "keep" in chosen:
+        chosen["keep"] -= chosen["keep"] % RUN_COST
+    return chosen
 
 
 def plan_of(task: str, chosen: dict) -> str:

@@ -132,11 +132,20 @@ class Choice(_NoWheel, QComboBox):
 
 
 class Number(_NoWheel, QSpinBox):
-    def __init__(self, low: int, high: int, unit: str = ""):
+    """填整数的框。`step` 大于 1 时只收它的倍数，打别的数进来会往下取整。"""
+
+    def __init__(self, low: int, high: int, unit: str = "", step: int = 1):
         super().__init__()
         self._settle()
         self.setRange(low, high)
+        self.setSingleStep(step)
+        if step > 1:
+            self.setKeyboardTracking(False)     # 打字时等打完才算
         self.setSuffix(f" {unit}" if unit else "")
+
+    def valueFromText(self, text: str) -> int:  # noqa: N802
+        value = super().valueFromText(text)
+        return value - value % self.singleStep()
 
 
 class Decimal(_NoWheel, QDoubleSpinBox):

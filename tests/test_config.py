@@ -84,12 +84,13 @@ class Settings(InFolder):
         expected = {"tasks": ["wavegate", "trio", "banquet", "chamber", "storage", "ball"], "shown": ["trio", "banquet", "chamber", "storage", "ball"], "checked": ["wavegate"], "plans": [], "hotkey": "F9", "window": None, "dark": None, "check_updates": True, "diagnose": False, "tips_off": [], "tips_version": 2, "keys_asked": 0, "retries": 3, "claim": False,
                     "options": {**{name: {"characters": 2, "per_role_limit": 0, "fight_seconds": 200, "training": False, "skip": []} for name in ("wavegate", "trio")},
                                 "single": {"role": "", "runs": 1, "fight_seconds": 200, "fight_only": False, "stuck_debug": False}}}
+        expected["options"]["wavegate"] = {**expected["options"]["wavegate"], "check_power": False, "min_power": 10000}
         expected["options"]["trio"] = {**expected["options"]["trio"], "check_power": False, "min_power": 10000, "check_pna": False, "big_five": True, "ignore_counts": False}
         expected["options"]["banquet"] = {"team": "leader", "runs": 1, "fight_seconds": 900, "five_at": "clones"}
         del expected["options"]["trio"]["training"]         # 直接进去打就行，不用训练场
         expected["options"]["chamber"] = {"runs": 0, "fight_seconds": 120, "drop_from": "second", "plan": "wavegate"}
         expected["options"]["storage"] = {"characters": 2, "per_role_limit": 0, "fight_seconds": 120, "skip": [], "check_power": False, "min_power": 10000, "plan": "wavegate"}
-        expected["options"]["ball"] = {"mode": "same", "runs": 0, "characters": 10, "fight_seconds": 60, "skip": [], "plan": "wavegate"}
+        expected["options"]["ball"] = {"mode": "same", "runs": 0, "characters": 10, "keep": 0, "fight_seconds": 60, "skip": [], "plan": "wavegate"}
         for one in expected["options"].values():
             one["potions"] = {"pna": False, "exp": False, "drop": False, "heal": False}
         for name in ("wavegate", "trio", "banquet", "chamber", "storage", "ball"):
@@ -162,6 +163,10 @@ class Settings(InFolder):
             result = settings.normalize({"tasks": ["ball", "trio", "wavegate"], "shown": list(settings.NEWER), "options": {"ball": {"mode": mode}}})
             self.assertEqual(result["tasks"], wanted, mode)
 
+    def test_fatigue_to_keep_is_a_multiple_of_ten(self):
+        for given, wanted in ((0, 0), (50, 50), (57, 50), (9, 0), (-3, 0), (5000, 990), ("x", 0)):
+            self.assertEqual(settings.options("ball", {"keep": given})["keep"], wanted, given)
+
     def test_newer_task_is_shown_once(self):
         """新任务在老用户的清单里也默认显示、不勾；自己移走以后不再回来。"""
         old = settings.normalize({"tasks": ["wavegate", "check"], "checked": ["wavegate"]})
@@ -178,9 +183,9 @@ class Settings(InFolder):
     def test_options(self):
         given = {"characters": 100, "per_role_limit": -1, "fight_seconds": "45", "training": 1, "skip": ["白", "没有", "塞特"]}
         self.assertEqual(settings.options("wavegate", given),
-                         {"characters": 99, "per_role_limit": 0, "fight_seconds": 45, "training": False, "skip": ["塞特", "白"], "potions": dict.fromkeys(settings.POTION_KINDS, False), "rewards": False})
+                         {"characters": 99, "per_role_limit": 0, "fight_seconds": 45, "training": False, "skip": ["塞特", "白"], "check_power": False, "min_power": 10000, "potions": dict.fromkeys(settings.POTION_KINDS, False), "rewards": False})
         self.assertEqual(settings.options("wavegate", {"characters": "x", "skip": "白", "training": True}),
-                         {"characters": 2, "per_role_limit": 0, "fight_seconds": 200, "training": True, "skip": [], "potions": dict.fromkeys(settings.POTION_KINDS, False), "rewards": False})
+                         {"characters": 2, "per_role_limit": 0, "fight_seconds": 200, "training": True, "skip": [], "check_power": False, "min_power": 10000, "potions": dict.fromkeys(settings.POTION_KINDS, False), "rewards": False})
         self.assertEqual(settings.options("single", {"role": "白", "runs": 0, "fight_seconds": 9999})["role"], "白")
         self.assertEqual(settings.options("single", {"role": "没有"})["role"], "")
         self.assertEqual(settings.options("mail", {"x": 1}), {})
@@ -448,7 +453,7 @@ class Legacy(InFolder):
         self.assertEqual(skills.for_task(self.home, "白")["甲"], {"steps": [{"key": "A"}]})
         self.assertEqual((settings.load_layout(self.home).bottom[0], settings.load_filter(self.home)["max_refresh"]), ("", 4))
         found = settings.load(self.home)
-        self.assertEqual((found["hotkey"], found["options"]["wavegate"]), ("F8", {"characters": 5, "per_role_limit": 0, "fight_seconds": 200, "training": True, "skip": ["白"], "potions": dict.fromkeys(settings.POTION_KINDS, False), "rewards": False}))
+        self.assertEqual((found["hotkey"], found["options"]["wavegate"]), ("F8", {"characters": 5, "per_role_limit": 0, "fight_seconds": 200, "training": True, "skip": ["白"], "check_power": False, "min_power": 10000, "potions": dict.fromkeys(settings.POTION_KINDS, False), "rewards": False}))
         self.assertEqual((found["options"]["single"]["role"], found["options"]["single"]["fight_only"]), ("白", True))
         self.assertEqual({path: path.read_bytes() for path in place.rglob("*.json")}, before)
 
@@ -468,7 +473,7 @@ class Legacy(InFolder):
             "farm_single": {"character": "白", "runs": 4, "fight_seconds": 160, "test": True, "stuck_debug": True}}})
         legacy.bring(place, self.home)
         self.assertEqual(settings.load(self.home)["options"], {
-            "wavegate": {"characters": 5, "per_role_limit": 2, "fight_seconds": 150, "training": True, "skip": ["白"], "potions": dict.fromkeys(settings.POTION_KINDS, False), "rewards": False},
+            "wavegate": {"characters": 5, "per_role_limit": 2, "fight_seconds": 150, "training": True, "skip": ["白"], "check_power": False, "min_power": 10000, "potions": dict.fromkeys(settings.POTION_KINDS, False), "rewards": False},
             "trio": settings.options("trio"),
             "banquet": settings.options("banquet"),
             "chamber": settings.options("chamber"),

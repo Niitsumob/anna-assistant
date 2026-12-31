@@ -65,7 +65,8 @@ def _summary(name: str, options: dict) -> str:
             return "训练场实测"
         playing = len(CLASS_BY_NAME) - len(options["skip"])
         if name == "ball":
-            return f"多角色清疲劳，{options['characters']} 个角色，{playing} 种职业参加，不用疲劳药"
+            left = f"剩 {options['keep']} 疲劳就换人" if options["keep"] else "疲劳刷空才换人"
+            return f"多角色清疲劳，{options['characters']} 个角色，{left}，{playing} 种职业参加，不用疲劳药"
         limit = f"，同名最多 {options['per_role_limit']} 个" if options["per_role_limit"] else ""
         more = f"，战力不到 {options['min_power']} 万的跳过" if options.get("check_power") else ""
         more += "，查 PNA" if options.get("check_pna") else ""

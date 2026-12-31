@@ -145,7 +145,7 @@ class Running(Agent):
     def test_options_are_for_this_run_only(self):
         self.role()
         found = self.call("run", "wavegate", "--option", "characters=3", "--option", 'skip=["J"]')
-        self.assertEqual(self.sent(), {"characters": 3, "per_role_limit": 0, "fight_seconds": 200, "training": False, "skip": ["J"], "potions": {"pna": False, "exp": False, "drop": False, "heal": False}, "rewards": False})
+        self.assertEqual(self.sent(), {"characters": 3, "per_role_limit": 0, "fight_seconds": 200, "training": False, "skip": ["J"], "check_power": False, "min_power": 10000, "potions": {"pna": False, "exp": False, "drop": False, "heal": False}, "rewards": False})
         info = files.read(Path(found["folder"]) / "运行.json")
         self.assertEqual((info["选项"]["wavegate"]["characters"], info["选项"]["wavegate"]["skip"]), (3, ["J"]))
         self.assertFalse(self.home.settings.exists())

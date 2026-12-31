@@ -26,7 +26,9 @@ SLACK = 6
 NAME_BOX = (13, -5, 0, 18)
 NAME_READS = ((100, 1.5), (100, 2.0), (190, 2.0), (190, 1.5))
 COUNT_BOX = (15, 143, 107, 158)
-BORDER_BOX = (-3, 40, -1, 170)
+BORDER_BOX = (-9, 40, 0, 170)
+#: 选中的绿边：边框那一带有一列，绿色是另外两种颜色的几倍。选中的至少 5 倍，没选中的不到 1 倍（2026-12-31 反馈包和三段录像）
+GREEN_TIMES = 2
 CLICK_AT = (120, 95)
 
 #: 左上角「收藏夹组」标签
@@ -92,10 +94,12 @@ def has_attempts(frame, star) -> bool | None:
 
 
 def is_selected(frame, star) -> bool:
-    """选中的卡片是绿边。"""
+    """选中的卡片是绿边。边框只有一两个像素宽，`slots` 给的位置又可能差几个像素，所以在那一带一列一列地找，不看整块的颜色：
+    以前只看固定的两列，舞会排在第三张时正好看到了边框里面，明明选中了却当成没选中（2026-12-31 反馈包）。
+    """
     left, top, right, bottom = _around(star, BORDER_BOX)
-    blue, green, red = np.median(to_bgr(frame)[top:bottom, left:right].reshape(-1, 3), axis=0)
-    return bool(green > 50 and green > 1.25 * max(blue, red))
+    blue, green, red = np.median(to_bgr(frame)[top:bottom, left:right], axis=0).T
+    return bool(((green > 50) & (green > GREEN_TIMES * np.maximum(blue, red))).any())
 
 
 def click_at(star) -> tuple[int, int]:

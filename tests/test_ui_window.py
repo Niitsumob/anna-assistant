@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ui_base import APP, Button, Hotkeys, UiTest, Windows, config, files, pump  # noqa: E402
 
 from PySide6.QtCore import QObject, Signal  # noqa: E402
-from PySide6.QtWidgets import QMessageBox  # noqa: E402
+from PySide6.QtWidgets import QLabel, QMessageBox  # noqa: E402
 
 from anna import events, update  # noqa: E402
 from anna.config import settings  # noqa: E402
@@ -506,6 +506,7 @@ class WindowTest(UiTest):
         window = self.open(tasks=["mail", "wavegate"], checked=["wavegate"])
         page = window.plans_page
         self.assertEqual(window.run_page._plan.isHidden(), True)
+        self.assertTrue(any("所有副本都按「运行」页" in one.text() for one in page.findChildren(QLabel)))        # 固定写着，不管选没选
         page.add()
         card, = page.cards
         self.assertEqual(settings.load(self.home)["plans"], [{"time": "20:00", "days": [0, 1, 2, 3, 4, 5, 6], "tasks": ["wavegate"], "on": True, "interrupt": False}])

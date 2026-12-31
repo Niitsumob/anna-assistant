@@ -104,7 +104,7 @@ class Launch(UiTest):
         picked = chosen("wavegate", "single", "mail", wavegate={"characters": 5, "skip": ["J"]})
         queue = {job.key: job for job in L.jobs(self.home, picked, "塞特")}
         picked["options"]["wavegate"]["characters"] = 9
-        self.assertEqual(json.loads(queue["wavegate"].argv[-1]), {"characters": 5, "per_role_limit": 0, "fight_seconds": 200, "training": False, "skip": ["J"], "potions": {"pna": False, "exp": False, "drop": False, "heal": False}, "rewards": False})
+        self.assertEqual(json.loads(queue["wavegate"].argv[-1]), {"characters": 5, "per_role_limit": 0, "fight_seconds": 200, "training": False, "skip": ["J"], "check_power": False, "min_power": 10000, "potions": {"pna": False, "exp": False, "drop": False, "heal": False}, "rewards": False})
         self.assertEqual(json.loads(queue["single"].argv[-1])["runs"], 1)
         self.assertNotIn("--options", queue["mail"].argv)
 
@@ -124,8 +124,9 @@ class Launch(UiTest):
     def test_two_ways_to_dance(self):
         """舞会：只打一个角色的没有别人可换，多角色的失败了能跳过，而且总在最后做。"""
         words = settings.options("ball")
-        self.assertEqual([L.summary("ball", {**words, **more}) for more in ({}, {"runs": 30}, {"mode": "rotate", "characters": 5})],
-                         ["单角色，打到疲劳药用完", "单角色，打 30 把", f"多角色清疲劳，5 个角色，{len(L.CLASS_BY_NAME)} 种职业参加，不用疲劳药"])
+        self.assertEqual([L.summary("ball", {**words, **more}) for more in ({}, {"runs": 30}, {"mode": "rotate", "characters": 5}, {"mode": "rotate", "keep": 50})],
+                         ["单角色，打到疲劳药用完", "单角色，打 30 把", f"多角色清疲劳，5 个角色，疲劳刷空才换人，{len(L.CLASS_BY_NAME)} 种职业参加，不用疲劳药",
+                          f"多角色清疲劳，10 个角色，剩 50 疲劳就换人，{len(L.CLASS_BY_NAME)} 种职业参加，不用疲劳药"])
         for mode, skip in (("same", []), ("rotate", ["--skip-current"])):
             picked = chosen("ball", "trio", ball={"mode": mode})
             queue = {job.key: job for job in L.jobs(self.home, picked, "塞特")}
