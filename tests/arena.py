@@ -49,6 +49,36 @@ def draw_bar(frame: np.ndarray, x: int, row: int, fill: float = 1.0, width: int 
     return frame
 
 
+def grass(seed: int = 20261221) -> np.ndarray:
+    """亮的草地：棒球场那张图。"""
+    frame = ground(seed).astype(np.int16)
+    return np.clip(frame * 0.25 + np.array((45, 130, 85)), 0, 255).astype(np.uint8)
+
+
+def draw_far_player(frame: np.ndarray, x: int = 640, head: int = 450) -> np.ndarray:
+    """镜头离得远时的角色：整套东西小三分之一，黑边一点都没画出来。绿条从亮到暗，下面紧挨着蓝条。"""
+    left = x - 20
+    for offset in range(41):
+        frame[head - 1:head + 2, left + offset] = (8, 240 - 3 * offset, 140 - 2 * offset)
+    frame[head + 2:head + 4, left:left + 27] = (210, 150, 5)
+    for offset in range(4, 32, 4):
+        frame[head - 11:head - 6, left + offset:left + offset + 2] = (15, 190, 35)
+    return frame
+
+
+def draw_far_bar(frame: np.ndarray, x: int, row: int, width: int = 38, fill: float = 1.0) -> np.ndarray:
+    """镜头离得远时怪的血条：两行高的一条红渐变，没有黑边，等级菱形是灰的。"""
+    left = x - width // 2
+    for offset in range(int(width * fill)):
+        red = 240 - int(95 * offset / (width * fill))
+        frame[row:row + 2, left + offset] = (red // 14, red // 6, red)
+    frame[row - 9:row - 4, left:left + 5] = 120
+    start = left + width // 2 - 10
+    for offset in range(0, 21, 4):
+        frame[row - 9:row - 4, start + offset:start + offset + 2] = (15, 15, 205)
+    return frame
+
+
 def draw_ring(frame: np.ndarray, x: int, foot: int, radius: int = 64) -> np.ndarray:
     """怪脚下的红圈：压扁的椭圆，里面是暗的。"""
     height = int(round(radius * 0.39))
@@ -223,6 +253,7 @@ class World:
         for target, name, value in (
             (pursuit.motion, "track_sample", lambda frame: (spot(), self.camera)),
             (pursuit.motion, "background_dx", lambda before, after: before - after),
+            (pursuit.motion, "background_shift", lambda before, after: (before - after, 0.0)),
             (pursuit.motion, "player_bar", lambda frame: (spot(), int(self.foot - 101))),
             (pursuit.monsters, "find_bars", lambda frame, boss=False: self.bars()),
             (pursuit.monsters, "boss_bar", lambda frame: False),

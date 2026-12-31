@@ -296,6 +296,54 @@ class OfflineGuard(unittest.TestCase):
             self.assertEqual(real._borrow_focus(real._wintypes.HWND(7), 7), bool(works))
             self.assertEqual([call.args[2] for call in user32.AttachThreadInput.call_args_list], [True, False] if works is not None else [True] * (attached == 0))
 
+    def insisting(self, front, over=7, size=(1280, 720)):
+        """一个装好假系统的真实后端：`front` 依次是每次问「谁在前面」的回答，`over` 是游戏最下面那一行上是哪个窗口。"""
+        real = K.Win32Keys()
+        real._user32 = user32 = mock.Mock()
+        user32.GetForegroundWindow.side_effect = front
+        user32.GetAncestor.return_value = over
+        real.send = mock.Mock(return_value=True)
+        real.scancode = lambda vk: 0x38
+
+        def rect(_handle, pointer):
+            pointer._obj.right, pointer._obj.bottom = size
+            return 1
+        user32.GetClientRect.side_effect = rect
+        self.enterContext(mock.patch.object(K.time, "sleep"))
+        return real, user32
+
+    @unittest.skipUnless(os.name == "nt", "只在 Windows 上有真实后端")
+    def test_alt_lets_it_through(self):
+        real, user32 = self.insisting([7])
+        self.assertTrue(real._insist(real._wintypes.HWND(7), 7))
+        self.assertEqual([call.args[2] for call in real.send.call_args_list], [0, K.KEYEVENTF_KEYUP])
+        user32.mouse_event.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "只在 Windows 上有真实后端")
+    def test_clicks_the_bottom_line_when_nothing_else_works(self):
+        """Alt 也不行：多按一次关掉菜单，点游戏最下面那一行，鼠标放回原处。三秒内不再来第二次。"""
+        real, user32 = self.insisting([99, 7])
+        self.assertTrue(real._insist(real._wintypes.HWND(7), 7))
+        self.assertEqual(real.send.call_count, 4)
+        self.assertEqual(user32.SetCursorPos.call_args_list, [mock.call(640, 718), mock.call(0, 0)])
+        self.assertEqual([call.args[0] for call in user32.mouse_event.call_args_list], [2, 4])
+        self.assertFalse(real._insist(real._wintypes.HWND(7), 7))
+        self.assertEqual(real.send.call_count, 4)
+
+    @unittest.skipUnless(os.name == "nt", "只在 Windows 上有真实后端")
+    def test_never_clicks_another_window(self):
+        for options in (dict(over=99), dict(over=None), dict(size=(0, 0))):
+            real, user32 = self.insisting([99, 99], **options)
+            self.assertFalse(real._insist(real._wintypes.HWND(7), 7))
+            user32.mouse_event.assert_not_called()
+            user32.SetCursorPos.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "只在 Windows 上有真实后端")
+    def test_names_the_program_in_front(self):
+        self.assertIsInstance(K.Win32Keys().front_program(), str)
+        real, _user32 = self.insisting([None])
+        self.assertIn("没有窗口", real.front_program())
+
     @unittest.skipUnless(os.name == "nt", "只在 Windows 上有真实后端")
     def test_real_backend_refuses_to_send_or_focus_offline(self):
         with mock.patch.dict(os.environ, {"ANNA_OFFLINE": "1"}):

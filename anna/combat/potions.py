@@ -8,7 +8,7 @@
   看一眼血，低了当场按，见 `sip`。以前一轮技能放完才问一次，隔三四秒，巴力常常两秒就把人打死了。
 - 图标暗下来才算喝到了；按了没反应的隔一会儿再试，越试隔得越久。只管一场的那几种试过几次就算了。
 - 这一栏上没有的，借用另一栏（`otherpage`）。翻一次要停手将近一秒，所以要稳稳确认这一栏没有才去，去一次把缺的一起找了；
-  两次都没找到的，这一场不再找。
+  两次都没找到的，这一场不再找。开打之前就看过、没有的，那一次就算数：以前打到一半又翻过去找一次，每一趟都白停手（2026-12-30 录像）。
 - 管一场的那几种，开打之前就先喝了（`early`，用户 2026-12-29：所有药、所有副本）。以前要在这一栏上连着 2.5 秒没认出来、又等一轮技能放完才翻过去，
   密室的首领六秒就死，录像里五把只有一把喝到了 PNA 药。
 - 自己放大招的立绘会挡住半边技能栏，图标一两秒认不出来（2026-12-29 录像：三次第二个首领出来都是这样，看了半秒就当成没有这种药）。这一场见过它在
@@ -85,6 +85,7 @@ class Potions:
         self._sipped: tuple[tuple[str, int], float, str] | None = None     # 刚按过回血胶囊，在等它变暗：(哪一格, 什么时候按的, 按的键)
         self._missed, self._sip_at = 0, float("-inf")   # 连着几次没喝到；这个时刻之前不按
         self._next = float("-inf")              # 刚喝完一个：这个时刻之前别的也喝不了
+        self._opening = False                   # 正在开打之前喝药
         self._rush: tuple[tuple[str, ...], float, float] | None = None     # 正抢着喝的：(哪几种, 到什么时候为止, 图标是灰的也接着试到什么时候)，见 `rush`
 
     @contextmanager
@@ -109,6 +110,14 @@ class Potions:
         if not kinds or runner.bar is None:
             return
         until = runner.clock() + EARLY_SECONDS
+        self._opening = True
+        try:
+            self._early(kinds, until, over)
+        finally:
+            self._opening = False
+
+    def _early(self, kinds: tuple[str, ...], until: float, over: Callable[[object], bool]) -> None:
+        runner = self.runner
         with self.rush(kinds, until):
             while runner.clock() < until and any(self.waiting(kind) for kind in kinds):
                 try:
@@ -284,7 +293,8 @@ class Potions:
                 if names:
                     self._there[kind] = list(dict.fromkeys(self._there.get(kind, []) + names))
                 elif kind not in self._there:
-                    self._absent[kind] = self._absent.get(kind, 0) + 1
+                    # 开打之前没有大招的立绘挡着，看清了就是没有
+                    self._absent[kind] = NOT_THERE_LIMIT if self._opening else self._absent.get(kind, 0) + 1
                 if kind not in kinds:
                     continue
                 results += [(kind, what, COVERED if kind in self._there else NOWHERE) for what in due if not names or what != kind and what not in names]

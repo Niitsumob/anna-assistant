@@ -26,6 +26,8 @@ KEYEVENTF_SCANCODE = 0x0008
 
 #: 抢前台的最小间隔（秒）
 FOCUS_INTERVAL = 0.45
+#: 平常的办法切不过去时，隔多久才再用一次按 Alt、点一下的办法（秒）
+INSIST_EVERY = 3.0
 #: 点按一次的按住时长（毫秒）
 TAP_HOLD_MS = 30
 #: 双击进入跑步：两次点按之间、第二次点按与按住之间的间隔（秒）
@@ -184,6 +186,11 @@ class Win32Keys:
         user32.BringWindowToTop.argtypes = (wintypes.HWND,)
         user32.IsIconic.argtypes = (wintypes.HWND,)
         user32.ShowWindow.argtypes = (wintypes.HWND, ctypes.c_int)
+        user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = (wintypes.POINT,), wintypes.HWND
+        user32.GetAncestor.argtypes, user32.GetAncestor.restype = (wintypes.HWND, wintypes.UINT), wintypes.HWND
+        user32.ClientToScreen.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.POINT))
+        user32.GetClientRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+        self._insisted = float("-inf")                  # 上一次按 Alt、点一下的时刻
         self._user32 = user32
 
     def send(self, vk: int, scan: int, flags: int) -> bool:
@@ -210,9 +217,75 @@ class Win32Keys:
             self._user32.ShowWindow(handle, 5)          # SW_SHOW
             self._user32.BringWindowToTop(handle)
             self._user32.SetForegroundWindow(handle)
-            return int(self._user32.GetForegroundWindow() or 0) == hwnd or self._borrow_focus(handle, hwnd)
+            return self._in_front(hwnd) or self._borrow_focus(handle, hwnd) or self._insist(handle, hwnd)
         except Exception:  # noqa: BLE001
             return False
+
+    def _in_front(self, hwnd: int) -> bool:
+        return int(self._user32.GetForegroundWindow() or 0) == hwnd
+
+    def _insist(self, handle, hwnd: int) -> bool:
+        now = time.monotonic()
+        if now - self._insisted < INSIST_EVERY:
+            return False
+        self._insisted = now
+        return self._ask_with_alt(handle, hwnd) or self._click_awake(handle, hwnd)
+
+    def front_program(self) -> str:
+        """现在在最前面的是哪个程序（只要文件名），看不出来是空的。"""
+        try:
+            front, process = self._user32.GetForegroundWindow(), self._wintypes.DWORD()
+            if not front:
+                return "（没有窗口，可能锁屏或者黑屏了）"
+            self._user32.GetWindowThreadProcessId(self._wintypes.HWND(front), self._ctypes.byref(process))
+            kernel32 = self._ctypes.WinDLL("kernel32")
+            kernel32.OpenProcess.restype = self._wintypes.HANDLE
+            handle = kernel32.OpenProcess(0x1000, False, process.value)         # PROCESS_QUERY_LIMITED_INFORMATION
+            if not handle:
+                return ""
+            try:
+                name, size = self._ctypes.create_unicode_buffer(520), self._wintypes.DWORD(520)
+                done = kernel32.QueryFullProcessImageNameW(self._wintypes.HANDLE(handle), 0, name, self._ctypes.byref(size))
+                return os.path.basename(name.value) if done else ""
+            finally:
+                kernel32.CloseHandle(self._wintypes.HANDLE(handle))
+        except Exception:  # noqa: BLE001  只是写日志用
+            return ""
+
+    def _ask_with_alt(self, handle, hwnd: int) -> bool:
+        """接线程也不行的时候：前面没有窗口（刚关掉一个、屏幕刚亮），或者前面是接不上的窗口。按一下 Alt，系统会当成用户在切窗口，放行一次。"""
+        alt = encode(VK["ALT"], False, self.scancode), encode(VK["ALT"], True, self.scancode)
+        for keys in alt:
+            self.send(*keys)
+        self._user32.SetForegroundWindow(handle)
+        done = self._in_front(hwnd)
+        if not done:                    # 单按一下 Alt 会打开前面那个窗口的菜单，再按一下关掉
+            for keys in alt:
+                self.send(*keys)
+        return done
+
+    def _click_awake(self, handle, hwnd: int) -> bool:
+        """最后的办法：游戏看得见、只是不在最前面，点它一下就过来了。点画面最下面那一行（经验条），点了没有任何反应；
+        那一点上盖着别的窗口就不点。2026-12-31 用户的反馈包：四点的提示框认出来了，一直切不过去，挂了一晚上。"""
+        ctypes, user32 = self._ctypes, self._user32
+        area, before = self._wintypes.RECT(), self._wintypes.POINT()
+        if not user32.GetClientRect(handle, ctypes.byref(area)) or area.right < 100 or area.bottom < 100:
+            return False
+        for part in (0.5, 0.25, 0.75):
+            spot = self._wintypes.POINT(int(area.right * part), area.bottom - 2)
+            user32.ClientToScreen(handle, ctypes.byref(spot))
+            if int(user32.GetAncestor(user32.WindowFromPoint(spot), 2) or 0) != hwnd:           # GA_ROOT
+                continue
+            user32.GetCursorPos(ctypes.byref(before))
+            user32.SetCursorPos(spot.x, spot.y)
+            time.sleep(0.05)
+            user32.mouse_event(0x0002, 0, 0, 0, 0)      # MOUSEEVENTF_LEFTDOWN
+            time.sleep(0.05)
+            user32.mouse_event(0x0004, 0, 0, 0, 0)      # MOUSEEVENTF_LEFTUP
+            time.sleep(0.1)
+            user32.SetCursorPos(before.x, before.y)
+            return self._in_front(hwnd)
+        return False
 
     def _borrow_focus(self, handle, hwnd: int) -> bool:
         """系统不让后台的程序随便抢前台：手动开始时助手自己在前面，没事；定时开始时前面是别的窗口，就会被拦下，

@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 
 from anna.vision.frame import normalize
-from anna.vision.headbar import all_of, at_least, blobs, cells, kernel, mark_likeness, regions, without, yellow_mask
+from anna.vision.headbar import all_of, at_least, at_most, blobs, cells, kernel, mark_likeness, regions, without, yellow_mask
 
 #: 世界区域，按画面比例：左、上、右、下
 WORLD_REGION = (0.25, 0.08, 0.92, 0.80)
@@ -62,6 +62,35 @@ def _green(b: np.ndarray, g: np.ndarray, r: np.ndarray) -> np.ndarray:
 def _blue(b: np.ndarray, g: np.ndarray, r: np.ndarray) -> np.ndarray:
     return all_of(at_least(cv2.subtract(b, r), 45), at_least(cv2.subtract(b, g), 8), at_least(b, 95),
                   at_least(cv2.subtract(g, r), 10))
+
+
+#: 镜头离得远的图上，自己的血条有多宽、多高；上面的绿名字最少几个像素
+FAR_WIDTH, FAR_THICK, FAR_NAME = (26, 50), (2, 4), 10
+
+
+def _far_heads(b: np.ndarray, g: np.ndarray, blue: np.ndarray, raw: np.ndarray) -> list[tuple[float, int, int]]:
+    """镜头离得远的图（天浮岛、棒球场）：血条只有四十来个像素宽，黑边不到一个像素，站的位置不巧就一点都画不出来，绿条直接挨着草地。
+
+    不看黑边：血条的绿几乎不含蓝，草没有这么纯；再看它是不是匀着变暗，下面紧挨着的蓝条左端和它对齐。返回的和 `_heads` 一样。
+    """
+    pure = all_of(raw * 255, at_most(b, 45))
+    thin = cv2.morphologyEx(pure, cv2.MORPH_CLOSE, kernel(1, 5))
+    thin = without(thin, cv2.morphologyEx(thin, cv2.MORPH_OPEN, kernel(6, 1)))
+    found = []
+    for left, top, length, thick in blobs(cv2.morphologyEx(thin, cv2.MORPH_OPEN, kernel(2, 7))):
+        if not (FAR_WIDTH[0] <= length <= FAR_WIDTH[1] and FAR_THICK[0] <= thick <= FAR_THICK[1]) or left < 4 or top < 14 or top + thick + 3 > len(b):
+            continue
+        row = top + thick // 2
+        under = blue[top + thick:top + thick + 3, left - 4:left + length].any(0)
+        if thin[row, left - 4:left - 2].any() or under[:2].any() or not under[3:7].any() or np.count_nonzero(under[4:]) < 0.3 * length:
+            continue
+        if np.count_nonzero(pure[row - 13:row - 4, max(0, left - 4):left + int(0.8 * length)]) < FAR_NAME:
+            continue
+        line, third = g[row, left:left + length].astype(np.int16), length // 3
+        first, middle, last = (float(np.median(line[at:at + third])) for at in (0, third, length - third))
+        if first - last >= 30 and first + 5 >= middle >= last - 5:
+            found.append((2.5, left + length // 2, row))
+    return found
 
 
 def _heads(band: np.ndarray) -> list[tuple[float, int, int]]:
@@ -119,7 +148,7 @@ def _heads(band: np.ndarray) -> list[tuple[float, int, int]]:
                        for at in (left - size + int(shift * width) for shift in (-0.1, 0, 0.1, 0.2)))
         if sure:
             found.append((framed + both + min(length, 40) / 40 + min(name, 20) / 20, left + width // 2, row))
-    return found
+    return found or _far_heads(b, g, blue, raw)
 
 
 #: `same_frame` 期间已经找过的：(哪张画面, 结果)
@@ -191,7 +220,13 @@ def track_sample(frame: np.ndarray) -> tuple[int | None, np.ndarray]:
 
 
 def background_dx(before: np.ndarray, after: np.ndarray) -> float | None:
-    """背景在两帧之间横向移动了多少（1280×720 的像素）。看不准返回 None。
+    """背景在两帧之间横向移动了多少（1280×720 的像素）。看不准返回 None。"""
+    shift = background_shift(before, after)
+    return None if shift is None else shift[0]
+
+
+def background_shift(before: np.ndarray, after: np.ndarray) -> tuple[float, float] | None:
+    """背景在两帧之间横着、竖着各移动了多少（1280×720 的像素），右和下是正的。看不准返回 None。
 
     `before`、`after` 是 `track_sample` 给的灰度画面。
     """
@@ -211,4 +246,4 @@ def background_dx(before: np.ndarray, after: np.ndarray) -> float | None:
         return None
     if np.ptp(points[keep, 0, 0][inliers]) < before.shape[1] * .45:
         return None
-    return round(2 * float(center[0]), 1)
+    return round(2 * float(center[0]), 1), round(2 * float(center[1]), 1)

@@ -2,12 +2,14 @@
 
 全部按 1280×720 的画面写，输入是三通道 BGR。血条长什么样见 `headbar`。
 
-血条分三路认，后一路只补前面没认出来的：
+血条分四路认，后一路只补前面没认出来的：
 
 1. `_filled`：还有血的。一行橙红到暗红的渐变，贴着黑边，上面有红名字。旁边认得出等级菱形的放宽要求，
    认不出的（被别的怪挡住、菱形出了屏幕）要求四边的黑框齐全，否则连击文字、红色特效都会混进来。
 2. `_by_mark`：血快空了的。先找等级菱形，再到它下面找黑框；黑框也看不清时按名字的中点推位置。
 3. `_empty`：血空了、菱形又和背景同色的。一条细长的黑框，左上方有黄色和红名字。
+4. `_small`：镜头离得远的图（棒球场），整套东西只有平时的三分之二大，黑边不到一个像素，和亮草地混在一起就没有了。
+   不看黑边，看一条细红条正上方有没有居中的红名字。
 
 首领（2026-12-23 录像：玛格娜、杜格娜、火焰狐狸）头顶没有血条，只有等级菱形和红名字，整条血画在屏幕顶上，左边有
 「防御」两个字。看到那两个字时（`boss_bar`），菱形的要求放宽，光有菱形和名字也算，见 `_nameplates`。
@@ -174,6 +176,7 @@ def find_bars(frame: np.ndarray, boss: bool = False) -> list[Bar]:
         boxes = _filled(c, marks)
         boxes += _by_mark(c, marks, boxes)
         boxes += _empty(c, boxes)
+        boxes += _small(c, boxes)
         bars |= {Bar(box.left + box.width // 2 + c.left, box.row + c.top, _fill(c, box)) for box in boxes}
     for plate in _nameplates(band) if boss else ():
         same = {bar for bar in bars if abs(plate.x - bar.x) < 45 and abs(plate.y - bar.y) < 12}
@@ -415,6 +418,77 @@ def _empty(c: _Colours, known: list[_Box]) -> list[_Box]:
             continue                                                        # 一大片暗的背景
         if not any(abs(b.left - left) < 16 and abs(b.row - y) < 9 for b in known + found):
             found.append(_Box(left, y, width))
+    return found
+
+
+#: 镜头离得远时血条最窄、最宽多少；填充最少多长才算
+SMALL_WIDTH, SMALL_LEAST = (24, 50), 12
+
+
+def _even(c: _Colours, y: int, left: int, right: int) -> bool:
+    """这一段是不是画出来的血条：挨着的两行一模一样、左端齐平，从左到右匀着变暗。伤害数字、名牌、怪身上的红边都不是这样。"""
+    if left < 3 or c.fill[y, left - 3:left - 1].any():
+        return False
+    row = c.r[y, left:right].astype(np.int16)
+
+    def twin(other: int) -> bool:
+        return (c.fill[other, left:left + 3].any() and not c.fill[other, left - 3:left - 1].any()
+                and np.median(np.abs(c.r[other, left:right].astype(np.int16) - row)) <= 14)
+
+    if not twin(y - 1) and not twin(y + 1):
+        return False
+    at = np.arange(len(row))
+    for _ in range(2):                                      # 第一遍把刻度线挑出去
+        slope, start = np.polyfit(at, row, 1)
+        off = np.abs(row - (slope * at + start))
+        keep = off <= max(12.0, 2 * float(np.median(off)))
+        at, row, off = at[keep], row[keep], off[keep]
+    return slope < -0.8 and float(np.median(off)) <= 8
+
+
+def _small(c: _Colours, known: list[_Box]) -> list[_Box]:
+    """镜头离得远、黑边不全了的血条：两三行高的一条红渐变，上下都空着，正上方有一行居中的红名字。"""
+    height, across = c.fill.shape
+    if height < 24:
+        return []
+    thin = without(c.fill, cv2.morphologyEx(c.fill, cv2.MORPH_OPEN, kernel(5, 1)))
+    found: list[_Box] = []
+    for y, first, last in runs(cv2.morphologyEx(thin, cv2.MORPH_CLOSE, kernel(1, 4)), SMALL_LEAST):
+        if last - first > MAX_WIDTH or not 14 <= y < height - 5 or y + c.top > 530:
+            continue
+        # 便宜的先看：上下都空着、上面有红字，剩下的才细看
+        if c.name[y - 4, first:last].mean() > 0.4 or c.name[y + 3:y + 6, first:last].mean() > 0.4 or c.name[y - 10:y - 5, first:last].sum() < 12:
+            continue
+        for left, right in _split(c.r[y, first:last]):
+            left, right = first + left, first + right
+            while left > 0 and c.fill[y, left - 1] and first - left < 4:        # 前面补缝的时候两端会挪一两个像素
+                left -= 1
+            while right - left > SMALL_LEAST and not c.fill[y, right - 1]:
+                right -= 1
+            length = right - left
+            if not SMALL_LEAST <= length <= SMALL_WIDTH[1] or any(
+                    b.left - 4 < right and left < b.left + b.width + 4 and abs(b.row - y) <= 6 for b in known + found):
+                continue
+            red = c.name[y - 4:y + 6, left:right].mean(1)       # 第 4 行是血条自己：最多三行高，上下马上就空了
+            if red[0] > 0.2 or red[7:].max() > 0.2 or not _even(c, y, left, right):
+                continue
+            near = max(0, left - 6)
+            words = c.name[y - 11:y - 4, near:left + SMALL_WIDTH[1] + 6]
+            columns = np.flatnonzero(words.any(0))
+            for part in np.split(columns, np.flatnonzero(np.diff(columns) > 5) + 1):       # 旁边那只的名字隔着空，各算各的
+                if len(part) < 10:
+                    continue
+                span = int(part[-1] - part[0]) + 1
+                inked = words[:, part[0]:part[-1] + 1]
+                middle = (int(part[0]) + int(part[-1])) / 2 - (left - near)
+                width = int(round(max(length, 2 * middle)))     # 名字和血条的中点对齐：由此推出整条有多宽
+                if (SMALL_WIDTH[0] <= width <= SMALL_WIDTH[1] and abs(middle - width / 2) <= 4 and 0.4 * width <= span <= 1.25 * width
+                        and 0.25 <= inked.mean() <= 0.85 and np.count_nonzero(inked[:, 1:] != inked[:, :-1]) >= 1.5 * len(inked)
+                        # 字是一笔一笔的，没有一长条实心的红：箱子、伤害数字才有
+                        and not cv2.erode(inked, kernel(1, 11), borderType=cv2.BORDER_CONSTANT, borderValue=0).any()
+                        and not any(a < left + c.left < b and top < y + c.top < bottom for a, b, top, bottom in COMBO_TEXT)):
+                    found.append(_Box(left, y, width))
+                    break
     return found
 
 

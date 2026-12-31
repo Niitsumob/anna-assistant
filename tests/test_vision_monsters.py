@@ -166,6 +166,64 @@ def edge_mark(frame, side, y, size=30, away=20):
     return frame
 
 
+class FarAway(unittest.TestCase):
+    """镜头离得远的图（棒球场、天浮岛）：血条小三分之一，黑边不到一个像素，画不出来。
+    2026-12-30 录像：棒球场两趟，41 秒和 73 秒，几乎一直在「往前找怪」。"""
+
+    def test_bars_without_a_frame(self):
+        for scene in (A.ground, A.grass):
+            for width in (27, 38, 46):
+                for fill in (1.0, 0.6):
+                    frame = A.draw_far_bar(A.draw_far_bar(scene(), 520, 330, width, fill), 820, 361, width, fill)
+                    found = M.find_bars(frame)
+                    self.assertEqual(len(found), 2, (scene.__name__, width, fill))
+                    for bar, (x, row) in zip(found, ((520, 330), (820, 361))):
+                        self.assertAlmostEqual(bar.x, x, delta=6)
+                        self.assertAlmostEqual(bar.y, row, delta=2)
+
+    def test_what_is_not_a_bar(self):
+        def box(frame):                                                 # 场景里的红箱子：上面也是红的，但是一整条
+            frame[340:352, 600:640] = (30, 30, 170)
+            frame[344:347, 612:628] = 200
+            return frame
+
+        def plain(frame):                                               # 从头到尾一样红
+            A.draw_far_bar(frame, 640, 360)
+            frame[360:362, 621:659] = (15, 40, 200)
+            return frame
+
+        def nameless(frame):
+            A.draw_far_bar(frame, 640, 360)
+            frame[348:357, 600:680] = A.grass()[348:357, 600:680]
+            return frame
+
+        def aside(frame):                                               # 名字不在正中
+            A.draw_far_bar(frame, 640, 360)
+            part = frame[351:356, 625:655].copy()
+            frame[351:356, 600:680] = A.grass()[351:356, 600:680]
+            frame[351:356, 645:675] = part
+            return frame
+        for draw in (box, plain, nameless, aside):
+            self.assertEqual(M.find_bars(draw(A.grass())), [], draw.__name__)
+
+    def test_own_bar_without_a_frame(self):
+        for scene in (A.ground, A.grass):
+            for x, head in ((640, 450), (300, 330), (980, 520)):
+                spot = motion.player_bar(A.draw_far_player(scene(), x, head))
+                self.assertIsNotNone(spot, (scene.__name__, x))
+                self.assertAlmostEqual(spot[0], x, delta=3)
+                self.assertAlmostEqual(spot[1], head, delta=2)
+
+    def test_own_bar_needs_the_blue_one_and_the_name(self):
+        frame = A.draw_far_player(A.grass())
+        frame[452:454] = A.grass()[452:454]
+        self.assertIsNone(motion.player_bar(frame))
+        frame = A.draw_far_player(A.grass())
+        frame[436:446] = A.grass()[436:446]
+        self.assertIsNone(motion.player_bar(frame))
+        self.assertIsNone(motion.player_bar(A.grass()))
+
+
 class EdgeMarks(unittest.TestCase):
     def assertMarks(self, frame, expected, note=None):
         marks = M.edge_marks(frame)
