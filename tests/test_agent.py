@@ -107,7 +107,7 @@ class Settings(Agent):
     def test_potions(self):
         """每个任务各设各的；不说是哪个任务就都改。"""
         found = self.call("settings", "--set", '{"potions": {"heal": true, "pna": true}}')
-        self.assertEqual({tuple(one["potions"].values()) for name, one in found["settings"]["options"].items() if name != "rewards"}, {(True, False, False, True)})
+        self.assertEqual({tuple(one["potions"].values()) for name, one in found["settings"]["options"].items() if "potions" in one}, {(True, False, False, True)})
         self.assertIn("每个任务各设各的", found["notes"][0])
         found = self.call("settings", "--set", '{"options": {"banquet": {"potions": {"pna": false, "drop": true}}}, "fetch_potions": true}')
         self.assertEqual([tuple(found["settings"]["options"][name]["potions"].values()) for name in ("wavegate", "banquet")], [(True, False, False, True), (False, False, True, True)])

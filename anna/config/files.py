@@ -64,6 +64,11 @@ class Home:
         return self.root / "记录" / "收工"
 
     @property
+    def boxes(self) -> Path:
+        """有这个文件，背包里还有开箱筛选开出来没处理完的，下次接着处理。"""
+        return self.root / "记录" / "开箱筛选.json"
+
+    @property
     def claims(self) -> Path:
         return self.root / "记录" / "领奖记录.jsonl"
 

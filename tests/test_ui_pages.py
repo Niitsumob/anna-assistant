@@ -88,8 +88,8 @@ class RunPageTest(UiTest):
         self.assertEqual((claim.switch.isChecked(), claim.pick.text()), (False, "所有副本"))
 
     def test_task_list(self):
-        self.assertEqual(list(self.page.rows), ["wavegate", "trio", "banquet", "chamber", "storage", "ball"])
-        for name in ("banquet", "chamber", "storage", "ball"):
+        self.assertEqual(list(self.page.rows), ["wavegate", "trio", "banquet", "chamber", "storage", "ball", "boxes"])
+        for name in ("banquet", "chamber", "storage", "ball", "boxes"):
             self.page.remove(name)
         self.page.rows["trio"].switch.setChecked(True)
         self.page.rows["wavegate"].switch.setChecked(False)
@@ -98,13 +98,13 @@ class RunPageTest(UiTest):
         self.assertEqual((self.settings["tasks"], self.settings["checked"], list(self.page.rows)), (["wavegate", "trio", "check"], ["trio", "check"], ["wavegate", "trio", "check"]))
         for name in ("wavegate", "trio", "check"):
             self.page.remove(name)
-        self.assertEqual((self.settings["tasks"], self.settings["checked"], self.page.rows, len(self.changes)), ([], [], {}, 10))
+        self.assertEqual((self.settings["tasks"], self.settings["checked"], self.page.rows, len(self.changes)), ([], [], {}, 11))
 
     def test_ball_has_two_ways(self):
         """单角色连刷可以随便排；多角色清疲劳固定在最下面，选项也不一样（用户 2026-12-31）。"""
         page, row = self.page, self.page.rows["ball"]
         page._nudge("ball", -1)
-        self.assertEqual(self.settings["tasks"][-2:], ["ball", "storage"])
+        self.assertEqual(self.settings["tasks"][-3:], ["ball", "storage", "boxes"])
         row.open_options()
         words = lambda: {one.text() for one in row.findChildren(page_run.QLabel) if not one.isHidden() and one.parent().parent() is row._body}      # noqa: E731
         self.assertTrue("打几把" in words() and "打几个角色" not in words())
@@ -162,6 +162,20 @@ class RunPageTest(UiTest):
         page.rebuild()
         page.rows["trio"].open_options()
         self.assertIsNone(page._tip)
+
+    def test_boxes(self):
+        """开箱筛选：两个条件按 5 加减；点开时说清楚开始前要准备什么。"""
+        row = self.page.rows["boxes"]
+        row.open_options()
+        for words in ("开箱筛选", "拿不回来", "没戴触发器的小号", "个人仓库", "克里斯蒂"):
+            self.assertIn(words, self.page._tip.windowTitle() + self.page._tip.text())
+        self.page._tip.accept()
+        boxes = {box.accessibleName(): box for box in row.findChildren(page_run.Number)}
+        damage = boxes["伤害量至少"]
+        damage.stepUp()
+        boxes["掉落率至少"].setValue(0)
+        self.assertEqual(self.settings["options"]["boxes"], {"damage": 315, "drop": 0, "count": 0})
+        self.assertEqual(row._summary.text(), "留 伤害量 ≥ 315，开完为止")
 
     def test_tip_when_switched_on_without_opening(self):
         self.page.rows["trio"].switch.setChecked(True)
@@ -355,7 +369,7 @@ class RunPageTest(UiTest):
     def test_drag_changes_the_order_of_the_tasks(self):
         from PySide6.QtCore import QEvent
         page, (press, move, release) = self.page, (QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove, QEvent.Type.MouseButtonRelease)
-        for name in ("banquet", "chamber", "storage"):
+        for name in ("banquet", "chamber", "storage", "boxes"):
             page.remove(name)
         self.settings["options"]["ball"]["mode"] = "rotate"
         page.rebuild()

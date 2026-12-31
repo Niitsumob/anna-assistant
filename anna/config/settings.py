@@ -14,20 +14,22 @@ from anna.vision.skillbar import BOTTOM_KEYS, TOP_KEYS, Layout
 from anna.wavegate import config as filters
 
 #: 任务的名字，按默认的执行次序
-TASKS = ("mail", "sign_in", "reward", *DUNGEONS, "single", "check")
+TASKS = ("mail", "sign_in", "reward", *DUNGEONS, "boxes", "single", "check")
 #: 打完副本领每日、每周奖励：以前是清单里的一张卡片，现在是一个开关 `claim`（用户 2026-12-31：它不进本，只是一个功能）
 OLD_CARD = "rewards"
 #: 以前的「全套日常」：清单里换成上面那个开关，定时里换成它原来做的那几样
 OLD_DAILY = "daily"
-#: 能定时做的。自检是给人看结果的，定时做没有意义
-PLANNABLE = tuple(name for name in TASKS if name != "check")
+#: 能定时做的。自检是给人看结果的，定时做没有意义；开箱筛选要人先把背包清空、站好位置
+PLANNABLE = tuple(name for name in TASKS if name not in ("check", "boxes"))
 #: 后来才有的任务：在清单里默认显示出来，不勾。老用户的清单里补一次，自己移走以后不再补
-NEWER = ("trio", "banquet", "chamber", "storage", "ball")
+NEWER = ("trio", "banquet", "chamber", "storage", "ball", "boxes")
 #: 「点开时说一声」的内容改过第几版，和这一版要重新说给谁听：以前勾了「不再提示」的也再弹一次
 TIPS_VERSION, TIPS_AGAIN = 2, ("banquet",)      # 2：巴力要关掉所有技能特效（用户 2026-12-25）
 DEFAULT_HOTKEY = "F9"
 #: 舞会打一把用几点疲劳度
 RUN_COST = 10
+#: 开箱筛选的伤害量、掉落率只能填它的倍数（用户 2026-12-31）
+BOX_STEP = 5
 #: 任务连续失败几次就放弃：默认值和范围。0 是失败就停，不重试
 RETRIES = (3, 0, 99)
 
@@ -61,6 +63,8 @@ del OPTIONS["storage"]["training"]
 #: 深夜摩天大厦的舞会：没有次数限制，只花疲劳度。`same` 一个角色连着刷，疲劳度不够就用道具补，打几把由用户填，0 是打到道具用完；
 #: `rotate` 把每个角色的疲劳度刷到剩 `keep` 就换下一个，不用道具，打够几个角色停（用户 2026-12-31）。一把 10 点，所以 `keep` 是 10 的倍数
 OPTIONS["ball"] = {"mode": ("same", ("same", "rotate")), "runs": (0, 0, 9999), "characters": (10, 1, 99), "keep": (0, 0, 990), "fight_seconds": (60, 30, 900), "skip": ([],)}
+#: 开箱筛选：四条词条的伤害量、掉落率合计到多少就留，0 是不看这一项，有一项达到就留；一共开多少箱，0 是开完为止
+OPTIONS["boxes"] = {"damage": (310, 0, 360), "drop": (50, 0, 100), "count": (0, 0, 9999)}
 #: 没有自己一套释放策略的，沿用哪个副本的
 for _task in DUNGEONS:
     if _task not in own_plans():
@@ -99,6 +103,8 @@ def options(task: str, saved=None) -> dict:
     chosen = {name: _option(*rule, value=saved.get(name, rule[0])) for name, rule in OPTIONS.get(task, {}).items()}
     if "keep" in chosen:
         chosen["keep"] -= chosen["keep"] % RUN_COST
+    if task == "boxes":
+        chosen |= {name: chosen[name] - chosen[name] % BOX_STEP for name in ("damage", "drop")}
     return chosen
 
 

@@ -35,13 +35,13 @@ def chosen(*names, **options):
 
 class Launch(UiTest):
     def test_every_task_has_a_name(self):
-        self.assertEqual(set(L.LABELS), {"mail", "sign_in", "reward", "wavegate", "trio", "banquet", "chamber", "storage", "ball", "single", "check"})
+        self.assertEqual(set(L.LABELS), {"mail", "sign_in", "reward", "wavegate", "trio", "banquet", "chamber", "storage", "ball", "boxes", "single", "check"})
 
     def test_trial_is_written_outside(self):
         """实验版写在任务清单的名字上；命令行和日志里的名字不变。"""
         self.assertEqual((L.LABELS["trio"][0], L.LABELS["banquet"][0]), ("剪刀狐狸", "巴力（实验版）"))
         self.assertTrue(L.LABELS["banquet"][1].endswith(L.TRIAL))
-        self.assertEqual([name for name, words in L.LABELS.items() if "实验" in "".join(words)], ["banquet", "chamber", "storage", "ball"])
+        self.assertEqual([name for name, words in L.LABELS.items() if "实验" in "".join(words)], ["banquet", "ball", "boxes"])
 
     def test_banquet_says_how_many_runs(self):
         def words(**chosen):
@@ -49,6 +49,17 @@ class Launch(UiTest):
         self.assertEqual(words(runs=3), "队长/单刷，打 3 趟，分身时放五大")
         self.assertEqual(words(runs=0, five_at="off"), "队长/单刷，打到门票用完，不留着五大")
         self.assertEqual(words(team="member", runs=0, five_at="meteor"), "队员，一直打，陨石时放五大")
+
+    def test_boxes(self):
+        def words(**given):
+            return L.summary("boxes", settings.options("boxes", given))
+        self.assertEqual(words(), "留 伤害量 ≥ 310 或 掉落率 ≥ 50，开完为止")
+        self.assertEqual(words(damage=0, count=90), "留 掉落率 ≥ 50，开 90 箱")
+        self.assertEqual(words(damage=0, drop=0), "还没填要留什么，开完为止")
+        self.assertIsNone(self.problem(chosen("boxes")))
+        self.assertIn("至少填一个", self.problem(chosen("boxes", boxes={"damage": 0, "drop": 0})).text)
+        job, = L.jobs(self.home, {**chosen("boxes"), "retries": 5}, "")
+        self.assertEqual((job.retries, job.pausable, json.loads(job.argv[-1])), (0, False, {"damage": 310, "drop": 50, "count": 0}))      # 停下来都要人看一眼，不自己重来
 
     def test_chamber_and_storage(self):
         def words(name, **given):

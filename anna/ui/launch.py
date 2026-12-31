@@ -14,7 +14,7 @@ from anna.platform.window import GameWindow, judge
 from anna.runner import Job
 from anna.vision.roles import CLASS_BY_NAME
 
-#: 实验版的副本，说明后面加的一句
+#: 实验版的，说明后面加的一句
 TRIAL = "。实验版：还没在真的游戏里跑熟，请看着它跑。先在「设置」打开「诊断记录」，停下或打得不对时把反馈包发过来"
 #: 任务 → (名字, 一句话说明)
 LABELS = {
@@ -22,6 +22,7 @@ LABELS = {
     "sign_in": ("每日签到", "打开活动面板里的签到页"),
     "reward": ("任务奖励", "领取当前角色的每日、每周任务奖励"),
     **{key: (entry.name + "（实验版）" * entry.trial, entry.note + TRIAL * entry.trial) for key, entry in DUNGEONS.items()},
+    "boxes": ("开箱筛选（实验版）", "打开机械王触发器箱，词条合要求的存进个人仓库，别的分解掉" + TRIAL),
     "single": ("波动门 · 单角色调试", "只用现在这个角色，不挑门；也可以只测战斗循环"),
     "check": ("环境自检", "看窗口、权限、截图、界面识别是不是都正常，不动游戏"),
 }
@@ -72,6 +73,9 @@ def _summary(name: str, options: dict) -> str:
         more += "，查 PNA" if options.get("check_pna") else ""
         more += "，不看次数" if options.get("ignore_counts") else ""
         return f"打 {options['characters']} 个角色{limit}，{playing} 种职业参加{more}"
+    if name == "boxes":
+        least = " 或 ".join(f"{word} ≥ {options[key]}" for key, word in (("damage", "伤害量"), ("drop", "掉落率")) if options[key])
+        return f"{f'留 {least}' if least else '还没填要留什么'}，{f'开 {options['count']} 箱' if options['count'] else '开完为止'}"
     if name == "single":
         role = options["role"] or "还没选角色"
         return f"{role}，只测战斗循环" if options["fight_only"] else f"{role}，{options['runs']} 趟"
@@ -92,7 +96,7 @@ def jobs(home: Home, chosen: dict, editing: str) -> list[Job]:
     `editing` 是技能页现在选着的角色，训练场实测用它。
 
     选项跟着命令走，不让任务进程自己去读设置：跑到一半用户改了设置，之后续跑、重试还得用开始时的那一份，不然和断点对不上。
-    训练场实测和自检是给人看结果的，失败了不重试。
+    训练场实测和自检是给人看结果的，失败了不重试；开箱筛选停下时都要人看一眼背包，也不重试。
     """
     def command(name: str, *extra: str) -> list[str]:
         options = options_of(chosen, name)
@@ -102,7 +106,7 @@ def jobs(home: Home, chosen: dict, editing: str) -> list[Job]:
         if name in DUNGEONS and chosen["options"][name].get("training"):
             return [Job(name, f"训练场实测 · {editing}", command(name, "--train", editing))]
     return [_rotation(name, home, command(name), chosen["retries"], swaps(name, chosen["options"][name])) if name in DUNGEONS else
-            Job(name, LABELS[name][0], command(name), retries=0 if name == "check" else chosen["retries"]) for name in names]
+            Job(name, LABELS[name][0], command(name), retries=0 if name in ("check", "boxes") else chosen["retries"]) for name in names]
 
 
 def swaps(name: str, options: dict) -> bool:
@@ -183,6 +187,9 @@ def obstacle(home: Home, chosen: dict, queue: list[Job], window: GameWindow | No
             problem = skills.ready(skills.for_task(home, role, job.key), role)
             if problem:
                 return Obstacle(problem, page="skills")
+        elif job.key == "boxes":
+            if not chosen["options"]["boxes"]["damage"] and not chosen["options"]["boxes"]["drop"]:
+                return Obstacle("开箱筛选的伤害量和掉落率都是 0，至少填一个")
         elif job.key == "single":
             role = chosen["options"]["single"]["role"]
             if not role:

@@ -177,7 +177,13 @@ TIPS = {"trio": f"""<p>剪刀狐狸要靠下面两处找副本，<b>第一次用
         "storage": f"""<p>储物舱要靠下面两处找副本，<b>第一次用之前请先在游戏里摆好</b>：</p>
 <p><b>1. 副本状态面板</b><br>在面板的 <b>1组</b>（第一页）里放上「{STORAGE[0].name}」，助手靠它看每个角色这周打过没有。</p>
 <p><b>2. 收藏夹</b><br>打开「整合入场系统」→「收藏夹组」→ <b>第一组</b>，也放上「{STORAGE[0].name}」，要在前六个里，不用往下翻就看得到。</p>
-<p>少了哪一个，助手会停下来告诉你，不会去改你的设置。</p>"""}
+<p>少了哪一个，助手会停下来告诉你，不会去改你的设置。</p>""",
+        "boxes": """<p>开箱筛选会把不合要求的触发器<b>全部分解，分解了拿不回来</b>。开始之前请先弄好：</p>
+<p><b>1. 用一个身上没戴触发器的小号</b><br>戴着的话先丢掉，舍不得就存进账号仓库，不要留在背包里。</p>
+<p><b>2. 清空背包装备栏和个人仓库</b><br>装备栏里有东西就不会开始，免得一起分解掉。</p>
+<p><b>3. 把「机械王触发器箱」放进背包</b></p>
+<p><b>4. 站到博物馆的仓库机器人「克里斯蒂」旁边</b></p>
+<p>留下的都在个人仓库。词条没读清的也会存进去，不会分解。鉴定每件要 17,100 金币。</p>"""}
 
 
 class TaskRow(QFrame):
@@ -429,6 +435,16 @@ class TaskRow(QFrame):
             chips = RoleChips(self.options["skip"])
             chips.changed.connect(lambda skip: self._set("skip", skip))
             column.addWidget(chips)
+        elif self.name == "boxes":
+            for key, title, note in (("damage", "伤害量至少", "物理/魔法、空中、背击、浮空的暴击伤害加起来。5 的倍数；填 0 就不看这一项"),
+                                     ("drop", "掉落率至少", "追加获得道具加起来。5 的倍数；填 0 就不看这一项。两项有一项达到就留")):
+                least = self._number(key, "%", settings.BOX_STEP)
+                least.setAccessibleName(title)
+                column.addWidget(Field(title, least, note))
+            count = self._number("count", "箱")
+            count.setFixedWidth(104)
+            column.addWidget(Field("开多少箱", count, "填 0 就一直开到没有"))
+            column.addWidget(label("先用身上没戴触发器的小号，清空装备栏和个人仓库，带着箱子站到博物馆的仓库机器人旁边。", 12, tone="muted", wrap=True))
         else:
             role = Choice()
             role.addItem("请选择", "")
@@ -802,7 +818,7 @@ class RunPage(QWidget):
         if name not in TIPS or name in self.settings["tips_off"] or self._tip is not None:
             return
         self._tipped.add(name)
-        box = self._tip = QMessageBox(QMessageBox.Icon.Information, f"{DUNGEONS[name].name}：先在游戏里摆好", TIPS[name], QMessageBox.StandardButton.Ok, self)
+        box = self._tip = QMessageBox(QMessageBox.Icon.Information, f"{DUNGEONS[name].name if name in DUNGEONS else '开箱筛选'}：先在游戏里摆好", TIPS[name], QMessageBox.StandardButton.Ok, self)
         box.setTextFormat(Qt.TextFormat.RichText)
         box.button(QMessageBox.StandardButton.Ok).setText("知道了")
         self._never = QCheckBox("不再提示", box)       # 自己留着：只交给弹窗的话会被回收，一关就崩
