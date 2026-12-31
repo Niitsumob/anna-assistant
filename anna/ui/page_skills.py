@@ -12,12 +12,12 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QInputDialog
 
 from anna.combat import presets
 from anna.combat.strong import AFTER_HIGH, AFTER_LOW
-from anna.config import share
+from anna.config import settings, share
 from anna.config.files import Home
 from anna.platform.keys import VK
 from anna.dungeon import DUNGEONS, own_plans
 from anna.catalog import FIRST
-from anna.ui import launch, skill_names, tiles
+from anna.ui import skill_names, tiles
 from anna.ui.model import MAIN, SkillModel
 from anna.ui.page_run import portrait
 from anna.ui.widgets import Button, Card, Choice, Column, Decimal, Field, Flow, Number, Segments, Switch, label, rule, set_tone
@@ -385,11 +385,18 @@ class RuleRow(QWidget):
 
 
 class PlanTab(QWidget):
-    """什么时候放哪一组：开局、最优先、输出循环、条件触发。每个副本可以有自己的一套，在最上面切换。"""
+    """什么时候放哪一组：开局、最优先、输出循环、条件触发。每个副本可以有自己的一套，在最上面切换。
 
-    def __init__(self, model: SkillModel):
+    密室、储物舱这些没有自己的一套，切过去是选沿用哪个副本的（用户 2026-12-31：以前放在任务卡片里，太挤）。那是任务的选项，不跟角色走，
+    选了马上存。`options` 是所有任务的选项，直接改。
+    """
+
+    borrowed = Signal()             # 换了沿用哪个副本的
+
+    def __init__(self, model: SkillModel, options: dict):
         super().__init__()
-        self.model = model
+        self.model, self.options = model, options
+        self.showing = model.dungeon            # 上面选着哪个副本
         self._loading = False
         self._before: list[QWidget] = []        # 五大里终结技前面的那几个，巴力不放
         self._fixed: list[tuple] = []           # 五大里固定的几个：(图, 名字, 图标文件或 None)
@@ -399,7 +406,7 @@ class PlanTab(QWidget):
         top = QHBoxLayout()
         top.setSpacing(8)
         top.addWidget(label("哪个副本", tone="2"))
-        self.dungeons = Segments([(key, launch.LABELS[key][0]) for key in own_plans()], model.dungeon)
+        self.dungeons = Segments([(key, entry.brief) for key, entry in DUNGEONS.items()], model.dungeon)
         self.dungeons.chosen.connect(self.show_dungeon)
         top.addWidget(self.dungeons)
         self._whose = label("", 12, tone="muted", wrap=True)
@@ -407,7 +414,15 @@ class PlanTab(QWidget):
         self._forget = Button("改回和波动门一样", self._forget_plan, kind="quiet", picture="refresh")
         top.addWidget(self._forget)
         page.addLayout(top)
-        scroll = Column(12, (0, 0, 6, 0))
+        self._borrow = Card("释放策略", note="所有角色通用，选了马上生效")
+        self.source = Segments([(key, DUNGEONS[key].brief) for key in own_plans()])
+        self.source.chosen.connect(self._borrow_from)
+        self._borrow.body.addWidget(Field("沿用哪个副本的", self.source, "用那个副本编好的释放策略。那边没有单独编过的，就照波动门的"))
+        self._borrow.body.addWidget(Field("怎么放", Button("去看那一套", lambda: self.show_dungeon(self.source.value()), picture="skills"), "要改输出循环、开局这些，到上面选中的那个副本里改"))
+        page.addWidget(self._borrow)
+        self._blank = QWidget()                 # 下面空着的时候把上面那张卡片顶住
+        page.addWidget(self._blank, 1)
+        scroll = self._scroll = Column(12, (0, 0, 6, 0))
         page.addWidget(scroll, 1)
 
         strike = self._strike = Card("自动强普", note="银河专用，所有副本都管用")
@@ -543,10 +558,24 @@ class PlanTab(QWidget):
     # ------------------------------------------------------------ 哪个副本
     def show_dungeon(self, dungeon: str) -> None:
         self.dungeons.set_value(dungeon)
-        self.model.edit_plan(dungeon)
+        self.showing = dungeon
+        if dungeon in own_plans():
+            self.model.edit_plan(dungeon)
         self.refresh()
 
+    def _borrow_from(self, source: str) -> None:
+        self.options[self.showing]["plan"] = source
+        self.borrowed.emit()
+
     def _show_whose(self) -> None:
+        own = self.showing in own_plans()
+        for part, on in ((self._borrow, not own), (self._blank, not own), (self._scroll, own)):
+            part.setVisible(on)
+        if not own:
+            self.source.set_value(self.options[self.showing]["plan"])
+            self._whose.setText("")
+            self._forget.hide()
+            return
         name, main = DUNGEONS[self.model.dungeon].name, self.model.dungeon == MAIN
         self._whose.setText("" if main else f"{name}用自己的一套，和波动门互不影响" if self.model.own_plan
                             else f"现在照波动门的放。在这里一改，{name}就用自己的一套，波动门不变")
@@ -820,7 +849,7 @@ class SkillsPage(QWidget):
     role_changed = Signal(str)
     saved = Signal()
 
-    def __init__(self, home: Home, role: str):
+    def __init__(self, home: Home, role: str, options: dict | None = None):
         super().__init__()
         self.model = SkillModel(home, role)
         page = QHBoxLayout(self)
@@ -851,7 +880,7 @@ class SkillsPage(QWidget):
         self._warning = label("", wrap=True)
         self._warning.setObjectName("banner")
         main.addWidget(self._warning)
-        self.groups, self.plan, self.speed = GroupsTab(self.model), PlanTab(self.model), SpeedTab(self.model)
+        self.groups, self.plan, self.speed = GroupsTab(self.model), PlanTab(self.model, options if options is not None else {task: settings.options(task) for task in settings.OPTIONS}), SpeedTab(self.model)
         self._stack = QStackedWidget()
         for tab in (self.groups, self.plan, self.speed):
             self._stack.addWidget(tab)
@@ -871,8 +900,7 @@ class SkillsPage(QWidget):
     def show_plan(self, dungeon: str) -> None:
         """直接打开这个副本的释放策略。"""
         self.tabs.set_value("plan")
-        self.plan.dungeons.set_value(dungeon)
-        self.model.edit_plan(dungeon)
+        self.plan.show_dungeon(dungeon)
         self._show_tab("plan")
 
     def _show_tab(self, name: str) -> None:

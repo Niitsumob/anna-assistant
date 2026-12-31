@@ -121,7 +121,7 @@ class MainWindow(QMainWindow):
         right.addWidget(self._stack, 1)
 
         self.run_page = RunPage(self.settings)
-        self.skills_page = SkillsPage(home, self._first_role())
+        self.skills_page = SkillsPage(home, self._first_role(), self.settings["options"])
         self.gates_page = GatesPage(home, self._notes.append)
         self.plans_page = PlansPage(self.settings, clock)
         self.settings_page = SettingsPage(home, self.settings, self._notes.append)
@@ -237,12 +237,15 @@ class MainWindow(QMainWindow):
         chosen.install_wanted.connect(self.install_update)
         for page in (self.skills_page, self.gates_page, chosen):
             page.say.connect(self.say)
+        self.skills_page.plan.borrowed.connect(self.save_settings)
         self.abort_pressed.connect(self._aborted)
         self.pause_pressed.connect(self.toggle_pause)
         QApplication.styleHints().colorSchemeChanged.connect(lambda _scheme: self._system_theme())
 
     def show_page(self, name: str) -> None:
         self._nav[name].setChecked(True)
+        if name == "plans":
+            self.plans_page.catch_up()
         self._stack.setCurrentWidget(self._pages[name])
         self.refresh_banner()
         self._refresh_preview()
@@ -273,6 +276,7 @@ class MainWindow(QMainWindow):
         self.run_page.rebuild()
         self.plans_page.rebuild()
         self.show_plans()
+        self.skills_page.plan.options = self.settings["options"]
         self.skills_page.model.load()
         self.skills_page.roles.refresh()
         self.gates_page.show_filter(settings.load_filter(self.home))

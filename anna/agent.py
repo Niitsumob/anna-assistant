@@ -57,7 +57,7 @@ def _say(text: str) -> None:
 def info(home: Home, _arguments) -> dict:
     return {
         "version": version.VERSION, "commit": version.commit(), "home": str(home.root),
-        "tasks": {name: {"name": launch.LABELS[name][0], "note": launch.LABELS[name][1], "options": settings.options(name)} for name in settings.RUNNABLE},
+        "tasks": {name: {"name": launch.LABELS[name][0], "note": launch.LABELS[name][1], "options": settings.options(name)} for name in settings.TASKS},
         "dungeons": {key: entry.name for key, entry in DUNGEONS.items()},
         "roles": {role: home.role(role).is_file() for role in CLASS_BY_NAME},
         "abort_hotkey": settings.load(home)["hotkey"],
@@ -114,7 +114,7 @@ def change_settings(home: Home, arguments) -> dict:
         raise Refused("--set 要是一个 JSON 对象")
     notes = ["fetch_potions 已经没有了，改成了 potions 里的四个开关，这次没有管它"] if "fetch_potions" in change else []
     change = {name: value for name, value in change.items() if name != "fetch_potions"}
-    unknown = set(change) - {"tasks", "checked", "options", "hotkey", "check_updates", "diagnose", "potions", "plans", "retries", "filter", "keys"}
+    unknown = set(change) - {"tasks", "checked", "claim", "options", "hotkey", "check_updates", "diagnose", "potions", "plans", "retries", "filter", "keys"}
     if unknown:
         raise Refused(f"没有这些设置：{'、'.join(sorted(unknown))}")
     asked = change.get("options") if isinstance(change.get("options"), dict) else {}
@@ -169,7 +169,7 @@ def run(home: Home, arguments) -> dict:
         raise Refused(f"「{launch.LABELS[name][0]}」没有这些选项：{'、'.join(sorted(unknown))}。有：{'、'.join(settings.options(name)) or '无'}")
     if name in chosen["options"]:
         chosen["options"][name] = settings.options(name, {**chosen["options"][name], **override})
-    chosen["tasks"], chosen["checked"] = [name], [name]
+    chosen["tasks"], chosen["checked"], chosen["claim"] = [name], [name], False
     chosen["retries"] = arguments.retries       # 不管界面上设的：实测要看到第一次失败的样子
     if name in DUNGEONS:                # 界面上开没开训练场实测不算数，只看这次给没给 --train
         chosen["options"][name]["training"] = bool(arguments.train)
@@ -360,7 +360,7 @@ def parser() -> argparse.ArgumentParser:
     command = add("settings", change_settings, "看设置，或者用 --set 改一部分")
     command.add_argument("--set", type=json.loads, metavar="JSON")
     command = add("run", run, "跑一个任务，跑完才返回")
-    command.add_argument("task", choices=settings.RUNNABLE)
+    command.add_argument("task", choices=settings.TASKS)
     command.add_argument("--option", type=_option, action="append", default=[], metavar="名字=值", help="这一次用的选项，不写进设置。可以写好几个")
     command.add_argument("--train", default="", metavar="角色", help="训练场实测这个角色")
     command.add_argument("--resume", action="store_true", help="接着上次没做完的轮换")

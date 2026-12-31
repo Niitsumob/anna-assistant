@@ -18,7 +18,7 @@ from anna.combat import presets  # noqa: E402
 from anna.config import settings, share  # noqa: E402
 from anna.ui import launch, page_run, skill_names, theme, tiles  # noqa: E402
 from anna.ui.page_gates import GatesPage  # noqa: E402
-from anna.ui.page_run import DungeonChips, LogView, PotionChips, RunPage  # noqa: E402
+from anna.ui.page_run import LogView, PotionChips, RunPage  # noqa: E402
 from anna.ui.page_settings import SettingsPage, hotkey_problem  # noqa: E402
 from anna.ui.page_skills import SkillsPage, step_marks  # noqa: E402
 from anna.ui.widgets import Switch  # noqa: E402
@@ -70,29 +70,56 @@ class RunPageTest(UiTest):
         self.assertIn("喝掉落药", self.page.rows["banquet"]._summary.text())
         self.assertEqual(self.settings["options"]["trio"]["potions"], off)
 
-    def test_rewards_card(self):
-        """和副本一样的一张卡片：点开是三个副本按钮，亮着的打完去领。"""
-        row = self.page.rows["rewards"]
-        row.open_options()
-        chips, = row.findChildren(DungeonChips)
-        self.assertEqual([(chip.text(), chip.isChecked()) for chip in chips.chips.values()], [("波动门", True), ("剪刀狐狸", True), ("巴力", True), ("密室", True), ("储物舱", True)])
-        chips.chips["trio"].click()
-        self.assertEqual(self.settings["options"]["rewards"], {"wavegate": True, "trio": False, "banquet": True, "chamber": True, "storage": True})
-        self.assertEqual(row._summary.text(), "随副本领取：波动门、巴力、密室、储物舱")
-        self.assertIsNone(self.page._tip)
+    def test_rewards_switch(self):
+        """不是任务，是下面的一个开关；打完哪些副本去领在菜单里勾。"""
+        claim = self.page.claim
+        self.assertNotIn("rewards", self.page.rows)
+        self.assertEqual((claim.switch.isChecked(), claim.pick.text(), claim.pick.isEnabled()), (False, "所有副本", False))
+        claim.switch.click()
+        self.assertEqual((self.settings["claim"], claim.pick.isEnabled(), len(self.changes)), (True, True, 1))
+        self.assertEqual([action.text() for action in claim.menu.actions()], ["波动门", "剪刀狐狸", "巴力", "懒惰博士的密室", "懒惰之储物舱", "深夜摩天大厦的舞会"])
+        claim.picks["trio"].trigger()
+        self.assertEqual((self.settings["options"]["rewards"]["trio"], claim.pick.text(), len(self.changes)), (False, "5 种副本", 2))
+        for key in ("wavegate", "banquet", "chamber", "storage", "ball"):
+            claim.picks[key].trigger()
+        self.assertEqual(claim.pick.text(), "没选副本")
+        self.settings.update(settings.normalize({"claim": False}))
+        self.page.rebuild()                                                 # 从旧版搬来设置以后
+        self.assertEqual((claim.switch.isChecked(), claim.pick.text()), (False, "所有副本"))
 
     def test_task_list(self):
-        self.assertEqual(list(self.page.rows), ["rewards", "wavegate", "trio", "banquet", "chamber", "storage"])
-        for name in ("banquet", "chamber", "storage"):
+        self.assertEqual(list(self.page.rows), ["wavegate", "trio", "banquet", "chamber", "storage", "ball"])
+        for name in ("banquet", "chamber", "storage", "ball"):
             self.page.remove(name)
-        self.page.rows["rewards"].switch.setChecked(True)
+        self.page.rows["trio"].switch.setChecked(True)
         self.page.rows["wavegate"].switch.setChecked(False)
-        self.assertEqual(self.settings["checked"], ["rewards"])
+        self.assertEqual(self.settings["checked"], ["trio"])
         self.page.add("check")
-        self.assertEqual((self.settings["tasks"], self.settings["checked"], list(self.page.rows)), (["rewards", "wavegate", "trio", "check"], ["rewards", "check"], ["rewards", "wavegate", "trio", "check"]))
-        for name in ("rewards", "wavegate", "trio", "check"):
+        self.assertEqual((self.settings["tasks"], self.settings["checked"], list(self.page.rows)), (["wavegate", "trio", "check"], ["trio", "check"], ["wavegate", "trio", "check"]))
+        for name in ("wavegate", "trio", "check"):
             self.page.remove(name)
         self.assertEqual((self.settings["tasks"], self.settings["checked"], self.page.rows, len(self.changes)), ([], [], {}, 10))
+
+    def test_ball_has_two_ways(self):
+        """单角色连刷可以随便排；多角色清疲劳固定在最下面，选项也不一样（用户 2026-12-31）。"""
+        page, row = self.page, self.page.rows["ball"]
+        page._nudge("ball", -1)
+        self.assertEqual(self.settings["tasks"][-2:], ["ball", "storage"])
+        row.open_options()
+        words = lambda: {one.text() for one in row.findChildren(page_run.QLabel) if not one.isHidden() and one.parent().parent() is row._body}      # noqa: E731
+        self.assertTrue("打几把" in words() and "打几个角色" not in words())
+        next(button for button in row.findChildren(page_run.QPushButton) if button.text() == "多角色清疲劳").click()
+        pump()
+        self.assertTrue("打几个角色" in words() and "打几把" not in words())
+        self.assertEqual((self.settings["options"]["ball"]["mode"], self.settings["tasks"][-1], row.movable), ("rotate", "ball", False))
+        self.assertIn("多角色清疲劳，10 个角色", row._summary.text())
+        page._nudge("ball", -1) if row.movable else None
+        page._nudge("storage", 1)                                           # 别的也越不过它
+        page.add("check")
+        self.assertEqual(self.settings["tasks"][-3:], ["storage", "check", "ball"])
+        self.assertEqual(self.order()[-1], "ball")
+        page.rows["ball"].set_movable(True)                                 # 跑完一轮还是固定着
+        self.assertFalse(page.rows["ball"].movable)
 
     def test_tip_before_the_first_use(self):
         """点开剪刀狐狸时说清楚收藏夹和状态面板怎么摆；勾了「不再提示」以后不再弹。"""
@@ -142,19 +169,14 @@ class RunPageTest(UiTest):
 
     def test_chamber_options(self):
         row = self.page.rows["chamber"]
-        wanted = []
-        self.page.plan_wanted.connect(wanted.append)
         row.open_options()
         self.assertIn("不用放收藏夹", self.page._tip.text())
         self.page._tip.accept()
         self.assertEqual(row.findChildren(page_run.RoleChips), [])
-        drop, plan = row.findChildren(page_run.Segments)
-        self.assertEqual((drop.value(), plan.value()), ("second", "wavegate"))
+        drop, = row.findChildren(page_run.Segments)                         # 沿用哪个副本的释放策略在「技能」页选
+        self.assertEqual(drop.value(), "second")
         drop.button("third").click()
-        plan.button("trio").click()
-        next(button for button in row.findChildren(page_run.Button) if button.text() == "去设置").click()
-        kept = self.settings["options"]["chamber"]
-        self.assertEqual((kept["drop_from"], kept["plan"], wanted), ("third", "trio", ["trio"]))
+        self.assertEqual(self.settings["options"]["chamber"]["drop_from"], "third")
 
     def test_storage_options(self):
         """点开先说状态面板第一页和收藏夹都要放上；能选职业、能按战力排除（用户 2026-12-29）。"""
@@ -164,8 +186,8 @@ class RunPageTest(UiTest):
             self.assertIn(words, self.page._tip.text())
         self.page._tip.accept()
         words = {one.text() for one in row.findChildren(page_run.QLabel)}
-        self.assertTrue({"打几个角色", "同名角色最多", "战力不够就换人", "技能沿用哪个副本的"} <= words)
-        self.assertFalse({"训练场实测", "检查 PNA", "开局五大"} & words)
+        self.assertTrue({"打几个角色", "同名角色最多", "战力不够就换人"} <= words)
+        self.assertFalse({"技能沿用哪个副本的", "训练场实测", "检查 PNA", "开局五大"} & words)
         row.findChild(page_run.RoleChips)._chips["J"].click()
         self.assertEqual(self.settings["options"]["storage"]["skip"], ["J"])
 
@@ -315,6 +337,8 @@ class RunPageTest(UiTest):
         page, (press, move, release) = self.page, (QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove, QEvent.Type.MouseButtonRelease)
         for name in ("banquet", "chamber", "storage"):
             page.remove(name)
+        self.settings["options"]["ball"]["mode"] = "rotate"
+        page.rebuild()
         self.changes.clear()
         page.resize(1100, 760)
         page.show()
@@ -322,35 +346,37 @@ class RunPageTest(UiTest):
         centre = lambda name: page.rows[name].mapToGlobal(page.rows[name].rect().center()).y()  # noqa: E731
         self.mouse(row, press, centre("trio"))
         self.mouse(row, move, centre("trio") - 2)
-        self.assertEqual(self.order(), ["rewards", "wavegate", "trio"])       # 手抖一下不算拖
+        self.assertEqual(self.order(), ["wavegate", "trio", "ball"])        # 手抖一下不算拖
         self.mouse(row, move, centre("wavegate") - 6)
-        self.assertEqual((self.order(), self.changes), (["rewards", "trio", "wavegate"], []))
-        self.mouse(row, move, centre("rewards") - 6)                        # 最上面那张固定着，越不过去
-        self.mouse(row, release, centre("rewards"))
-        self.assertEqual((self.order(), self.settings["tasks"], len(self.changes)), (["rewards", "trio", "wavegate"], ["rewards", "trio", "wavegate"], 1))
-        top = page.rows["rewards"]                                          # 它自己也拖不动，跑完一轮还是
+        self.assertEqual((self.order(), self.changes), (["trio", "wavegate", "ball"], []))
+        self.mouse(row, move, centre("ball") + 6)                           # 最下面那张固定着，越不过去
+        self.assertEqual(self.order(), ["wavegate", "trio", "ball"])
+        self.mouse(row, move, centre("wavegate") - 6)
+        self.mouse(row, release, centre("wavegate"))
+        self.assertEqual((self.order(), self.settings["tasks"], len(self.changes)), (["trio", "wavegate", "ball"], ["trio", "wavegate", "ball"], 1))
+        last = page.rows["ball"]                                            # 它自己也拖不动，跑完一轮还是
         page.show_running()
-        page.show_idle() if hasattr(page, "show_idle") else top.set_movable(True)
-        self.mouse(top, press, centre("rewards"))
-        self.mouse(top, move, centre("wavegate") + 6)
-        self.mouse(top, release, centre("wavegate"))
-        self.assertEqual((self.order()[0], top.movable, top.grip.isVisible()), ("rewards", False, False))
+        page.show_idle()
+        self.mouse(last, press, centre("ball"))
+        self.mouse(last, move, centre("trio") - 6)
+        self.mouse(last, release, centre("trio"))
+        self.assertEqual((self.order()[-1], last.movable, last.grip.isVisible()), ("ball", False, False))
         for each in page.rows.values():
             each.set_movable(True)
         self.assertIs(page.rows["trio"], row)                               # 没有重画，展开着的选项还在
         self.mouse(row, press, centre("trio"))
         self.mouse(row, move, centre("wavegate") + 6)
         self.mouse(row, release, centre("trio"))
-        self.assertEqual(self.settings["tasks"], ["rewards", "wavegate", "trio"])
-        self.settings["checked"] = ["trio", "rewards", "wavegate"]
+        self.assertEqual(self.settings["tasks"], ["wavegate", "trio", "ball"])
+        self.settings["checked"] = ["trio", "ball", "wavegate"]
         page._nudge("trio", -1)
         page._nudge("trio", -1)
         page._nudge("trio", -1)
-        self.assertEqual([job.key for job in launch.jobs(self.home, self.settings, "")], ["trio", "wavegate"])      # 真的照这个次序做
+        self.assertEqual([job.key for job in launch.jobs(self.home, self.settings, "")], ["trio", "wavegate", "ball"])      # 真的照这个次序做
         page.show_running()
         self.mouse(row, press, centre("trio"))
         self.mouse(row, move, centre("wavegate") + 6)
-        self.assertEqual(self.order()[1], "trio")                           # 正在做的时候不能换
+        self.assertEqual(self.order()[0], "trio")                           # 正在做的时候不能换
 
     def test_one_gate_for_each_real_run(self):
         """没挑到门的不画：以前每个角色都先有一个空框，像是漏打了。进门时就有颜色，通关了填实。"""
@@ -541,6 +567,23 @@ class SkillsPageTest(UiTest):
         self.assertEqual((len(self.model.triggers), plan._rules.count()), (1, 1))
         plan._drop_rule(0)
         self.assertEqual((self.model.triggers, plan._rules.count()), ([], 1))
+
+    def test_dungeons_that_borrow_a_plan(self):
+        """密室、储物舱、舞会没有自己的一套：切过去是选沿用哪个副本的，选了马上算数，别的都收起来（用户 2026-12-31）。"""
+        plan, told = self.page.plan, []
+        plan.borrowed.connect(lambda: told.append(1))
+        self.page._show_tab("plan")
+        self.assertEqual([plan.dungeons.button(key).text() for key in ("wavegate", "trio", "banquet", "chamber", "storage", "ball")], ["波动门", "剪刀狐狸", "巴力", "密室", "储物舱", "舞会"])
+        for dungeon in ("chamber", "ball"):
+            plan.dungeons.button(dungeon).click()
+            self.assertEqual((plan._borrow.isHidden(), plan._scroll.isHidden(), plan._forget.isHidden(), plan.source.value()), (False, True, True, "wavegate"))
+            plan.source.button("trio").click()
+            self.assertEqual(plan.options[dungeon]["plan"], "trio")
+        self.assertEqual((len(told), plan.options["storage"]["plan"], self.page.model.dirty), (2, "wavegate", False))
+        self.page.choose("J")                                               # 换个角色看，还停在这个副本上
+        self.assertEqual((plan.showing, plan.source.value(), plan._scroll.isHidden()), ("ball", "trio", True))
+        next(button for button in plan._borrow.findChildren(page_run.Button) if button.text() == "去看那一套").click()
+        self.assertEqual((plan.showing, self.page.model.dungeon, plan._borrow.isHidden(), plan._scroll.isHidden()), ("trio", "trio", True, False))
 
     def test_each_dungeon_has_its_own_plan(self):
         """剪刀狐狸没编过时照波动门的显示和放；一改就有自己的一套，波动门不变；能改回去。"""

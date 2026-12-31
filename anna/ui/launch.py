@@ -18,7 +18,6 @@ from anna.vision.roles import CLASS_BY_NAME
 TRIAL = "。实验版：还没在真的游戏里跑熟，请看着它跑。先在「设置」打开「诊断记录」，停下或打得不对时把反馈包发过来"
 #: 任务 → (名字, 一句话说明)
 LABELS = {
-    "rewards": ("日常奖励领取", "角色打完所选副本后，自动领取每日、每周任务奖励"),
     "mail": ("邮件领取", "打开邮件，把附件全部领掉，绝不点删除"),
     "sign_in": ("每日签到", "打开活动面板里的签到页"),
     "reward": ("任务奖励", "领取当前角色的每日、每周任务奖励"),
@@ -53,25 +52,25 @@ def summary(name: str, options: dict) -> str:
 
 
 def _summary(name: str, options: dict) -> str:
-    if name == "rewards":
-        chosen = "、".join(entry.brief for key, entry in DUNGEONS.items() if options[key])
-        return f"随副本领取：{chosen}" if chosen else "未选择副本"
     if name == "banquet":
         member = options["team"] == "member"
         runs = f"打 {options['runs']} 趟" if options["runs"] else "一直打" if member else "打到门票用完"
         return f"{'队员' if member else '队长/单刷'}，{runs}，{FIVE_AT[options['five_at']]}"
-    plan = f"，技能照{DUNGEONS[options['plan']].name}放" if "plan" in options else ""
     if name == "chamber":
-        return (f"打 {options['runs']} 把" if options["runs"] else "打到入场券用完") + plan
+        return f"打 {options['runs']} 把" if options["runs"] else "打到入场券用完"
+    if name == "ball" and options["mode"] == "same":
+        return f"单角色，打 {options['runs']} 把" if options["runs"] else "单角色，打到疲劳药用完"
     if name in DUNGEONS:
         if options.get("training"):
             return "训练场实测"
         playing = len(CLASS_BY_NAME) - len(options["skip"])
+        if name == "ball":
+            return f"多角色清疲劳，{options['characters']} 个角色，{playing} 种职业参加，不用疲劳药"
         limit = f"，同名最多 {options['per_role_limit']} 个" if options["per_role_limit"] else ""
         more = f"，战力不到 {options['min_power']} 万的跳过" if options.get("check_power") else ""
         more += "，查 PNA" if options.get("check_pna") else ""
         more += "，不看次数" if options.get("ignore_counts") else ""
-        return f"打 {options['characters']} 个角色{limit}，{playing} 种职业参加{more}{plan}"
+        return f"打 {options['characters']} 个角色{limit}，{playing} 种职业参加{more}"
     if name == "single":
         role = options["role"] or "还没选角色"
         return f"{role}，只测战斗循环" if options["fight_only"] else f"{role}，{options['runs']} 趟"
@@ -79,11 +78,11 @@ def _summary(name: str, options: dict) -> str:
 
 
 def options_of(chosen: dict, name: str) -> dict | None:
-    """这个任务这一次用的选项。打完要不要领每日、每周奖励，照清单里那张卡片填进副本的选项。"""
+    """这个任务这一次用的选项。打完要不要领每日、每周奖励，照设置里的开关填进副本的选项。"""
     options = chosen["options"].get(name)
     if name not in DUNGEONS:
         return options
-    return {**options, "rewards": "rewards" in chosen["checked"] and "rewards" in chosen["tasks"] and chosen["options"]["rewards"][name]}
+    return {**options, "rewards": chosen["claim"] and chosen["options"]["rewards"][name]}
 
 
 def jobs(home: Home, chosen: dict, editing: str) -> list[Job]:
@@ -97,17 +96,22 @@ def jobs(home: Home, chosen: dict, editing: str) -> list[Job]:
     def command(name: str, *extra: str) -> list[str]:
         options = options_of(chosen, name)
         return task_command(name, home, *extra, *(("--options", json.dumps(options, ensure_ascii=False)) if options else ()))
-    names = [name for name in chosen["tasks"] if name in chosen["checked"] and name in settings.RUNNABLE]
+    names = [name for name in chosen["tasks"] if name in chosen["checked"]]
     for name in names:
         if name in DUNGEONS and chosen["options"][name].get("training"):
             return [Job(name, f"训练场实测 · {editing}", command(name, "--train", editing))]
-    return [_rotation(name, home, command(name), chosen["retries"]) if name in DUNGEONS else
+    return [_rotation(name, home, command(name), chosen["retries"], swaps(name, chosen["options"][name])) if name in DUNGEONS else
             Job(name, LABELS[name][0], command(name), retries=0 if name == "check" else chosen["retries"]) for name in names]
 
 
-def _rotation(name: str, home: Home, argv: list[str], retries: int) -> Job:
+def swaps(name: str, options: dict) -> bool:
+    """这个副本会不会换角色。"""
+    return "characters" in options and options.get("mode") != "same"
+
+
+def _rotation(name: str, home: Home, argv: list[str], retries: int, swaps: bool) -> Job:
     path = home.progress(name)
-    skip = ["--skip-current"] if "characters" in settings.OPTIONS[name] else []       # 只打现在这个角色的，没有别人可换
+    skip = ["--skip-current"] if swaps else []       # 只打现在这个角色的，没有别人可换
     if name == "banquet":
         retries = 0                 # 失败了就停在原地，不重新进（用户 2026-12-25）
     return Job(name, LABELS[name][0], argv, pausable=True, resume_argv=["--resume"], has_progress=path.is_file, retries=retries, skip_argv=skip,
@@ -129,6 +133,7 @@ def planned(chosen: dict, plan: dict) -> dict:
     训练场实测不算：那是要人先站到训练场里才能做的。
     """
     order = [name for name in dict.fromkeys([*chosen["tasks"], *LABELS]) if name in plan["tasks"]]
+    settings.settle(order, chosen["options"])
     options = {name: {**values, "training": False} if name in DUNGEONS else values for name, values in chosen["options"].items()}
     return {**chosen, "tasks": order, "checked": order, "options": options}
 
@@ -163,7 +168,7 @@ class Obstacle:
 def obstacle(home: Home, chosen: dict, queue: list[Job], window: GameWindow | None, admin: bool) -> Obstacle | None:
     """现在能不能开始。可以返回 None。"""
     if not queue:
-        return Obstacle(f"「{LABELS['rewards'][0]}」随副本执行，请再打开一个副本" if "rewards" in chosen["checked"] else "还没有勾选任务")
+        return Obstacle("还没有勾选任务")
     names = {job.key for job in queue}
     if names == {"check"}:
         return None                     # 自检就是用来查这些的，什么情况都能跑
@@ -185,7 +190,7 @@ def obstacle(home: Home, chosen: dict, queue: list[Job], window: GameWindow | No
             if problem:
                 return Obstacle(problem, page="skills")
         elif job.key in DUNGEONS:
-            skip = chosen["options"][job.key].get("skip", ())
+            skip = chosen["options"][job.key].get("skip", ()) if swaps(job.key, chosen["options"][job.key]) else ()
             if len(skip) >= len(CLASS_BY_NAME):
                 return Obstacle(f"{job.label}没有参加的角色，至少留一个")
             if not any(home.role(role).is_file() for role in CLASS_BY_NAME if role not in skip):

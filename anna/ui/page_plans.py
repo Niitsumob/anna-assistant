@@ -24,13 +24,18 @@ class TimeBox(_NoWheel, QTimeEdit):
         self.setAccessibleName("几点开始")
 
 
+def offered(plan: dict, listed: list[str]) -> list[str]:
+    """这个定时里能选哪些任务：「运行」页清单里有的，加上已经选着的。以前把所有任务都列出来，用不上的也占着地方（用户 2026-12-31）。"""
+    return [name for name in dict.fromkeys([*listed, *plan["tasks"]]) if name in settings.PLANNABLE]
+
+
 class PlanCard(Card):
     """一个定时。直接改传进来的那个字典。"""
 
     changed = Signal()
     removed = Signal()
 
-    def __init__(self, plan: dict):
+    def __init__(self, plan: dict, listed: list[str]):
         super().__init__()
         self.plan = plan
         top = QHBoxLayout()
@@ -64,7 +69,7 @@ class PlanCard(Card):
         flow = Flow(5)
         chips.setLayout(flow)
         self.tasks: dict[str, Button] = {}
-        for name in settings.PLANNABLE:
+        for name in offered(plan, listed):
             chip = Button(launch.LABELS[name][0], checkable=True, tip=launch.LABELS[name][1])
             chip.setStyleSheet("padding: 4px 10px;")
             chip.setChecked(name in plan["tasks"])
@@ -124,11 +129,12 @@ class PlansPage(QWidget):
         head.addStretch(1)
         head.addWidget(Button("添加定时", self.add, kind="primary", picture="plus"))
         page.addLayout(head)
-        page.addWidget(label("到点自己开始，任务的选项用「运行」页上现在的。助手和游戏都要开着，人物在城镇，电脑不能锁屏。开着定时的时候，电脑不会自动睡眠。",
+        page.addWidget(label("到点自己开始。能选的是「运行」页清单里的任务，选项也用那边现在的。助手和游戏都要开着，人物在城镇，电脑不能锁屏。开着定时的时候，电脑不会自动睡眠。",
                              tone="2", wrap=True))
         self._list = Column(10, (0, 0, 10, 0))
         page.addWidget(self._list, 1)
         self.cards: list[PlanCard] = []
+        self._shown: list[str] = []         # 上次重画时「运行」页的清单
         self.rebuild()
 
     def rebuild(self) -> None:
@@ -138,9 +144,9 @@ class PlansPage(QWidget):
             if widget is not None:
                 widget.hide()
                 widget.deleteLater()
-        self.cards = []
+        self.cards, self._shown = [], list(self._settings["tasks"])
         for plan in self._settings["plans"]:
-            card = PlanCard(plan)
+            card = PlanCard(plan, self._settings["tasks"])
             card.changed.connect(self._touched)
             card.removed.connect(lambda plan=plan: self.remove(plan))
             self.cards.append(card)
@@ -149,6 +155,11 @@ class PlansPage(QWidget):
             body.addWidget(label("还没有定时。点右上角「添加定时」，选好时间和要做的任务。", tone="muted", wrap=True))
         body.addStretch(1)
         self.refresh()
+
+    def catch_up(self) -> None:
+        """翻到这一页时：「运行」页的清单变过就重画，能选的任务跟着变。"""
+        if self._shown != self._settings["tasks"]:
+            self.rebuild()
 
     def add(self) -> None:
         """新的一个：每天、「运行」页上勾着的任务。"""

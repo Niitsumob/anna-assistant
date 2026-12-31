@@ -77,8 +77,8 @@ class Looking(Agent):
     def test_info(self):
         self.role()
         found = self.call("info")
-        self.assertEqual((found["dungeons"], found["roles"]["白"], found["roles"]["J"], found["abort_hotkey"]), ({"wavegate": "波动门", "trio": "剪刀狐狸", "banquet": "巴力", "chamber": "懒惰博士的密室", "storage": "懒惰之储物舱"}, True, False, "F9"))
-        self.assertEqual((set(found["tasks"]), found["tasks"]["single"]["options"]["runs"]), (set(settings.RUNNABLE), 1))
+        self.assertEqual((found["dungeons"], found["roles"]["白"], found["roles"]["J"], found["abort_hotkey"]), ({"wavegate": "波动门", "trio": "剪刀狐狸", "banquet": "巴力", "chamber": "懒惰博士的密室", "storage": "懒惰之储物舱", "ball": "深夜摩天大厦的舞会"}, True, False, "F9"))
+        self.assertEqual((set(found["tasks"]), found["tasks"]["single"]["options"]["runs"]), (set(settings.TASKS), 1))
 
     def test_status(self):
         frame = np.full((720, 1280, 3), 30, np.uint8)

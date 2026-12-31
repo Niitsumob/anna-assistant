@@ -14,17 +14,15 @@ from anna.vision.skillbar import BOTTOM_KEYS, TOP_KEYS, Layout
 from anna.wavegate import config as filters
 
 #: 任务的名字，按默认的执行次序
-TASKS = ("rewards", "mail", "sign_in", "reward", *DUNGEONS, "single", "check")
-#: 自己能跑的。「日常奖励领取」是跟着副本一起做的，不单独跑（用户 2026-12-28）
-#: 它不排队，固定在清单最上面
-PINNED = "rewards"
-RUNNABLE = tuple(name for name in TASKS if name != "rewards")
-#: 以前的「全套日常」：清单里换成「日常奖励领取」，定时里换成它原来做的那几样
+TASKS = ("mail", "sign_in", "reward", *DUNGEONS, "single", "check")
+#: 打完副本领每日、每周奖励：以前是清单里的一张卡片，现在是一个开关 `claim`（用户 2026-12-31：它不进本，只是一个功能）
+OLD_CARD = "rewards"
+#: 以前的「全套日常」：清单里换成上面那个开关，定时里换成它原来做的那几样
 OLD_DAILY = "daily"
 #: 能定时做的。自检是给人看结果的，定时做没有意义
 PLANNABLE = tuple(name for name in TASKS if name != "check")
 #: 后来才有的任务：在清单里默认显示出来，不勾。老用户的清单里补一次，自己移走以后不再补
-NEWER = ("trio", "banquet", "chamber", "storage", "rewards")
+NEWER = ("trio", "banquet", "chamber", "storage", "ball")
 #: 「点开时说一声」的内容改过第几版，和这一版要重新说给谁听：以前勾了「不再提示」的也再弹一次
 TIPS_VERSION, TIPS_AGAIN = 2, ("banquet",)      # 2：巴力要关掉所有技能特效（用户 2026-12-25）
 DEFAULT_HOTKEY = "F9"
@@ -39,7 +37,7 @@ OPTIONS: dict[str, dict[str, tuple]] = {
     "single": {"role": ("",), "runs": (1, 1, 99), "fight_seconds": (200, 30, 900), "fight_only": (False,), "stuck_debug": (False,)},
 }
 
-#: 打完哪些副本去领每日、每周奖励。总开关是清单里那张卡片的开关
+#: 打完哪些副本去领每日、每周奖励。总开关是设置里的 `claim`
 OPTIONS["rewards"] = {key: (True,) for key in DUNGEONS}
 
 #: 剪刀狐狸自己的开关：战力不到多少（万）就换下一个角色，开打前把 PNA 换对，开局五大，不看次数。
@@ -56,6 +54,9 @@ OPTIONS["chamber"] = {"runs": (0, 0, 9999), "fight_seconds": (120, 30, 900), "dr
 #: 懒惰之储物舱：每个角色每周一次，照常轮换；战力不到多少（万）就换下一个角色
 OPTIONS["storage"] |= {"fight_seconds": (120, 30, 900), "check_power": (False,), "min_power": (10000, 1, 9999999)}
 del OPTIONS["storage"]["training"]
+#: 深夜摩天大厦的舞会：没有次数限制，只花疲劳度。`same` 一个角色连着刷，疲劳度不够就用道具补，打几把由用户填，0 是打到道具用完；
+#: `rotate` 把每个角色剩下的疲劳度刷完就换下一个，不用道具，打够几个角色停（用户 2026-12-31）
+OPTIONS["ball"] = {"mode": ("same", ("same", "rotate")), "runs": (0, 0, 9999), "characters": (10, 1, 99), "fight_seconds": (60, 30, 900), "skip": ([],)}
 #: 没有自己一套释放策略的，沿用哪个副本的
 for _task in DUNGEONS:
     if _task not in own_plans():
@@ -63,7 +64,7 @@ for _task in DUNGEONS:
 #: 战斗中自己喝哪几种药。每种副本各记各的：波动门喝 PNA、巴力喝掉落，不用来回改（用户 2026-12-25）
 for _task in (*DUNGEONS, "single"):
     OPTIONS[_task]["potions"] = (dict.fromkeys(POTION_KINDS, False),)
-#: 这一轮打完要不要领每日、每周奖励：开始的时候照那张卡片填（`launch.jobs`），界面上不单独显示
+#: 这一轮打完要不要领每日、每周奖励：开始的时候照 `claim` 和上面选的副本填（`launch.jobs`），界面上不单独显示
 for _task in DUNGEONS:
     OPTIONS[_task]["rewards"] = (False,)
 
@@ -99,7 +100,29 @@ def plan_of(task: str, chosen: dict) -> str:
     return chosen.get("plan", task)
 
 
-def _known(names, daily=("rewards",)) -> list[str]:
+def goes_last(name: str, options: dict) -> bool:
+    """这个任务要固定在最后做。轮换着清疲劳度的先做的话，别的副本就没有疲劳度进图了。`options` 是所有任务的选项。"""
+    return name == "ball" and options["ball"]["mode"] == "rotate"
+
+
+def settle(tasks: list[str], options: dict) -> None:
+    """把要最后做的挪到清单的最下面。直接改 `tasks`。"""
+    tasks.sort(key=lambda name: goes_last(name, options))
+
+
+def _claims(raw: dict) -> bool:
+    """打完副本要不要领每日、每周奖励。以前是清单里的一张卡片，在清单里又勾着才算；哪个定时里选了它也算。"""
+    if isinstance(raw.get("claim"), bool):
+        return raw["claim"]
+
+    def has(names, *wanted) -> bool:
+        return isinstance(names, list) and any(name in names for name in wanted)
+    plans = raw["plans"] if isinstance(raw.get("plans"), list) else []
+    return (has(raw.get("tasks"), OLD_CARD, OLD_DAILY) and has(raw.get("checked"), OLD_CARD, OLD_DAILY)
+            or any(isinstance(plan, dict) and has(plan.get("tasks"), OLD_CARD) for plan in plans))
+
+
+def _known(names, daily=()) -> list[str]:
     """认识的任务，去掉重复的。以前的「全套日常」换成 `daily`。"""
     names = [new for name in names for new in (daily if name == OLD_DAILY else (name,))] if isinstance(names, list) else []
     return list(dict.fromkeys(name for name in names if name in TASKS))
@@ -110,14 +133,14 @@ def normalize(raw) -> dict:
     saved = raw.get("options") if isinstance(raw.get("options"), dict) else {}
     if isinstance(raw.get("potions"), dict):                        # v3.2.6 以前所有任务共用一套：原样带到每个任务里
         saved = {task: {"potions": raw["potions"], **(saved[task] if isinstance(saved.get(task), dict) else {})} for task in OPTIONS}
-    tasks = _known(raw["tasks"]) if isinstance(raw.get("tasks"), list) else ["rewards", "wavegate"]
+    tasks = _known(raw["tasks"]) if isinstance(raw.get("tasks"), list) else ["wavegate"]
     shown = _known(raw.get("shown"))
     for name in NEWER:
         if name not in shown and name not in tasks:
             before = [tasks.index(one) for one in ("wavegate", *NEWER[:NEWER.index(name)]) if one in tasks]
             tasks.insert(max(before) + 1 if before else len(tasks), name)
-    if PINNED in tasks:
-        tasks = [PINNED, *(name for name in tasks if name != PINNED)]
+    chosen = {task: options(task, saved.get(task)) for task in OPTIONS}
+    settle(tasks, chosen)
     again = () if raw.get("tips_version") == TIPS_VERSION else TIPS_AGAIN
     window = raw.get("window")
     whole = isinstance(window, list) and len(window) == 4 and all(type(number) is int for number in window)
@@ -126,7 +149,8 @@ def normalize(raw) -> dict:
         "tasks": tasks,
         "shown": list(NEWER),           # 已经在清单里显示过的新任务
         "checked": [name for name in _known(raw.get("checked", ["wavegate"])) if name in tasks],
-        "options": {task: options(task, saved.get(task)) for task in OPTIONS},
+        "options": chosen,
+        "claim": _claims(raw),
         "plans": schedule.normalize(raw.get("plans"), lambda names: [name for name in PLANNABLE if name in _known(names, ("mail", "sign_in", "reward"))]),
         "retries": _option(*RETRIES, value=raw.get("retries")),
         "hotkey": hotkey if parse_hotkey(hotkey) else DEFAULT_HOTKEY,

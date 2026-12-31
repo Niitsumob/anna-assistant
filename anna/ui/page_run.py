@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QFrame, QHBoxLayout, QLa
                                QToolTip, QVBoxLayout, QWidget)
 
 from anna.config import settings
-from anna.dungeon import DUNGEONS, own_plans
+from anna.dungeon import DUNGEONS
 from anna.catalog import BANQUET, CHAMBER, MAPS, STORAGE
 from anna.ui import icons, launch, theme, tiles
 from anna.ui.widgets import Button, Card, Choice, Column, Field, Flow, Number, Picture, Segments, Switch, label, rule, set_tone
@@ -102,23 +102,57 @@ class PotionChips(QWidget):
             row.addWidget(chip)
 
 
-class DungeonChips(QWidget):
-    """打完哪些副本去领每日、每周奖励：每个副本一个按钮，点一下开关，亮着的会去领。"""
+class ClaimSwitch(QWidget):
+    """打完副本领每日、每周奖励：一个开关，和选哪些副本的菜单。`chosen` 是整份设置，直接改。"""
 
-    changed = Signal(dict)
+    changed = Signal()
 
-    def __init__(self, on: dict):
+    def __init__(self, chosen: dict):
         super().__init__()
+        self._settings = chosen
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(6)
-        self.chips: dict[str, QPushButton] = {}
+        row.setSpacing(8)
+        self.pick = Button("", kind="quiet", tip="打完哪些副本去领")
+        self.pick.setAccessibleName("打完哪些副本去领")
+        self.menu = QMenu(self.pick)
+        self.picks = {}
         for key, entry in DUNGEONS.items():
-            chip = self.chips[key] = Button(entry.brief, checkable=True, tip=f"打完{entry.name}后领取")
-            chip.setAccessibleName(f"打完{entry.name}领奖励")
-            chip.setChecked(on[key])
-            chip.clicked.connect(lambda: self.changed.emit({name: one.isChecked() for name, one in self.chips.items()}))
-            row.addWidget(chip)
+            action = self.picks[key] = self.menu.addAction(entry.name)
+            action.setCheckable(True)
+            action.toggled.connect(lambda on, key=key: self._choose(key, on))
+        self.pick.setMenu(self.menu)
+        row.addWidget(self.pick)
+        self.switch = Switch(tip="自动领取每日、每周奖励")
+        self.switch.setAccessibleName("自动领取每日、每周奖励")
+        self.switch.toggled.connect(self._turn)
+        row.addWidget(self.switch)
+        self.refresh()
+
+    def refresh(self) -> None:
+        """设置从别处换过了：照着重画，不算用户改的。"""
+        on = self._settings["options"]["rewards"]
+        for widget, value in ((self.switch, self._settings["claim"]), *((action, on[key]) for key, action in self.picks.items())):
+            widget.blockSignals(True)
+            widget.setChecked(value)
+            widget.blockSignals(False)
+        self.switch.position = 1.0 if self._settings["claim"] else 0.0
+        self._count()
+
+    def _count(self) -> None:
+        count = sum(self._settings["options"]["rewards"].values())
+        self.pick.setText("所有副本" if count == len(DUNGEONS) else f"{count} 种副本" if count else "没选副本")
+        self.pick.setEnabled(self._settings["claim"])
+
+    def _turn(self, on: bool) -> None:
+        self._settings["claim"] = on
+        self._count()
+        self.changed.emit()
+
+    def _choose(self, key: str, on: bool) -> None:
+        self._settings["options"]["rewards"][key] = on
+        self._count()
+        self.changed.emit()
 
 
 #: 开始之前要用户自己在游戏里摆好的东西，点开这个任务时说
@@ -167,7 +201,8 @@ class TaskRow(QFrame):
         column.setSpacing(10)
         self._from: int | None = None   # 按下的地方；拖起来以后是 None
         self._dragging = False
-        self.pinned = name == settings.PINNED       # 固定在最上面，不能拖
+        self._running = False           # 任务在跑，次序不能动
+        self.pinned = self._last()      # 固定在最下面，不能拖
         self.movable = not self.pinned
         head = QHBoxLayout()
         head.setSpacing(8)
@@ -230,7 +265,12 @@ class TaskRow(QFrame):
         """拖着的那张画得显眼一些。"""
         self.setStyleSheet(f"#card {{ border: 2px solid {theme.current().accent}; }}" if on else "")
 
+    def _last(self) -> bool:
+        return settings.goes_last(self.name, {self.name: self.options})
+
     def set_movable(self, on: bool) -> None:
+        self._running = not on
+        self.pinned = self._last()
         self.movable = on and not self.pinned
         self.grip.setVisible(self.movable)
 
@@ -257,10 +297,21 @@ class TaskRow(QFrame):
         self._refresh()
         self.changed.emit(self.name, dict(self.options))
 
-    def _set_all(self, options: dict) -> None:
-        self.options = dict(options)
-        self._refresh()
-        self.changed.emit(self.name, dict(self.options))
+    def _set_mode(self, mode: str) -> None:
+        """换了打法：能不能拖、有哪些选项都跟着变。"""
+        self.options["mode"] = mode
+        self.set_movable(not self._running)
+        self._set("mode", mode)
+        QTimer.singleShot(0, self, self._rebuild)          # 正点着的按钮就在里面，等它处理完再换掉
+
+    def _rebuild(self) -> None:
+        if self._body is None:
+            return
+        old, self._body = self._body, self._build()
+        old.hide()
+        self._column.replaceWidget(old, self._body)
+        old.deleteLater()
+        self._body.setVisible(self._open.isChecked())
 
     def _refresh(self) -> None:
         self._summary.setText(launch.summary(self.name, self.options))
@@ -294,11 +345,6 @@ class TaskRow(QFrame):
         chips.changed.connect(lambda on: self._set("potions", on))
         return Field("喝药", chips, "亮着的会喝，只管这个任务。药最好放在主技能栏")
 
-    def _plan(self) -> list[Field]:
-        """技能照哪个副本的释放策略放，和去改那一套的按钮。"""
-        return [Field("技能沿用哪个副本的", self._choice("plan", [(key, DUNGEONS[key].name) for key in own_plans()]), "用那个副本编好的释放策略。那边没有单独编过的，就照波动门的"),
-                Field("技能怎么放", Button("去设置", lambda: self.plan_wanted.emit(self.options["plan"]), picture="skills"), "打开上面选中的那一套")]
-
     def _least_power(self) -> QWidget:
         """战力的下限，后面跟着开关；关着时数字改不了。"""
         box = QWidget()
@@ -320,11 +366,7 @@ class TaskRow(QFrame):
         column.setContentsMargins(0, 0, 4, 2)
         column.setSpacing(12)
         column.addWidget(rule())
-        if self.name == "rewards":
-            chips = DungeonChips(self.options)
-            chips.changed.connect(self._set_all)
-            column.addWidget(Field("触发副本", chips, "角色打完所选副本后，自动领取每日、每周任务奖励"))
-        elif self.name == "banquet":
+        if self.name == "banquet":
             column.addWidget(Field("你是", self._choice("team", [("leader", "队长 / 单刷"), ("member", "队员")]),
                                    "队长或一个人打：自己走进图路径。队员：等队长开，弹出确认框就自己点准备。先在游戏里组好队，每队只能有一个队长"))
             column.addWidget(Field("打几趟", self._number("runs", "趟"), "只打现在这个角色，进一次用一张门票。填 0：队长一直打到门票用完，队员一直打到队长 10 分钟没开"))
@@ -341,9 +383,25 @@ class TaskRow(QFrame):
             column.addWidget(Field("打几把", runs, "只打现在这个角色，每把用一张入场券。填 0 就一直打到用完"))
             column.addWidget(self._potions())
             column.addWidget(Field("掉落药什么时候喝", self._choice("drop_from", list(launch.DROP_FROM.items())), "等这个 Boss 出来，先喝了再打。上面的掉落药要亮着"))
-            for field in self._plan():
-                column.addWidget(field)
             column.addWidget(Field("一把最多打", self._number("fight_seconds", "秒"), "到时间还没打完就停下任务，人留在原地"))
+        elif self.name == "ball":
+            mode = Segments([("same", "单角色连刷"), ("rotate", "多角色清疲劳")], self.options["mode"])
+            mode.chosen.connect(self._set_mode)
+            same = self.options["mode"] == "same"
+            column.addWidget(Field("怎么打", mode, "只打现在这个角色，疲劳度不够就用疲劳药" if same else "刷空疲劳度就换下一个，不用疲劳药。固定在最后做"))
+            if same:
+                runs = self._number("runs", "把")
+                runs.setFixedWidth(104)
+                column.addWidget(Field("打几把", runs, "填 0 就一直打到疲劳药用完"))
+            else:
+                column.addWidget(Field("打几个角色", self._number("characters", "个"), "刷空这么多个角色就停。一把都没打成的不算"))
+            column.addWidget(self._potions())
+            column.addWidget(Field("一把最多打", self._number("fight_seconds", "秒"), "到时间还没打完就停下任务，人留在原地" if same else "到时间还没打完就退出来，换下一个角色"))
+            if not same:
+                column.addWidget(rule())
+                chips = RoleChips(self.options["skip"])
+                chips.changed.connect(lambda skip: self._set("skip", skip))
+                column.addWidget(chips)
         elif self.name in DUNGEONS:
             column.addWidget(Field("打几个角色", self._number("characters", "个"), "打够这么多就停"))
             column.addWidget(Field("同名角色最多", self._number("per_role_limit", "个"), "0 是不限。同一个职业有好几个号时用"))
@@ -359,8 +417,6 @@ class TaskRow(QFrame):
                 column.addWidget(Field("不看次数直接进", self._toggle("ignore_counts"), "照常换角色，每人三张图各打一遍，次数用完了也照样进去打。用来试技能、试换角色"))
             elif self.name == "storage":
                 column.addWidget(Field("战力不够就换人", self._least_power(), "每换到一个角色先看综合战斗力，不到这么多就跳过他。10000 万就是 1 亿"))
-                for field in self._plan():
-                    column.addWidget(field)
             else:
                 column.addWidget(Field("训练场实测", self._toggle("training"), "在训练场里只跑「技能」页选着的角色的技能循环，不做别的任务"))
             column.addWidget(rule())
@@ -646,6 +702,9 @@ class RunPage(QWidget):
         self.retries.setFixedWidth(92)
         self.retries.valueChanged.connect(self._retries)
         card.body.addWidget(Field("失败后自动重试", self.retries, "同一个角色连续失败这么多次就跳过它，接着打下一个；别的任务就放弃，做下一个任务。0 是失败就停。巴力失败了不重试，停在原地；首领召唤三次分身还没死就回城结束"))
+        self.claim = ClaimSwitch(self.settings)
+        self.claim.changed.connect(self.changed)
+        card.body.addWidget(Field("自动领取每日、每周奖励", self.claim, "角色打完选中的副本、换人之前，顺手把每日和每周任务的奖励领掉"))
         column.addWidget(card)
         return side
 
@@ -675,6 +734,7 @@ class RunPage(QWidget):
         self.retries.blockSignals(True)
         self.retries.setValue(self.settings["retries"])
         self.retries.blockSignals(False)
+        self.claim.refresh()
 
     def _show_add(self) -> None:
         menu = QMenu(self)
@@ -695,29 +755,31 @@ class RunPage(QWidget):
         self._list.body.insertWidget(to, self.rows[name])
         self._list.body.activate()
 
-    def _first(self) -> int:
-        """能排队的任务从第几个开始：固定在最上面的那张不算。"""
-        return int(self.settings["tasks"][:1] == [settings.PINNED])
+    def _end(self) -> int:
+        """能排队的任务到第几个为止：固定在最下面的那张不算。"""
+        tasks = self.settings["tasks"]
+        return len(tasks) - int(bool(tasks) and settings.goes_last(tasks[-1], self.settings["options"]))
 
     def _drag(self, name: str, at: int) -> None:
         """拖到了屏幕上的这一行：越过相邻那张的中线就换过去。"""
         inner = self._list.widget()
         y = inner.mapFromGlobal(QPoint(0, at)).y()
         tasks = self.settings["tasks"]
-        while (index := tasks.index(name)) > self._first() and y < self.rows[tasks[index - 1]].geometry().center().y():
+        while (index := tasks.index(name)) > 0 and y < self.rows[tasks[index - 1]].geometry().center().y():
             self._place(name, index - 1)
-        while (index := tasks.index(name)) < len(tasks) - 1 and y > self.rows[tasks[index + 1]].geometry().center().y():
+        while (index := tasks.index(name)) < self._end() - 1 and y > self.rows[tasks[index + 1]].geometry().center().y():
             self._place(name, index + 1)
         self._list.ensureVisible(0, y, 0, 40)
 
     def _nudge(self, name: str, step: int) -> None:
         to = self.settings["tasks"].index(name) + step
-        if self._first() <= to < len(self.settings["tasks"]):
+        if 0 <= to < self._end():
             self._place(name, to)
             self.changed.emit()
 
     def add(self, name: str) -> None:
-        self.settings["tasks"].insert(0 if name == settings.PINNED else len(self.settings["tasks"]), name)
+        self.settings["tasks"].append(name)
+        settings.settle(self.settings["tasks"], self.settings["options"])
         self.settings["checked"].append(name)
         self.rebuild()
         self.changed.emit()
@@ -762,6 +824,10 @@ class RunPage(QWidget):
 
     def _options(self, name: str, options: dict) -> None:
         self.settings["options"][name] = options
+        tasks, order = self.settings["tasks"], list(self.settings["tasks"])
+        settings.settle(order, self.settings["options"])
+        if order != tasks:
+            self._place(name, order.index(name))
         self.changed.emit()
 
     # ------------------------------------------------------------ 右边

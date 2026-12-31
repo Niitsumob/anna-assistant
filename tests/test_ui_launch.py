@@ -35,13 +35,13 @@ def chosen(*names, **options):
 
 class Launch(UiTest):
     def test_every_task_has_a_name(self):
-        self.assertEqual(set(L.LABELS), {"rewards", "mail", "sign_in", "reward", "wavegate", "trio", "banquet", "chamber", "storage", "single", "check"})
+        self.assertEqual(set(L.LABELS), {"mail", "sign_in", "reward", "wavegate", "trio", "banquet", "chamber", "storage", "ball", "single", "check"})
 
     def test_trial_is_written_outside(self):
         """实验版写在任务清单的名字上；命令行和日志里的名字不变。"""
         self.assertEqual((L.LABELS["trio"][0], L.LABELS["banquet"][0]), ("剪刀狐狸", "巴力（实验版）"))
         self.assertTrue(L.LABELS["banquet"][1].endswith(L.TRIAL))
-        self.assertEqual([name for name, words in L.LABELS.items() if "实验" in "".join(words)], ["banquet", "chamber", "storage"])
+        self.assertEqual([name for name, words in L.LABELS.items() if "实验" in "".join(words)], ["banquet", "chamber", "storage", "ball"])
 
     def test_banquet_says_how_many_runs(self):
         def words(**chosen):
@@ -53,11 +53,11 @@ class Launch(UiTest):
     def test_chamber_and_storage(self):
         def words(name, **given):
             return L.summary(name, settings.options(name, given))
-        self.assertEqual(words("chamber"), "打到入场券用完，技能照波动门放")
+        self.assertEqual(words("chamber"), "打到入场券用完")
         drinks = {"pna": True, "drop": True}
-        self.assertEqual(words("chamber", runs=300, plan="trio", potions=drinks), "打 300 把，技能照剪刀狐狸放，喝PNA、掉落（第二个 Boss 起）药")
-        self.assertEqual(words("chamber", drop_from="first", potions=drinks), "打到入场券用完，技能照波动门放，喝PNA、掉落药")
-        self.assertEqual(words("storage", characters=8, check_power=True, skip=["J"]), "打 8 个角色，22 种职业参加，战力不到 10000 万的跳过，技能照波动门放")
+        self.assertEqual(words("chamber", runs=300, plan="trio", potions=drinks), "打 300 把，喝PNA、掉落（第二个 Boss 起）药")
+        self.assertEqual(words("chamber", drop_from="first", potions=drinks), "打到入场券用完，喝PNA、掉落药")
+        self.assertEqual(words("storage", characters=8, check_power=True, skip=["J"]), "打 8 个角色，22 种职业参加，战力不到 10000 万的跳过")
         chamber, storage = L.jobs(self.home, chosen("chamber", "storage"), "")
         self.assertEqual((chamber.skip_argv, storage.skip_argv), ([], ["--skip-current"]))        # 密室不换人，储物舱照常换
 
@@ -109,28 +109,29 @@ class Launch(UiTest):
         self.assertNotIn("--options", queue["mail"].argv)
 
     def test_rewards_follow_the_dungeons(self):
-        """「日常奖励领取」自己不跑，照选好的副本填进它们的选项；没开、移出清单、没选的副本都不领（用户 2026-12-28）。"""
+        """「自动领取每日、每周奖励」是一个开关，照选好的副本填进它们的选项；没开、没选的副本都不领。定时的也照这个开关。"""
         def asked(picked):
             return {job.key: json.loads(job.argv[-1])["rewards"] for job in L.jobs(self.home, picked, "塞特")}
         three = ("wavegate", "trio", "banquet")
         self.assertEqual(asked(chosen(*three)), dict.fromkeys(three, False))
-        self.assertEqual(asked(chosen("rewards", *three)), dict.fromkeys(three, True))
-        self.assertEqual(asked(chosen("rewards", *three, rewards={"trio": False})), {"wavegate": True, "trio": False, "banquet": True})
-        gone = chosen("rewards", *three)
-        gone["tasks"].remove("rewards")
-        self.assertEqual(asked(gone), dict.fromkeys(three, False))
-        only = chosen("rewards")
-        self.assertEqual(L.jobs(self.home, only, "塞特"), [])
-        self.assertIn("请再打开一个副本", L.obstacle(self.home, only, [], WINDOW, True).text)
-        self.assertEqual(L.obstacle(self.home, chosen(), [], WINDOW, True).text, "还没有勾选任务")
-        picked = chosen("rewards", "wavegate")
+        self.assertEqual(asked({**chosen(*three), "claim": True}), dict.fromkeys(three, True))
+        picked = {**chosen(*three, rewards={"trio": False}), "claim": True}
+        self.assertEqual(asked(picked), {"wavegate": True, "trio": False, "banquet": True})
         self.assertTrue(L.used_settings(self.home, picked, L.jobs(self.home, picked, "塞特"))[0]["wavegate"]["rewards"])
-        plan = L.planned(chosen("rewards", *three), {"tasks": ["trio"]})                          # 定时里没选就不领
-        self.assertEqual(asked(plan), {"trio": False})
-        self.assertEqual(asked(L.planned(chosen(), {"tasks": ["trio", "rewards"]})), {"trio": True})
-        words = settings.options("rewards")
-        self.assertEqual(L.summary("rewards", words), "随副本领取：波动门、剪刀狐狸、巴力、密室、储物舱")
-        self.assertEqual(L.summary("rewards", dict.fromkeys(words, False)), "未选择副本")
+        self.assertEqual(asked(L.planned(picked, {"tasks": ["trio", "wavegate"]})), {"wavegate": True, "trio": False})
+        self.assertEqual(L.obstacle(self.home, {**chosen(), "claim": True}, [], WINDOW, True).text, "还没有勾选任务")
+
+    def test_two_ways_to_dance(self):
+        """舞会：只打一个角色的没有别人可换，多角色的失败了能跳过，而且总在最后做。"""
+        words = settings.options("ball")
+        self.assertEqual([L.summary("ball", {**words, **more}) for more in ({}, {"runs": 30}, {"mode": "rotate", "characters": 5})],
+                         ["单角色，打到疲劳药用完", "单角色，打 30 把", f"多角色清疲劳，5 个角色，{len(L.CLASS_BY_NAME)} 种职业参加，不用疲劳药"])
+        for mode, skip in (("same", []), ("rotate", ["--skip-current"])):
+            picked = chosen("ball", "trio", ball={"mode": mode})
+            queue = {job.key: job for job in L.jobs(self.home, picked, "塞特")}
+            self.assertEqual((queue["ball"].skip_argv, json.loads(queue["ball"].argv[-1])["mode"]), (skip, mode))
+            picked["tasks"] = ["ball", "trio"]
+            self.assertEqual(L.planned(picked, {"tasks": ["mail", "ball", "trio"]})["tasks"], ["trio", "mail", "ball"] if mode == "rotate" else ["ball", "trio", "mail"])
 
     def test_retries(self):
         picked = {**chosen("wavegate", "mail", "check", "single"), "retries": 5}

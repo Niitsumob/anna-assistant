@@ -503,7 +503,7 @@ class WindowTest(UiTest):
         self.assertEqual([job.key for job in window.queue.jobs], ["mail"])
 
     def test_plans_page(self):
-        window = self.open(checked=["wavegate"])
+        window = self.open(tasks=["mail", "wavegate"], checked=["wavegate"])
         page = window.plans_page
         self.assertEqual(window.run_page._plan.isHidden(), True)
         page.add()
@@ -528,6 +528,17 @@ class WindowTest(UiTest):
         page.remove(window.settings["plans"][0])
         self.assertEqual([one["time"] for one in settings.load(self.home)["plans"]], ["20:00"])
         self.assertNotIn("check", card.tasks)
+
+    def test_plans_offer_what_is_on_the_list(self):
+        """定时里只列「运行」页清单里有的，和已经选着的；清单变了跟着变（用户 2026-12-31）。"""
+        window = self.planned(("20:00", ["mail"], {}), tasks=["trio", "wavegate"], shown=list(settings.NEWER))
+        window.show_page("plans")
+        self.assertEqual(list(window.plans_page.cards[0].tasks), ["trio", "wavegate", "mail"])
+        window.run_page.add("ball")
+        window.run_page.remove("trio")
+        window.show_page("run")
+        window.show_page("plans")
+        self.assertEqual(list(window.plans_page.cards[0].tasks), ["wavegate", "ball", "mail"])
 
     def test_plans_after_reloading(self):
         window = self.planned(("20:00", ["mail"], {}))
