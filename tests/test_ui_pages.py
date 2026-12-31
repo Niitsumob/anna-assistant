@@ -887,19 +887,35 @@ class SettingsPageTest(UiTest):
         settings.files.write(self.home.skillbar, {"top": list(TOP_KEYS), "bottom": list(BOTTOM_KEYS)})
         self.page.reload_keys()
         self.assertTrue(self.page.extra_missing)
-        self.assertIn("普通攻击、跳跃键还没填", self.page._keys_state.text())
+        self.assertIn("普通攻击、跳跃键还没填，自动强普要用；副本技键还没填，巴力里回血要用", self.page._keys_state.text())
         self.page.ask_extra()
         self.assertTrue(self.page.keys.cells["extra"][0].isChecked())
-        self.page.keys.show_keys(TOP_KEYS, BOTTOM_KEYS, {"attack": "F1", "jump": "F2"})
+        self.page.keys.show_keys(TOP_KEYS, BOTTOM_KEYS, {"attack": "F1", "jump": "F2", "dungeon": "F3"})
         self.page._keys_touched()
         self.page.save_keys()
         layout = settings.load_layout(self.home)
         self.assertEqual((self.page.extra_missing, layout.attack, layout.jump, layout.top, self.page._keys_state.text()), (False, "F1", "F2", TOP_KEYS, "已保存"))
+        self.assertEqual(layout.dungeon_key, "F3")
         self.assertIn("自己停掉", hotkey_problem("F1", layout))
+        self.assertIn("自己停掉", hotkey_problem("F3", layout))
         self.page.keys.show_keys(TOP_KEYS, BOTTOM_KEYS, {})
         self.page._keys_touched()
         self.page.save_keys()
         self.assertFalse(self.page.extra_missing)
+
+    def test_dungeon_skill_key_is_new(self):
+        """填过普通攻击和跳跃的老用户：只差副本技，直接选中那一格。"""
+        settings.files.write(self.home.skillbar, {"top": list(TOP_KEYS), "bottom": list(BOTTOM_KEYS), "attack": "F1", "jump": "F2"})
+        self.page.reload_keys()
+        self.assertEqual((self.page.extra_missing, self.page.new_keys), (True, ["dungeon"]))
+        self.assertIn("已保存。副本技键还没填，巴力里回血要用", self.page._keys_state.text())
+        self.page.ask_keys()
+        self.assertEqual([cell.isChecked() for cell in self.page.keys.cells["extra"]], [False, False, True])
+        self.assertTrue(self.page._keys_save.isEnabled())                       # 用不上的：空着直接存一次
+        self.page._keys_save.click()
+        self.assertEqual((self.page.extra_missing, self.page._keys_save.isEnabled()), (False, False))
+        layout = settings.load_layout(self.home)
+        self.assertEqual((layout.attack, layout.dungeon, layout.dungeon_key), ("F1", "", ""))
 
     def test_diagnose_switch(self):
         told = []

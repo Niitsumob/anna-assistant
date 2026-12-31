@@ -343,7 +343,7 @@ class Keys(UiTest):
         bar = self.keep(K.SkillBarKeys())
         told = []
         bar.changed.connect(lambda: told.append(1))
-        self.assertEqual((bar.blank(), [len(cells) for cells in bar.cells.values()]), (23, [11, 12, 2]))
+        self.assertEqual((bar.blank(), [len(cells) for cells in bar.cells.values()]), (23, [11, 12, 3]))
         bar.cells["top"][0].click()
         self.send(bar, key(0x51), key(0x09), key(0x20), key(0x51, again=True), key(0x41, kind=QEvent.Type.KeyRelease), key(0xE5), key(0x25))
         self.assertEqual((bar.keys()["top"][:5], len(told)), (["Q", "TAB", "SPACE", "LEFT", ""], 4))
@@ -358,7 +358,7 @@ class Keys(UiTest):
         self.assertFalse(bar.cells["bottom"][11].isChecked())
         self.assertTrue(bar.cells["extra"][0].isChecked())      # 技能栏填完了接着填普通攻击、跳跃
         self.send(bar, key(0x58), key(0x43))
-        self.assertEqual((bar.extra(), bar.blank()), ({"attack": "X", "jump": "C"}, 16))
+        self.assertEqual((bar.extra(), bar.blank()), ({"attack": "X", "jump": "C", "dungeon": ""}, 16))
         bar.select("extra", 0)
         self.send(bar, key(0x57))
         self.assertEqual(bar.repeated(), ["W"])                 # 和技能的键撞了

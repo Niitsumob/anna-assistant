@@ -136,6 +136,7 @@ def normalize(raw) -> dict:
         "diagnose": raw.get("diagnose") is True,
         "tips_off": [name for name in TASKS if name in _known(raw.get("tips_off")) and name not in again],     # 点了「不再提示」的任务
         "tips_version": TIPS_VERSION,
+        "keys_asked": raw["keys_asked"] if type(raw.get("keys_asked")) is int else 0,        # 弹出来请填键位的是第几版
     }
 
 
@@ -178,13 +179,15 @@ def save_filter(home: Home, cfg: dict) -> None:
 # ---------------------------------------------------------------- 技能栏键位
 
 #: 不在技能栏上的键，和给人看的名字
-EXTRA_KEYS = {"attack": "普通攻击", "jump": "跳跃"}
+EXTRA_KEYS = {"attack": "普通攻击", "jump": "跳跃", "dungeon": "副本技"}
+#: 打开软件时弹出来请用户填键位，说的内容改过第几版：改了就再弹一次（用户 2026-12-31，新增了副本技）
+KEYS_VERSION = 1
 
 
 def layout_of(data) -> Layout | None:
     """`{"top": [...], "bottom": [...], "attack": "X", "jump": "C"}` → 键位。写得不对返回 None。空字符串是这一格没有绑键。
 
-    普通攻击、跳跃是 2026-12-24 加的，以前存的文件里没有。
+    普通攻击、跳跃是 2026-12-24 加的，副本技是 2026-12-31 加的，以前存的文件里没有。
     """
     if not isinstance(data, dict):
         return None
@@ -217,9 +220,14 @@ def save_layout(home: Home, layout: Layout) -> None:
 
 
 def extra_keys_asked(home: Home) -> bool:
-    """填键位的时候问过普通攻击和跳跃没有。以前存的键位里没有这两项，要请用户补上。"""
+    """填键位的时候，技能栏以外的那几个键都问过没有。以前存的键位里缺几项，要请用户补上。"""
+    return not extra_keys_new(home)
+
+
+def extra_keys_new(home: Home) -> list[str]:
+    """技能栏以外的键里，存键位的时候还没有的是哪几个。"""
     try:
         data = files.read(home.skillbar)
     except files.Broken:
-        return False
-    return isinstance(data, dict) and all(name in data for name in EXTRA_KEYS)
+        data = None
+    return [name for name in EXTRA_KEYS if not isinstance(data, dict) or name not in data]

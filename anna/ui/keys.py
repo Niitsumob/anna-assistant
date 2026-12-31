@@ -104,7 +104,7 @@ class KeyCell(Catcher):
 
 
 class SkillBarKeys(QWidget):
-    """照着游戏里技能栏的样子摆的 23 个格子，下面再加普通攻击、跳跃两个键。点一格，按键盘，自动跳到下一格。"""
+    """照着游戏里技能栏的样子摆的 23 个格子，下面再加普通攻击、跳跃、副本技三个键。点一格，按键盘，自动跳到下一格。"""
 
     changed = Signal()
 
@@ -158,11 +158,11 @@ class SkillBarKeys(QWidget):
         return {row: list(self._keys[row]) for row in ("top", "bottom")}
 
     def extra(self) -> dict[str, str]:
-        """普通攻击和跳跃。"""
+        """普通攻击、跳跃、副本技。"""
         return dict(zip(EXTRA_KEYS, self._keys["extra"]))
 
     def show_keys(self, top, bottom, extra=None) -> None:
-        """`extra` 是普通攻击和跳跃，不给就不动。"""
+        """`extra` 是普通攻击、跳跃、副本技，不给就不动。"""
         self._keys = {"top": list(top), "bottom": list(bottom), "extra": [extra.get(name, "") for name in EXTRA_KEYS] if extra is not None else self._keys["extra"]}
         for row, index in self._order():
             self._show(row, index)

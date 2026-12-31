@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QMessageBox  # noqa: E402
 
 from anna import events, update  # noqa: E402
 from anna.config import settings  # noqa: E402
+from anna.vision.skillbar import BOTTOM_KEYS, TOP_KEYS  # noqa: E402
 from anna.ui import app as app_module  # noqa: E402
 from anna.ui import launch, theme  # noqa: E402
 from anna.ui import window as W  # noqa: E402
@@ -99,7 +100,7 @@ class WindowTest(UiTest):
         settings.files.write(self.home.skillbar, {"top": ["Q"], "bottom": ["A"]})
         window.settings_page.reload_keys()
         window.refresh_banner()
-        self.assertIn("普通攻击键和跳跃键", window._banner_text.text())
+        self.assertIn("新加了普通攻击键、跳跃键、副本技键", window._banner_text.text())
         window._banner_button.click()
         self.assertTrue(window.settings_page.keys.cells["extra"][0].isChecked())
 
@@ -677,6 +678,37 @@ class WindowTest(UiTest):
             self.assertTrue(self.home.role("J").is_file())
             self.open().after_shown()
         self.assertEqual([title for title, _text in self.asked], ["这里装过旧版"])
+
+    def shown_keys_box(self, window):
+        """打开以后弹出来的那个框的标题，没弹是空的。关掉它。"""
+        with mock.patch.object(window, "check_update"):
+            window.after_shown()
+        box = getattr(window, "_keys_box", None)
+        if box is None:
+            return ""
+        title = box.windowTitle()
+        box.done(0)
+        return title
+
+    def test_asks_for_keys_once(self):
+        """第一次打开、更新以后多了要填的键，都弹一次（用户 2026-12-31）。"""
+        window = self.open()
+        self.assertEqual(self.shown_keys_box(window), "先填一下键位")
+        self.assertTrue(window._stack.currentWidget() is window.settings_page and window.settings_page.keys.cells["top"][0].isChecked())
+        self.assertEqual(self.shown_keys_box(self.open()), "")                  # 同样的内容不弹第二次
+
+    def test_asks_again_after_the_update(self):
+        old = {"top": list(TOP_KEYS), "bottom": list(BOTTOM_KEYS), "attack": "F1", "jump": "F2"}
+        files.write(self.home.skillbar, old)
+        window = self.open()
+        self.assertIn("新加了副本技键", window._banner_text.text())
+        self.assertEqual(self.shown_keys_box(window), "补填键位")
+        self.assertTrue(window.settings_page.keys.cells["extra"][2].isChecked())
+        self.assertEqual(self.shown_keys_box(self.open()), "")
+        self.home.settings.unlink()
+        files.write(self.home.skillbar, {**old, "dungeon": ""})                 # 存过、空着的不再问
+        window = self.open()
+        self.assertEqual((self.shown_keys_box(window), window._banner_text.text()), ("", ""))
 
     def test_broken_settings_are_mentioned(self):
         self.home.root.mkdir(parents=True)

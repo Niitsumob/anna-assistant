@@ -67,6 +67,12 @@ class NavButton(QPushButton):
         self.setIcon(icon)
 
 
+DUNGEON_KEY = "<b>副本技</b>：巴力副本里，血条右上方那个蓝色的技能，按下会回血。填了以后，打巴力时血不到一半会自动按。"
+KEYS_NEW = f"""<p>键位里新加了一项，请填上它在游戏里的按键，再点「保存键位」：</p><p>{DUNGEON_KEY}</p><p>不打巴力可以空着，直接点「保存键位」。</p>"""
+KEYS_FIRST = f"""<p>助手靠键位知道每个技能按哪个键，请照着游戏里的技能栏填一遍，填完点「保存键位」。</p>
+<p>格子下面还有三个技能栏以外的键：普通攻击、跳跃，以及</p><p>{DUNGEON_KEY}</p>"""
+
+
 class MainWindow(QMainWindow):
     #: 热键在自己的线程里触发，用信号转到界面线程
     abort_pressed = Signal()
@@ -192,7 +198,8 @@ class MainWindow(QMainWindow):
         elif not self.settings_page.calibrated:
             text, button = "还没有填技能栏的键位。助手靠它知道每个技能按哪个键，第一次用先填一下。", "去填键位"
         elif self.settings_page.extra_missing:
-            text, button = "键位里新加了普通攻击键和跳跃键，请补填一下。银河的自动强普要用。", "去补上"
+            names = "、".join(f"{settings.EXTRA_KEYS[name]}键" for name in self.settings_page.new_keys)
+            text, button = f"键位里新加了{names}，请补填一下。用不上的可以空着，点一次「保存键位」就不再提醒。", "去补上"
         else:
             text = button = ""
         self._banner_text.setText(text)
@@ -595,6 +602,24 @@ class MainWindow(QMainWindow):
             self.settings_page.bring(old)
         if self.settings["check_updates"] and update.numbers(VERSION):
             self.check_update(asked=False)
+        self.ask_keys()
+
+    def ask_keys(self) -> None:
+        """第一次打开，或者更新以后多了要填的键：翻到键位那一页，弹出来说一声。同样的内容只弹一次，没填的上面那一条还在。"""
+        page = self.settings_page
+        if not self._admin or self.settings["keys_asked"] >= settings.KEYS_VERSION or self.queue is not None:
+            return
+        if page.calibrated and not page.extra_missing:
+            return
+        self.settings["keys_asked"] = settings.KEYS_VERSION
+        self.save_settings()
+        self.show_page("settings")
+        box = self._keys_box = QMessageBox(QMessageBox.Icon.Information, "补填键位" if page.calibrated else "先填一下键位", KEYS_NEW if page.calibrated else KEYS_FIRST,
+                                           QMessageBox.StandardButton.Ok, self)
+        box.setTextFormat(Qt.TextFormat.RichText)
+        box.button(QMessageBox.StandardButton.Ok).setText("去填")
+        box.finished.connect(lambda _result: page.ask_keys())
+        box.open()
 
     def check_update(self, *, asked: bool) -> None:
         page = self.settings_page

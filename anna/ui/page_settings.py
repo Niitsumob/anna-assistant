@@ -24,6 +24,8 @@ from anna.vision.skillbar import BOTTOM_KEYS, TOP_KEYS, BarSeen, Layout
 PAUSE_HOTKEY = "Ctrl+F8"
 #: 追怪要按的键，也不能单独当热键
 MOVES = {"UP", "DOWN", "LEFT", "RIGHT", "ESC"}
+#: 技能栏以外的键没填，会用不了什么
+USED_FOR = {"attack": "自动强普", "jump": "自动强普", "dungeon": "巴力里回血"}
 
 
 def hotkey_problem(text: str, layout: Layout) -> str:
@@ -33,7 +35,7 @@ def hotkey_problem(text: str, layout: Layout) -> str:
         return "这个键不能当热键，换一个"
     if parsed == parse_hotkey(PAUSE_HOTKEY):
         return f"{PAUSE_HOTKEY} 已经用来暂停了"
-    used = {normalize_key(key) for key in (*layout.top, *layout.bottom, layout.attack, layout.jump) if key} | MOVES
+    used = {normalize_key(key) for key in (*layout.top, *layout.bottom, *(getattr(layout, name) for name in settings.EXTRA_KEYS)) if key} | MOVES
     if "+" not in text and normalize_key(text) in used:
         return f"{text} 是助手打怪时要按的键，一按就会把自己停掉。加上 Ctrl 或 Alt，或者换一个"
     return ""
@@ -67,7 +69,7 @@ class SettingsPage(QWidget):
     # ------------------------------------------------------------ 技能栏键位
     def _build_keys(self) -> Card:
         card = Card("技能栏键位", note="所有角色共用，只要填一次")
-        card.body.addWidget(label("点一格，再按游戏里这一格的键，会自动跳到下一格。退格清空，Esc 不填了。最下面两个是游戏里的普通攻击键和跳跃键。", tone="2", wrap=True))
+        card.body.addWidget(label("点一格，再按游戏里这一格的键，会自动跳到下一格。退格清空，Esc 不填了。最下面是游戏里的普通攻击键、跳跃键，和副本技的键：巴力副本里，血条右上方那个蓝色的回血技能。", tone="2", wrap=True))
         self.keys = SkillBarKeys()
         self.keys.changed.connect(self._keys_touched)
         card.body.addWidget(self.keys)
@@ -92,12 +94,25 @@ class SettingsPage(QWidget):
 
     @property
     def extra_missing(self) -> bool:
-        """以前填过键位，但那时还没有普通攻击和跳跃这两项。"""
+        """以前填过键位，但那时还没有普通攻击、跳跃、副本技这几项。"""
         return self.calibrated and not settings.extra_keys_asked(self._home)
 
     def ask_extra(self) -> None:
-        """直接选中普通攻击那一格，按键盘就行。"""
-        self.keys.select("extra", 0)
+        """直接选中新加的那一格，按键盘就行。"""
+        new = self.new_keys or list(settings.EXTRA_KEYS)
+        self.keys.select("extra", list(settings.EXTRA_KEYS).index(new[0]))
+
+    def ask_keys(self) -> None:
+        """请用户填键位：只差新加的就选中新加的，从来没填过就从第一格开始。"""
+        if self.extra_missing:
+            self.ask_extra()
+        elif not self.calibrated:
+            self.keys.select("top", 0)
+
+    @property
+    def new_keys(self) -> list[str]:
+        """以前填键位的时候还没有的那几项。"""
+        return settings.extra_keys_new(self._home) if self.calibrated else []
 
     def reload_keys(self) -> None:
         """没标定过的时候格子是空的，免得看着像已经填好了。"""
@@ -117,7 +132,7 @@ class SettingsPage(QWidget):
 
     def _keys_state_text(self, dirty: bool) -> None:
         blank, repeated = self.keys.blank(), self.keys.repeated()
-        missing = [settings.EXTRA_KEYS[name] for name, key in self.keys.extra().items() if not key]
+        missing = [name for name, key in self.keys.extra().items() if not key]
         text, tone = "已保存", "muted"
         if repeated:
             text, tone = f"{'、'.join(repeated)} 填了不止一格", "bad"
@@ -128,11 +143,13 @@ class SettingsPage(QWidget):
         elif blank:
             text = f"已保存，{blank} 格没有绑键"
         if missing and not repeated and blank < len(TOP_KEYS) + len(BOTTOM_KEYS):
-            text += f"。{'、'.join(missing)}键还没填，自动强普要用"
+            uses = list(dict.fromkeys(USED_FOR[name] for name in missing))
+            text += "。" + "；".join(f"{'、'.join(settings.EXTRA_KEYS[name] for name in missing if USED_FOR[name] == use)}键还没填，{use}要用" for use in uses)
             tone = "warn"
         self._keys_state.setText(text)
         set_tone(self._keys_state, tone)
-        self._keys_save.setEnabled(dirty and not repeated and blank < len(TOP_KEYS) + len(BOTTOM_KEYS))
+        # 新加的键用不上、不想填的，什么都没改也要能存一次，存过就不再提醒
+        self._keys_save.setEnabled((dirty or bool(self.new_keys)) and not repeated and blank < len(TOP_KEYS) + len(BOTTOM_KEYS))
 
     def save_keys(self) -> None:
         keys = self.keys.keys()

@@ -89,14 +89,20 @@ class Layout:
 
     top: tuple[str, ...] = TOP_KEYS
     bottom: tuple[str, ...] = BOTTOM_KEYS
-    #: 不在技能栏上的两个键：普通攻击、跳跃。没填是空的，不猜：每个人改得不一样，按错了会放出别的
+    #: 不在技能栏上的键：普通攻击、跳跃、副本技（巴力那种只在副本里才有的）。没填是空的，不猜：每个人改得不一样，按错了会放出别的
     attack: str = ""
     jump: str = ""
+    dungeon: str = ""
 
     @property
     def attack_key(self) -> str:
         """普通攻击键，发键用的规范键名。没填是空字符串。"""
         return normalize_key(self.attack) or ""
+
+    @property
+    def dungeon_key(self) -> str:
+        """副本技的键，发键用的规范键名。没填是空字符串。"""
+        return normalize_key(self.dungeon) or ""
 
     def key(self, col: int, top: bool) -> str:
         """这一格的键，已经换成发键用的规范键名；没有绑键是空字符串。"""

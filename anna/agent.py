@@ -129,7 +129,7 @@ def change_settings(home: Home, arguments) -> dict:
         layout = settings.layout_of({**{name: getattr(settings.load_layout(home), name) for name in settings.EXTRA_KEYS}, **change["keys"]}
                                     if isinstance(change["keys"], dict) else None)
         if layout is None:
-            raise Refused('keys 要写成 {"top": [11 个键], "bottom": [12 个键], "attack": 普通攻击键, "jump": 跳跃键}，没绑键的写空字符串')
+            raise Refused('keys 要写成 {"top": [11 个键], "bottom": [12 个键], "attack": 普通攻击键, "jump": 跳跃键, "dungeon": 副本技键}，没绑键的写空字符串')
         settings.save_layout(home, layout)
     if "filter" in change:
         settings.save_filter(home, {**settings.load_filter(home), **change["filter"]})
@@ -144,7 +144,7 @@ def change_settings(home: Home, arguments) -> dict:
         settings.save(home, merged)
     layout = settings.load_layout(home, notes.append)
     return {"settings": settings.load(home, notes.append), "filter": settings.load_filter(home, notes.append),
-            "keys": {"top": layout.top, "bottom": layout.bottom, "attack": layout.attack, "jump": layout.jump, "calibrated": home.skillbar.is_file()}, "notes": notes}
+            "keys": {"top": layout.top, "bottom": layout.bottom, **{name: getattr(layout, name) for name in settings.EXTRA_KEYS}, "calibrated": home.skillbar.is_file()}, "notes": notes}
 
 
 # ---------------------------------------------------------------- 跑任务
