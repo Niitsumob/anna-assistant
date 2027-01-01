@@ -86,7 +86,7 @@ class Settings(InFolder):
                                 "single": {"role": "", "runs": 1, "fight_seconds": 200, "fight_only": False, "stuck_debug": False}}}
         expected["options"]["wavegate"] = {**expected["options"]["wavegate"], "check_power": False, "min_power": 10000}
         expected["options"]["trio"] = {**expected["options"]["trio"], "check_power": False, "min_power": 10000, "check_pna": False, "big_five": True, "ignore_counts": False}
-        expected["options"]["banquet"] = {"team": "leader", "runs": 1, "fight_seconds": 900, "five_at": "clones"}
+        expected["options"]["banquet"] = {"team": "leader", "runs": 1, "fight_seconds": 900, "five_at": "clones", "solo_again": False}
         del expected["options"]["trio"]["training"]         # 直接进去打就行，不用训练场
         expected["options"]["chamber"] = {"runs": 0, "fight_seconds": 120, "drop_from": "second", "plan": "wavegate"}
         expected["options"]["storage"] = {"characters": 2, "per_role_limit": 0, "fight_seconds": 120, "skip": [], "check_power": False, "min_power": 10000, "plan": "wavegate"}
@@ -200,8 +200,8 @@ class Settings(InFolder):
 
     def test_one_of_a_few(self):
         """几个里选一个的：不认识的用默认。巴力以前的开关和挑角色的那几项丢掉，关掉过五大的还是不留。"""
-        default = {"team": "leader", "runs": 1, "fight_seconds": 900, "five_at": "clones", "potions": dict.fromkeys(settings.POTION_KINDS, False), "rewards": False}
-        for given, kept in (({"team": "member", "five_at": "meteor"}, {"team": "member", "five_at": "meteor"}), ({"team": "谁", "five_at": ["off"]}, {}),
+        default = {"team": "leader", "runs": 1, "fight_seconds": 900, "five_at": "clones", "solo_again": False, "potions": dict.fromkeys(settings.POTION_KINDS, False), "rewards": False}
+        for given, kept in (({"team": "member", "five_at": "meteor"}, {"team": "member", "five_at": "meteor"}), ({"team": "谁", "five_at": ["off"], "solo_again": "x"}, {}), ({"solo_again": True}, {"solo_again": True}),
                             ({"team": None, "five_at": True}, {}), ({"big_five": True, "check_power": True, "characters": 5, "skip": ["白"]}, {}),
                             ({"big_five": False}, {"five_at": "off"}), ({"big_five": False, "five_at": "meteor"}, {"five_at": "meteor"})):
             self.assertEqual(settings.options("banquet", given), {**default, **kept}, given)

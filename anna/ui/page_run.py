@@ -381,6 +381,7 @@ class TaskRow(QFrame):
                                    "只有终结技留到那时放，宠物、超能爆发这些照你编的组平时就放。组队时几个人错开，免得全堆在分身上伤害溢出；"
                                    "选了陨石但这一场没出现，会改在分身阶段放"))
             column.addWidget(Field("一场最多打", self._number("fight_seconds", "秒"), "到时间他还在掉血就接着打，最多再打一倍，免得白花门票；打不动了才退出"))
+            column.addWidget(Field("掉出副本后单人重进", self._toggle("solo_again"), "回到城镇就离开队伍了，再进是一个人，要再花门票。次数照「失败后自动重试」；关着就停下"))
             column.addWidget(self._potions())
             column.addWidget(Field("技能怎么放、终结技用哪个", Button("去设置", lambda: self.plan_wanted.emit(self.name), picture="skills"),
                                    "巴力可以有自己的一套释放策略，和波动门分开"))
@@ -723,7 +724,7 @@ class RunPage(QWidget):
         self.retries = Number(low, high, "次")
         self.retries.setFixedWidth(92)
         self.retries.valueChanged.connect(self._retries)
-        card.body.addWidget(Field("失败后自动重试", self.retries, "同一个角色连续失败这么多次就跳过它，别的任务就放弃。掉出副本也算失败，会重新进图；巴力回城会解散队伍，重进是单人。0 是失败就停"))
+        card.body.addWidget(Field("失败后自动重试", self.retries, "同一个角色连续失败这么多次就跳过它，别的任务就放弃。掉出副本也算失败，会重新进图（巴力要先打开卡片里的开关）。0 是失败就停"))
         self.claim = ClaimSwitch(self.settings)
         self.claim.changed.connect(self.changed)
         card.body.addWidget(Field("自动领取每日、每周奖励", self.claim, "角色打完选中的副本、换人之前，顺手把每日和每周任务的奖励领掉"))

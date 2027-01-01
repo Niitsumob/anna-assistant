@@ -53,7 +53,7 @@ OPTIONS["trio"] |= {"check_power": (False,), "min_power": (10000, 1, 9999999), "
 #: 巴力：只打游戏里现在这个角色，不挑人、不换人。队长（也用于单刷）自己进图，队员等队长开；打几趟由用户填，0 是一直打；
 #: 五大在首领的哪个机制放：召唤分身、陨石、不特意留着。一场比别的长得多
 OPTIONS["banquet"] = {"team": ("leader", ("leader", "member")), "runs": (1, 0, 99), "fight_seconds": (900, 60, 1800),
-                      "five_at": ("clones", ("clones", "meteor", "off"))}
+                      "five_at": ("clones", ("clones", "meteor", "off")), "solo_again": (False,)}
 #: 懒惰博士的密室：只打现在这个角色，一把接一把。打几把由用户填，0 是打到入场券用完；掉落药从第几个首领出来才喝
 #: （第一个掉的东西不值得，用户 2026-12-29）
 OPTIONS["chamber"] = {"runs": (0, 0, 9999), "fight_seconds": (120, 30, 900), "drop_from": ("second", ("first", "second", "third"))}

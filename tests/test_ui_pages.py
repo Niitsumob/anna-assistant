@@ -200,6 +200,7 @@ class RunPageTest(UiTest):
         five.button("meteor").click()
         kept = self.settings["options"]["banquet"]
         self.assertEqual((kept["team"], kept["five_at"], row._summary.text()), ("member", "meteor", "队员，打 1 趟，陨石时放五大"))
+        self.assertFalse(kept["solo_again"])                            # 单人重进要花门票，默认关着（用户 2027-01-01）
 
     def test_chamber_options(self):
         row = self.page.rows["chamber"]
