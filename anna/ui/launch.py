@@ -117,8 +117,6 @@ def swaps(name: str, options: dict) -> bool:
 def _rotation(name: str, home: Home, argv: list[str], retries: int, swaps: bool) -> Job:
     path = home.progress(name)
     skip = ["--skip-current"] if swaps else []       # 只打现在这个角色的，没有别人可换
-    if name == "banquet":
-        retries = 0                 # 失败了就停在原地，不重新进（用户 2026-12-25）
     return Job(name, LABELS[name][0], argv, pausable=True, resume_argv=["--resume"], has_progress=path.is_file, retries=retries, skip_argv=skip,
                mark=lambda: progress_mark(path), stuck=lambda: stuck_role(home, name))
 

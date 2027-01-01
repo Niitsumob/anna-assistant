@@ -723,7 +723,7 @@ class RunPage(QWidget):
         self.retries = Number(low, high, "次")
         self.retries.setFixedWidth(92)
         self.retries.valueChanged.connect(self._retries)
-        card.body.addWidget(Field("失败后自动重试", self.retries, "同一个角色连续失败这么多次就跳过它，接着打下一个；别的任务就放弃，做下一个任务。0 是失败就停。巴力失败了不重试，停在原地；首领召唤三次分身还没死就回城结束"))
+        card.body.addWidget(Field("失败后自动重试", self.retries, "同一个角色连续失败这么多次就跳过它，别的任务就放弃。掉出副本也算失败，会重新进图；巴力回城会解散队伍，重进是单人。0 是失败就停"))
         self.claim = ClaimSwitch(self.settings)
         self.claim.changed.connect(self.changed)
         card.body.addWidget(Field("自动领取每日、每周奖励", self.claim, "角色打完选中的副本、换人之前，顺手把每日和每周任务的奖励领掉"))

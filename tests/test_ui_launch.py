@@ -149,7 +149,7 @@ class Launch(UiTest):
         picked = {**chosen("wavegate", "mail", "check", "single"), "retries": 5}
         queue = {job.key: job for job in L.jobs(self.home, picked, "塞特")}
         self.assertEqual({key: job.retries for key, job in queue.items()}, {"mail": 5, "wavegate": 5, "single": 5, "check": 0})
-        self.assertEqual({job.key: job.retries for job in L.jobs(self.home, {**chosen("banquet", "trio"), "retries": 5}, "塞特")}, {"banquet": 0, "trio": 5})      # 巴力失败了就停在原地
+        self.assertEqual({job.key: job.retries for job in L.jobs(self.home, {**chosen("banquet", "trio"), "retries": 5}, "塞特")}, {"banquet": 5, "trio": 5})      # 巴力也照这个开关（用户 2027-01-01）
         picked["options"]["wavegate"]["training"] = True
         self.assertEqual(L.jobs(self.home, picked, "塞特")[0].retries, 0)
         job = queue["wavegate"]
