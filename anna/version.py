@@ -5,7 +5,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-VERSION = "v3.3.8"
+VERSION = "v3.3.9"
 #: 打包时把当时的提交号写在这个文件里
 BUILD_FILE = Path(__file__).resolve().parent / "提交.txt"
 
