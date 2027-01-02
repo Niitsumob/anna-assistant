@@ -286,14 +286,14 @@ class GameController:
             if at is None:
                 self.popups += number > 0
                 return frame
-            self._log(f"  [提示框] 每日入场限制已初始化，点确认 @ {at}")
+            self._log(f"  [提示框] 入场限制已初始化（每日、每周的重置），点确认 @ {at}")
             self.click(at, settle=POPUP_SETTLE, hold_ms=POPUP_HOLD_MS[number])
             frame = self._shoot()
         if self._popup(frame) is None:
             self.popups += 1
         else:
             self._popup_rest = self._clock() + POPUP_REST
-            self._log(f"  [警告] 每日初始化的提示框点了 {POPUP_TRIES} 次都没关掉，{POPUP_REST:.0f} 秒后再试")
+            self._log(f"  [警告] 次数重置的提示框点了 {POPUP_TRIES} 次都没关掉，{POPUP_REST:.0f} 秒后再试")
         return frame
 
     def resolution(self) -> tuple[int, int]:

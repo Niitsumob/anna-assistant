@@ -1,4 +1,5 @@
 import sys
+import types
 import unittest
 from pathlib import Path
 
@@ -199,6 +200,28 @@ class DailyReset(unittest.TestCase):
         words = frame[357:374, 543:734].copy()
         frame[357:374, 543:734] = np.roll(words, 60, axis=1)                        # 同样的笔画，次序不对
         self.assertIsNone(N.daily_reset(frame))
+
+
+class OneButton(unittest.TestCase):
+    """周六凌晨多弹一个每周重置的提示，没见过画面，按字认；别的只有一个确认按钮的提示，在城镇里也点得掉（用户 2027-01-02）。"""
+
+    def said(self, words, x=610, look=N.reset_prompt):
+        reader = types.SimpleNamespace(read=lambda image, scale=1.0: [types.SimpleNamespace(text=words, y=10)])
+        return look(paste(("ui/leave_confirm_btn.png", x, 403)), reader)
+
+    def test_weekly(self):
+        for words in ("每周作战区域入场限制已初始化。", "周副本已刷新", "每日作战区域入场限制已初始化", "本周入场次数已重置"):
+            self.assertEqual(self.said(words), (643, 419), words)
+        for words in ("是否花费金币刷新次数？", "本周次数已用完", "刷新次数 3", "疲劳度不足", ""):
+            self.assertIsNone(self.said(words), words)
+        self.assertIsNone(self.said("每周作战区域入场限制已初始化", x=550))          # 还有别的按钮
+        self.assertIsNone(N.reset_prompt(None))
+
+    def test_just_telling(self):
+        for words, plain in (("活动已经开始。", True), ("", True), ("要强行入场吗", False), ("需要 100 金币", False), ("某某的疲劳度不足", False), ("没有作战区域入场道具", False),
+                             ("请先获得所有的掉落道具", False), ("时间结束，无法再次战斗", False)):
+            self.assertEqual(self.said(words, look=N.plain) is not None, plain, words)
+        self.assertIsNone(self.said("活动已经开始。", x=550, look=N.plain))
 
 
 if __name__ == "__main__":

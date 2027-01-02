@@ -55,6 +55,10 @@ TICKET_OK = (580, 700, 32, 76)
 #: 正中的提示框写的什么：从确认按钮中心往上读哪一块（左、上、右、下）
 PROMPT_TEXT = (-128, -92, 128, -28)
 
+#: 只有一个按钮的提示框，按钮离正中最多差几个像素；写着这些字的是在问要不要，或者要花钱，不能随便点
+ONLY_BUTTON = 14
+ASKING = ("吗", "？", "?", "是否", "金币", "点券", "购买", "消耗", "花费", "支付")
+
 #: 没做前置任务、问要不要强行入场的提示：确认按钮横着在哪一段，从它的中心往上读哪一块，写着哪几个字才算
 SPOILER_OK = (520, 650)
 SPOILER_TEXT = (-90, -100, 220, -24)
@@ -186,6 +190,39 @@ def prompt(frame, reader: ocr.Reader | None = None) -> tuple[tuple[int, int], st
     x0, y0, x1, y1 = (x + PROMPT_TEXT[0], y + PROMPT_TEXT[1], x + PROMPT_TEXT[2], y + PROMPT_TEXT[3])
     lines = (reader or ocr.shared()).read(frame[y0:y1, x0:x1], scale=2.0)
     return (x, y), "".join(line.text for line in sorted(lines, key=lambda line: line.y))
+
+
+def reset_prompt(frame, reader: ocr.Reader | None = None) -> tuple[int, int] | None:
+    """次数重置的提示，不止「每日」那一句：周六凌晨还会多弹一个每周的（用户 2027-01-02）。返回确认按钮在哪。
+
+    每周那个没有见过画面，所以按字认：正中只有一个确认按钮，写着每日、每周，又说初始化、重置、刷新，还不是在问要不要。
+    """
+    said = prompt(frame, reader)
+    return said[0] if said is not None and _only_button(said[0]) and about_reset(said[1]) else None
+
+
+def about_reset(text: str) -> bool:
+    return not _asks(text) and ("初始化" in text or "周" in text or "每日" in text) and any(word in text for word in ("初始化", "重置", "刷新"))
+
+
+def plain(frame, reader: ocr.Reader | None = None) -> tuple[int, int] | None:
+    """只是说一声的提示框：正中只有一个确认按钮，不是在问要不要、不花钱。返回确认按钮在哪。
+
+    写着疲劳度、入场道具、掉落道具、再次战斗的不算：各个副本要看它们说了什么，自己处理。
+    """
+    said = prompt(frame, reader)
+    if said is None or not _only_button(said[0]) or _asks(said[1]) or about_fatigue(said[1]) or about_time_up(said[1]):
+        return None
+    return None if any(word in said[1] for word in ("入场道具", "掉落道具", "拾取", "取完")) else said[0]
+
+
+def _only_button(at: tuple[int, int]) -> bool:
+    """按钮在正中，就只有它一个；有「取消」的，确认会偏左。"""
+    return abs(at[0] - 640) <= ONLY_BUTTON
+
+
+def _asks(text: str) -> bool:
+    return any(word in text for word in ASKING)
 
 
 def spoiler(frame, reader: ocr.Reader | None = None) -> tuple[int, int] | None:
