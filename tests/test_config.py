@@ -90,7 +90,7 @@ class Settings(InFolder):
         del expected["options"]["trio"]["training"]         # 直接进去打就行，不用训练场
         expected["options"]["chamber"] = {"runs": 0, "fight_seconds": 120, "drop_from": "second", "plan": "wavegate"}
         expected["options"]["storage"] = {"characters": 2, "per_role_limit": 0, "fight_seconds": 120, "skip": [], "check_power": False, "min_power": 10000, "plan": "wavegate"}
-        expected["options"]["ball"] = {"mode": "same", "runs": 0, "characters": 10, "keep": 0, "fight_seconds": 60, "skip": [], "plan": "wavegate"}
+        expected["options"]["ball"] = {"mode": "same", "runs": 0, "characters": 10, "keep": 0, "fight_seconds": 60, "skip": [], "big_five": False, "plan": "wavegate"}
         for one in expected["options"].values():
             one["potions"] = {"pna": False, "exp": False, "drop": False, "heal": False}
         for name in ("wavegate", "trio", "banquet", "chamber", "storage", "ball"):

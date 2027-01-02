@@ -62,7 +62,7 @@ OPTIONS["storage"] |= {"fight_seconds": (120, 30, 900), "check_power": (False,),
 del OPTIONS["storage"]["training"]
 #: 深夜摩天大厦的舞会：没有次数限制，只花疲劳度。`same` 一个角色连着刷，疲劳度不够就用道具补，打几把由用户填，0 是打到道具用完；
 #: `rotate` 把每个角色的疲劳度刷到剩 `keep` 就换下一个，不用道具，打够几个角色停（用户 2026-12-31）。一把 10 点，所以 `keep` 是 10 的倍数
-OPTIONS["ball"] = {"mode": ("same", ("same", "rotate")), "runs": (0, 0, 9999), "characters": (10, 1, 99), "keep": (0, 0, 990), "fight_seconds": (60, 30, 900), "skip": ([],)}
+OPTIONS["ball"] = {"mode": ("same", ("same", "rotate")), "runs": (0, 0, 9999), "characters": (10, 1, 99), "keep": (0, 0, 990), "fight_seconds": (60, 30, 900), "skip": ([],), "big_five": (False,)}
 #: 开箱筛选：四条词条的伤害量、掉落率合计到多少就留，0 是不看这一项，有一项达到就留；一共开多少箱，0 是开完为止
 OPTIONS["boxes"] = {"damage": (310, 0, 360), "drop": (50, 0, 100), "count": (0, 0, 9999)}
 #: 没有自己一套释放策略的，沿用哪个副本的

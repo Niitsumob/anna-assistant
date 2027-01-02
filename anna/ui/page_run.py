@@ -406,6 +406,7 @@ class TaskRow(QFrame):
                 keep = self._number("keep", "疲劳", settings.RUN_COST)
                 keep.setFixedWidth(104)
                 column.addWidget(Field("剩多少疲劳就换人", keep, "每个角色开打前先看还有多少疲劳，算好打几把。10 的倍数；填 0 就是刷空才换"))
+            column.addWidget(Field("开局五大", self._toggle("big_five"), "一开场连着放强制打断、超能爆发、宠物、终结技，代替开局组。几秒就能打死的角色不用开，终结技的动画更久"))
             column.addWidget(self._potions())
             column.addWidget(Field("一把最多打", self._number("fight_seconds", "秒"), "到时间还没打完就停下任务，人留在原地" if same else "到时间还没打完就退出来，换下一个角色"))
             if not same:
