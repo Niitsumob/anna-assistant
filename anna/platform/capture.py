@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import gc
 import time
 from pathlib import Path
@@ -183,6 +184,11 @@ def usable(frame) -> bool:
     return isinstance(frame, np.ndarray) and frame.ndim == 3 and frame.shape[2] >= 3 and bool(frame.size)
 
 
+def same_picture(before, after) -> bool:
+    """两帧是不是一点都没变。游戏活着的时候，人物、特效总有一处在动。"""
+    return usable(before) and usable(after) and before.shape == after.shape and np.array_equal(before[::SAMPLE_STEP, ::SAMPLE_STEP, :3], after[::SAMPLE_STEP, ::SAMPLE_STEP, :3])
+
+
 class GameController:
     """一个游戏窗口的截图和鼠标。
 
@@ -295,6 +301,13 @@ class GameController:
             self._popup_rest = self._clock() + POPUP_REST
             self._log(f"  [警告] 次数重置的提示框点了 {POPUP_TRIES} 次都没关掉，{POPUP_REST:.0f} 秒后再试")
         return frame
+
+    def hung(self) -> bool:
+        """系统说游戏窗口「未响应」。只问，不动它。"""
+        try:
+            return bool(ctypes.windll.user32.IsHungAppWindow(ctypes.c_void_p(self.hwnd)))
+        except (AttributeError, OSError):
+            return False
 
     def resolution(self) -> tuple[int, int]:
         """控制器报告的实际尺寸，拿不到时按 1280×720。"""
