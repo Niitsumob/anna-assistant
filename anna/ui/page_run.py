@@ -724,6 +724,9 @@ class RunPage(QWidget):
         self.retries = Number(low, high, "次")
         self.retries.setFixedWidth(92)
         self.retries.valueChanged.connect(self._retries)
+        self.together = Switch(self.settings["together"], tip="一个角色打完所有任务再换下一个")
+        self.together.toggled.connect(self._together)
+        card.body.addWidget(Field("打完所有任务再换人", self.together, "一个角色把勾选的都打完再换下一个，少切几次号。波动门、剪刀狐狸、储物舱、多角色舞会里勾了两个以上才起作用"))
         card.body.addWidget(Field("失败后自动重试", self.retries, "同一个角色连续失败这么多次就跳过它，别的任务就放弃。掉出副本也算失败，会重新进图（巴力要先打开卡片里的开关）。0 是失败就停"))
         self.claim = ClaimSwitch(self.settings)
         self.claim.changed.connect(self.changed)
@@ -757,6 +760,9 @@ class RunPage(QWidget):
         self.retries.blockSignals(True)
         self.retries.setValue(self.settings["retries"])
         self.retries.blockSignals(False)
+        self.together.blockSignals(True)
+        self.together.setChecked(self.settings["together"])
+        self.together.blockSignals(False)
         self.claim.refresh()
 
     def _show_add(self) -> None:
@@ -839,6 +845,10 @@ class RunPage(QWidget):
             self.show_tip(name)
         if on != (name in self.settings["checked"]):
             (self.settings["checked"].append if on else self.settings["checked"].remove)(name)
+        self.changed.emit()
+
+    def _together(self, on: bool) -> None:
+        self.settings["together"] = on
         self.changed.emit()
 
     def _retries(self, value: int) -> None:
@@ -979,34 +989,37 @@ class RunPage(QWidget):
 
     def _new_count(self) -> None:
         #: 正在做哪个任务；任务 → 它前面已经有几趟、几个角色
-        self._job = ""
+        self._job, self._members = "", ()
         self._offsets: dict[str, tuple[int, int]] = {}
         self._seen_runs: set[int] = set()
         self._seen_slots: set[int] = set()
 
-    def show_job(self, name: str, title: str, *, pausable: bool) -> None:
-        self._job = name
+    def _set_state(self, name: str, text: str, tone: str) -> None:
+        """写在任务卡片上的状态。几个任务合着打的，每张都写。"""
+        for one in self._members or (name,):
+            if one in self.rows:
+                self.rows[one].set_state(text, tone)
+
+    def show_job(self, name: str, title: str, *, pausable: bool, members: tuple[str, ...] = ()) -> None:
+        self._job, self._members = name, members
         self._title.setText(title)
         self._progress = ""
         self._bar.setVisible(False)
         self._buttons(running=True, pausable=pausable)
         self.strip.setVisible(pausable)
         self.show_paused(False)
-        if name in self.rows:
-            self.rows[name].set_state("进行中", "accent")
+        self._set_state(name, "进行中", "accent")
         self._tick()
 
     def show_job_done(self, name: str, ok: bool, seconds: float) -> None:
-        if name in self.rows:
-            self.rows[name].set_state(f"{'做完了' if ok else '没做完'}，{duration(seconds)}", "muted" if ok else "bad")
+        self._set_state(name, f"{'做完了' if ok else '没做完'}，{duration(seconds)}", "muted" if ok else "bad")
 
     def show_retry(self, name: str, retry: dict) -> None:
         """失败了，过一会儿自己再来。"""
         count = f"{retry['failures']}/{retry['limit']}"
         what = f"跳过{retry['skip']}，接着往下做" if retry["skip"] else "自动重试"
         self._waiting = time.monotonic() + retry["seconds"], lambda left: f"第 {retry['failures']} 次失败：{retry['reason']}。{left} 秒后{what}（{count}）"
-        if name in self.rows:
-            self.rows[name].set_state(f"等着重试 {count}", "warn")
+        self._set_state(name, f"等着重试 {count}", "warn")
         self._tick()
 
     def show_restarted(self, name: str) -> None:
@@ -1016,14 +1029,12 @@ class RunPage(QWidget):
     def show_offline(self, name: str, seconds: int) -> None:
         """连不上服务器，等网络恢复。不算失败。"""
         self._waiting = time.monotonic() + seconds, lambda left: f"连不上服务器，网络恢复后自动接着做（最多再等 {duration(left)}）"
-        if name in self.rows:
-            self.rows[name].set_state("等网络恢复", "warn")
+        self._set_state(name, "等网络恢复", "warn")
         self._tick()
 
     def show_online(self, name: str) -> None:
         self._waiting = None
-        if name in self.rows:
-            self.rows[name].set_state("进行中", "accent")
+        self._set_state(name, "进行中", "accent")
         self._tick()
 
     def show_progress(self, progress: dict) -> None:

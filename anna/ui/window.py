@@ -402,7 +402,7 @@ class MainWindow(QMainWindow):
         self.gates_page.flush()
         self.look_for_game()
         queue = launch.jobs(self.home, self.settings, self.skills_page.model.role)
-        if any(job.key == "single" or job.key in DUNGEONS for job in queue) and not self.skills_page.leave():
+        if any(job.key == "single" or job.key in DUNGEONS or job.members for job in queue) and not self.skills_page.leave():
             return
         if self.skills_page.model.dirty:            # 选了「不保存」：任务读的是文件，页面也换回文件里的
             self.skills_page.model.load()
@@ -436,7 +436,7 @@ class MainWindow(QMainWindow):
         thread = self._spawn_queue(queue, self.home.logs, VERSION, cwd=program_folder(), recorder=recorder, core=cloud.Shared(), called_off=self.home.called_off)
         thread.log.connect(self._log)
         thread.event.connect(self._event)
-        thread.started_job.connect(lambda job: self.run_page.show_job(job.key, job.label, pausable=job.pausable))
+        thread.started_job.connect(lambda job: self.run_page.show_job(job.key, job.label, pausable=job.pausable, members=job.members))
         thread.resumed_job.connect(lambda _job: self.run_page.show_paused(False))
         thread.finished_job.connect(lambda job, ok, seconds: self.run_page.show_job_done(job.key, ok, seconds))
         thread.done.connect(self._finished)

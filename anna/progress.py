@@ -10,6 +10,6 @@ def progress_mark(path: Path) -> object:
     try:
         state = json.loads(path.read_text(encoding="utf-8"))
         current, pending = (role and role[2] for role in (state["current"], state["pending"]))
-        return current, pending, len(state["used"]), state["done"], len(state.get("failed", []))
+        return current, pending, len(state["used"]), state["done"], len(state.get("failed", [])), *([state["part"]] if "part" in state else [])
     except (OSError, ValueError, LookupError, TypeError, AttributeError):
         return None

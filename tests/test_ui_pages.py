@@ -268,6 +268,20 @@ class RunPageTest(UiTest):
         self.page.rebuild()
         self.assertEqual((box.value(), len(self.changes)), (4, 1))
 
+    def test_together(self):
+        self.assertFalse(self.page.together.isChecked())
+        self.page.together.setChecked(True)
+        self.assertEqual((self.settings["together"], len(self.changes)), (True, 1))
+        self.settings["together"] = False
+        self.page.rebuild()
+        self.assertEqual((self.page.together.isChecked(), len(self.changes)), (False, 1))
+        page = self.page
+        page.show_running()
+        page.show_job("together", "波动门、剪刀狐狸 一起打", pausable=True, members=("wavegate", "trio"))
+        page.show_job_done("together", True, 65)
+        states = [page.rows[name].state.text() for name in ("wavegate", "trio")]
+        self.assertEqual(states, ["做完了，1 分 05 秒"] * 2)
+
     def test_single_options(self):
         self.page.add("single")
         row = self.page.rows["single"]

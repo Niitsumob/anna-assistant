@@ -164,6 +164,7 @@ def normalize(raw) -> dict:
         "checked": [name for name in _known(raw.get("checked", ["wavegate"])) if name in tasks],
         "options": chosen,
         "claim": _claims(raw),
+        "together": raw.get("together") is True,            # 打完所有任务再换人（用户 2027-01-02）
         "plans": schedule.normalize(raw.get("plans"), lambda names: [name for name in PLANNABLE if name in _known(names, ("mail", "sign_in", "reward"))]),
         "retries": _option(*RETRIES, value=raw.get("retries")),
         "hotkey": hotkey if parse_hotkey(hotkey) else DEFAULT_HOTKEY,

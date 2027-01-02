@@ -114,7 +114,7 @@ def change_settings(home: Home, arguments) -> dict:
         raise Refused("--set 要是一个 JSON 对象")
     notes = ["fetch_potions 已经没有了，改成了 potions 里的四个开关，这次没有管它"] if "fetch_potions" in change else []
     change = {name: value for name, value in change.items() if name != "fetch_potions"}
-    unknown = set(change) - {"tasks", "checked", "claim", "options", "hotkey", "check_updates", "diagnose", "potions", "plans", "retries", "filter", "keys"}
+    unknown = set(change) - {"tasks", "checked", "claim", "together", "options", "hotkey", "check_updates", "diagnose", "potions", "plans", "retries", "filter", "keys"}
     if unknown:
         raise Refused(f"没有这些设置：{'、'.join(sorted(unknown))}")
     asked = change.get("options") if isinstance(change.get("options"), dict) else {}

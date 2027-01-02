@@ -87,6 +87,8 @@ class Job:
     stuck: Callable[[], str] = lambda: ""
     #: 这次启动要不要跳过卡住的角色
     skip: bool = False
+    #: 合着打的是哪几个任务，只做一个的是空的
+    members: tuple[str, ...] = ()
 
     def command(self) -> list[str]:
         return [*self.argv, *(self.resume_argv if self.resume else []), *(self.skip_argv if self.resume and self.skip else [])]

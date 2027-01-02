@@ -34,6 +34,10 @@ def task_command(name: str, home: Home, *extra: str) -> list[str]:
     return [*program, name, "--home", str(home.root), *extra]
 
 
+#: 几个会换角色的任务合着打：在一个进程里，断点也只有一份
+TOGETHER = "together"
+
+
 FIVE_AT = {"clones": "分身时放五大", "meteor": "陨石时放五大", "off": "不留着五大"}
 
 
@@ -105,8 +109,35 @@ def jobs(home: Home, chosen: dict, editing: str) -> list[Job]:
     for name in names:
         if name in DUNGEONS and chosen["options"][name].get("training"):
             return [Job(name, f"训练场实测 · {editing}", command(name, "--train", editing))]
-    return [_rotation(name, home, command(name), chosen["retries"], swaps(name, chosen["options"][name])) if name in DUNGEONS else
-            Job(name, LABELS[name][0], command(name), retries=0 if name in ("check", "boxes") else chosen["retries"]) for name in names]
+    joined = grouped(chosen, names)
+    queue = []
+    for name in names:
+        if name in joined:
+            if name == joined[0]:           # 排在第一个的位置上，别的任务还按清单的次序
+                parts = [{"task": one, "options": options_of(chosen, one)} for one in joined]
+                job = _rotation(TOGETHER, home, task_command(TOGETHER, home, "--options", json.dumps({"parts": parts}, ensure_ascii=False)), chosen["retries"], True,
+                                "、".join(DUNGEONS[one].brief for one in joined) + " 一起打")
+                job.members = joined
+                queue.append(job)
+        elif name in DUNGEONS:
+            queue.append(_rotation(name, home, command(name), chosen["retries"], swaps(name, chosen["options"][name]), LABELS[name][0]))
+        else:
+            queue.append(Job(name, LABELS[name][0], command(name), retries=0 if name in ("check", "boxes") else chosen["retries"]))
+    return queue
+
+
+def grouped(chosen: dict, names: list[str]) -> tuple[str, ...]:
+    """这几个任务里哪些合着打：开关开着、会换角色的有两个以上。清疲劳的舞会放最后，先做的话别的就没有疲劳度了。"""
+    if not chosen.get("together"):
+        return ()
+    joined = [name for name in names if name in DUNGEONS and swaps(name, chosen["options"][name])]
+    joined.sort(key=lambda name: settings.goes_last(name, chosen["options"]))
+    return tuple(joined) if len(joined) > 1 else ()
+
+
+def members(queue: list[Job]) -> list[tuple[str, str]]:
+    """这一队里实际要做哪些任务：(任务, 名字)。合着打的拆开来算。"""
+    return [(one, LABELS[one][0]) for job in queue for one in job.members] + [(job.key, job.label) for job in queue if not job.members]
 
 
 def swaps(name: str, options: dict) -> bool:
@@ -114,10 +145,10 @@ def swaps(name: str, options: dict) -> bool:
     return "characters" in options and options.get("mode") != "same"
 
 
-def _rotation(name: str, home: Home, argv: list[str], retries: int, swaps: bool) -> Job:
+def _rotation(name: str, home: Home, argv: list[str], retries: int, swaps: bool, label: str) -> Job:
     path = home.progress(name)
     skip = ["--skip-current"] if swaps else []       # 只打现在这个角色的，没有别人可换
-    return Job(name, LABELS[name][0], argv, pausable=True, resume_argv=["--resume"], has_progress=path.is_file, retries=retries, skip_argv=skip,
+    return Job(name, label, argv, pausable=True, resume_argv=["--resume"], has_progress=path.is_file, retries=retries, skip_argv=skip,
                mark=lambda: progress_mark(path), stuck=lambda: stuck_role(home, name))
 
 
@@ -125,8 +156,9 @@ def stuck_role(home: Home, name: str) -> str:
     """断点停在哪个角色上：正要切过去的，不然是当前的。读不出来是空的。"""
     try:
         state = files.read(home.progress(name))
-        return (state["pending"] or state["current"])[2]
-    except (files.Broken, KeyError, TypeError, IndexError):
+        part = f"的{state['label']}" if state.get("label") and not state["pending"] else ""        # 合着打的，只跳过他的这一种
+        return (state["pending"] or state["current"])[2] + part
+    except (files.Broken, KeyError, TypeError, IndexError, AttributeError):
         return ""
 
 
@@ -143,15 +175,17 @@ def planned(chosen: dict, plan: dict) -> dict:
 
 def used_settings(home: Home, chosen: dict, queue: list[Job]) -> tuple[dict, dict]:
     """这次运行用到的选项和技能配置，记进反馈包：(任务 → 选项, 角色 → 技能配置)。"""
-    options = {job.key: options_of(chosen, job.key) for job in queue if job.key in chosen["options"]}
+    names = [name for name, _label in members(queue)]
+    options = {name: options_of(chosen, name) for name in names if name in chosen["options"]}
     roles: list[tuple[str, str]] = []
     for job in queue:
         if is_training(job):
             roles.append((job.argv[job.argv.index("--train") + 1], job.key))
         elif job.key == "single":
             roles.append((options["single"]["role"], "wavegate"))
-        elif job.key in DUNGEONS:
-            roles += [(role, settings.plan_of(job.key, options[job.key])) for role in CLASS_BY_NAME if role not in options[job.key].get("skip", ())]
+        else:
+            roles += [(role, settings.plan_of(name, options[name])) for name in job.members or (job.key,) if name in DUNGEONS
+                      for role in CLASS_BY_NAME if role not in options[name].get("skip", ())]
     return options, {role: cfg for role, name in roles if (cfg := skills.for_task(home, role, name))}
 
 
@@ -172,7 +206,7 @@ def obstacle(home: Home, chosen: dict, queue: list[Job], window: GameWindow | No
     """现在能不能开始。可以返回 None。"""
     if not queue:
         return Obstacle("还没有勾选任务")
-    names = {job.key for job in queue}
+    names = {name for name, _label in members(queue)}
     if names == {"check"}:
         return None                     # 自检就是用来查这些的，什么情况都能跑
     if window is None:
@@ -195,10 +229,11 @@ def obstacle(home: Home, chosen: dict, queue: list[Job], window: GameWindow | No
             problem = skills.ready(skills.for_task(home, role), role)
             if problem:
                 return Obstacle(problem, page="skills")
-        elif job.key in DUNGEONS:
-            skip = chosen["options"][job.key].get("skip", ()) if swaps(job.key, chosen["options"][job.key]) else ()
+    for name, label in members(queue):
+        if name in DUNGEONS and not any(is_training(job) for job in queue):
+            skip = chosen["options"][name].get("skip", ()) if swaps(name, chosen["options"][name]) else ()
             if len(skip) >= len(CLASS_BY_NAME):
-                return Obstacle(f"{job.label}没有参加的角色，至少留一个")
+                return Obstacle(f"{label}没有参加的角色，至少留一个")
             if not any(home.role(role).is_file() for role in CLASS_BY_NAME if role not in skip):
                 return Obstacle("参加的角色都还没有配置技能", page="skills")
     verdict = judge(window.client, window.minimized, window.fullscreen, window.brightness)

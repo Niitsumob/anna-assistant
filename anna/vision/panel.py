@@ -19,7 +19,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
@@ -312,6 +312,21 @@ class Columns:
     min_level: int = 0
 
 
+@dataclass
+class Several:
+    """几个任务合着打时，一次把各自的次数都看了：任务名 → 它看哪一列（和单独打时一样）。
+
+    面板的 1组 里缺列的任务记在 `absent` 里（任务名 → 缺哪几列），别的任务照看。
+    """
+
+    parts: dict[str, str | Columns]
+    absent: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+    @property
+    def items(self) -> tuple[Column, ...]:
+        return tuple(dict.fromkeys(one for part in self.parts.values() if isinstance(part, Columns) for one in part.items))
+
+
 #: 只差一个字的表头也有 0.89 分（「玛格娜的悲剧」和「杜格娜的喜剧」），所以光过门槛不够，还要是那个位置上最像的
 #: 比之前两边都抹平一点，全屏缩小过的画面字会错开半个像素
 COLUMN_MIN_SCORE = 0.80
@@ -373,6 +388,7 @@ class Row:
     status: str                 # 状态字的颜色："" / "red" / "amber"
     current: bool               # 是不是当前角色
     signature: tuple[int, ...]  # 昵称的点阵，一列一个整数，最低位是最上面一行。用来区分同职业的角色
+    open: frozenset[str] | None = None      # 几个任务合着打时，哪几个还有次数（任务名）；只打一种的是 None
 
     @property
     def blocked(self) -> bool:
@@ -414,10 +430,8 @@ def read_nickname(canon: np.ndarray, row: int) -> tuple[int, ...]:
     return tuple(int(column) for column in (ink * (1 << np.arange(h))[:, None]).sum(axis=0))
 
 
-def read_rows(frame, geom: Geom, page: int = 1, candidates=None, column: str | Columns = HEADER) -> list[Row]:
-    """读出这一帧里面板的每一行，空位跳过。`column` 是看哪一列的次数，空的表示面板里没有这个副本的次数。"""
-    current = geom.current_row(frame)
-    canon = geom.to_canonical(frame)
+def _left_in(frame, geom: Geom, canon, column: str | Columns):
+    """返回一个函数：第几行的角色，这一列还有没有次数。"""
     many = find_columns(canon, column) if isinstance(column, Columns) else {}
     span = geom.attempts_span(canon, column) if column and not isinstance(column, Columns) else None
     # 找不到表头时读的固定位置只对「逆战波动」成立。别的副本读不到就先当作有次数，进了选关界面再看
@@ -430,7 +444,15 @@ def read_rows(frame, geom: Geom, page: int = 1, candidates=None, column: str | C
             level = read_level(canon, row) if column.min_level and canon is not None else None
             return level is None or level >= column.min_level
         return not readable or geom.has_attempts(frame, row, span=span, canon=canon)
+    return left
 
+
+def read_rows(frame, geom: Geom, page: int = 1, candidates=None, column: str | Columns | Several = HEADER) -> list[Row]:
+    """读出这一帧里面板的每一行，空位跳过。`column` 是看哪一列的次数，空的表示面板里没有这个副本的次数。"""
+    current = geom.current_row(frame)
+    canon = geom.to_canonical(frame)
+    several = isinstance(column, Several)
+    looks = {key: _left_in(frame, geom, canon, one) for key, one in (column.parts.items() if several else [("", column)])}
     rows: list[Row] = []
     for row in range(ROWS_PER_PAGE):
         if is_blank(frame, geom, row):
@@ -439,9 +461,10 @@ def read_rows(frame, geom: Geom, page: int = 1, candidates=None, column: str | C
         if portrait is None:
             continue
         name, score = roles.identify(portrait, candidates, HIGHLIGHT_THRESHOLD if row == current else None)
+        opened = frozenset(key for key, left in looks.items() if left(row))
         rows.append(Row(page, row, name, round(float(score), 3),
-                        bool(left(row)),
-                        geom.row_status(frame, row), row == current, read_nickname(canon, row)))
+                        bool(opened),
+                        geom.row_status(frame, row), row == current, read_nickname(canon, row), opened if several else None))
     return rows
 
 

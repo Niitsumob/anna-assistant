@@ -81,7 +81,7 @@ class Files(InFolder):
 
 class Settings(InFolder):
     def test_defaults(self):
-        expected = {"tasks": ["wavegate", "trio", "banquet", "chamber", "storage", "ball", "boxes"], "shown": ["trio", "banquet", "chamber", "storage", "ball", "boxes"], "checked": ["wavegate"], "plans": [], "hotkey": "F9", "window": None, "dark": None, "check_updates": True, "diagnose": False, "tips_off": [], "tips_version": 2, "keys_asked": 0, "retries": 3, "claim": False,
+        expected = {"tasks": ["wavegate", "trio", "banquet", "chamber", "storage", "ball", "boxes"], "shown": ["trio", "banquet", "chamber", "storage", "ball", "boxes"], "checked": ["wavegate"], "plans": [], "hotkey": "F9", "window": None, "dark": None, "check_updates": True, "diagnose": False, "tips_off": [], "tips_version": 2, "keys_asked": 0, "retries": 3, "claim": False, "together": False,
                     "options": {**{name: {"characters": 2, "per_role_limit": 0, "fight_seconds": 200, "training": False, "skip": []} for name in ("wavegate", "trio")},
                                 "single": {"role": "", "runs": 1, "fight_seconds": 200, "fight_only": False, "stuck_debug": False}}}
         expected["options"]["wavegate"] = {**expected["options"]["wavegate"], "check_power": False, "min_power": 10000}

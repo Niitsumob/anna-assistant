@@ -145,6 +145,47 @@ class Launch(UiTest):
             picked["tasks"] = ["ball", "trio"]
             self.assertEqual(L.planned(picked, {"tasks": ["mail", "ball", "trio"]})["tasks"], ["trio", "mail", "ball"] if mode == "rotate" else ["ball", "trio", "mail"])
 
+    def test_together(self):
+        """打完所有任务再换人：会换角色的合成一个，排在第一个的位置上；别的不动。默认关着（用户 2027-01-02）。"""
+        picked = chosen("mail", "wavegate", "banquet", "trio", "storage", "ball", ball={"mode": "rotate"}, trio={"characters": 3}, wavegate={"potions": {"pna": True}})
+        self.assertEqual([job.key for job in L.jobs(self.home, picked, "")], ["mail", "wavegate", "trio", "banquet", "storage", "ball"] if picked["tasks"].index("trio") < picked["tasks"].index("banquet")
+                         else ["mail", "wavegate", "banquet", "trio", "storage", "ball"])
+        picked["together"] = True
+        queue = L.jobs(self.home, picked, "")
+        self.assertEqual([job.key for job in queue], ["mail", L.TOGETHER, "banquet"])
+        job = queue[1]
+        self.assertEqual((job.members, job.label), (("wavegate", "trio", "storage", "ball"), "波动门、剪刀狐狸、储物舱、舞会 一起打"))
+        self.assertEqual((job.retries, job.skip_argv, job.resume_argv, job.pausable), (3, ["--skip-current"], ["--resume"], True))
+        self.assertIn(L.TOGETHER, job.argv)
+        parts = json.loads(job.argv[-1])["parts"]
+        self.assertEqual([(one["task"], one["options"]["characters"]) for one in parts], [("wavegate", 2), ("trio", 3), ("storage", 2), ("ball", 10)])
+        self.assertTrue(parts[0]["options"]["potions"]["pna"])
+        self.assertEqual({name for name, _label in L.members(queue)}, {"mail", "wavegate", "trio", "storage", "ball", "banquet"})
+        options, _skills = L.used_settings(self.home, picked, queue)
+        self.assertEqual(options["trio"]["characters"], 3)
+        picked["options"]["ball"]["mode"] = "same"                      # 单角色连刷的不换人，不合着打
+        self.assertEqual([job.key for job in L.jobs(self.home, picked, "")], ["mail", L.TOGETHER, "banquet", "ball"])
+        only = {**chosen("wavegate", "banquet", "mail"), "together": True}
+        self.assertNotIn(L.TOGETHER, [job.key for job in L.jobs(self.home, only, "")])          # 只有一个会换角色的：照旧
+        planned = L.planned(picked, {"tasks": ["wavegate", "storage"]})
+        self.assertEqual([job.key for job in L.jobs(self.home, planned, "")], [L.TOGETHER])     # 定时也照这个开关
+
+    def test_together_cannot_start(self):
+        picked = {**chosen("wavegate", "trio"), "together": True}
+        found = L.obstacle(self.home, picked, L.jobs(self.home, picked, ""), WINDOW, True)
+        self.assertIn("还没有配置技能", found.text)
+        picked["options"]["trio"]["skip"] = list(L.CLASS_BY_NAME)
+        self.home.role("白").parent.mkdir(parents=True, exist_ok=True)
+        self.home.role("白").write_text("{}", encoding="utf-8")
+        self.assertIn("剪刀狐狸没有参加的角色", L.obstacle(self.home, picked, L.jobs(self.home, picked, ""), WINDOW, True).text)
+
+    def test_together_left_unfinished(self):
+        state = {"completed": 1, "done": 3, "plan": {"characters": 4}, "current": [1, 0, "银河"], "pending": None, "label": "剪刀狐狸", "failed": [{"role": "白的波动门"}], "reason": "掉出来了"}
+        files.write(self.home.progress(L.TOGETHER), state)
+        self.assertEqual(L.stuck_role(self.home, L.TOGETHER), "银河的剪刀狐狸")
+        text = L.unfinished(self.home, L.TOGETHER).text
+        self.assertTrue("1 / 4" in text and "白的波动门" in text)
+
     def test_retries(self):
         picked = {**chosen("wavegate", "mail", "check", "single"), "retries": 5}
         queue = {job.key: job for job in L.jobs(self.home, picked, "塞特")}
