@@ -41,7 +41,7 @@ class Launch(UiTest):
         """实验版写在任务清单的名字上；命令行和日志里的名字不变。"""
         self.assertEqual((L.LABELS["trio"][0], L.LABELS["banquet"][0]), ("剪刀狐狸", "巴力（实验版）"))
         self.assertTrue(L.LABELS["banquet"][1].endswith(L.TRIAL))
-        self.assertEqual([name for name, words in L.LABELS.items() if "实验" in "".join(words)], ["banquet", "ball", "boxes"])
+        self.assertEqual([name for name, words in L.LABELS.items() if "实验" in "".join(words)], ["banquet", "ball"])
 
     def test_banquet_says_how_many_runs(self):
         def words(**chosen):
